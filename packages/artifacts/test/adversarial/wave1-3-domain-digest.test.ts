@@ -119,7 +119,8 @@ describe("Wave 1.3 · IC-1′.7 dedicated domain-digest function", () => {
     // PSKT portable-session digests keep their pre-existing key-sorted JSON form:
     // switching them to domainDigest would re-key every persisted session's
     // integrityHash. Outside IC-1′.7's list (not an artifact digest); flagged as AUX.
-    const allowed = new Set(["packages/artifacts/src/canonical.ts", "packages/sdk/src/pskt.ts"]);
+    // They moved, unchanged, from pskt.ts (which re-exports them) to the Node-free pskt/portable.ts.
+    const allowed = new Set(["packages/artifacts/src/canonical.ts", "packages/sdk/src/pskt/portable.ts"]);
     const offenders: string[] = [];
     for (const { rel, text } of sourceFiles()) {
       if (allowed.has(rel)) continue;

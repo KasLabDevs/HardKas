@@ -88,7 +88,14 @@ describe("F1.6 · sdk.tx.send for v1 transactions", () => {
   };
   const submissions = (root = ws) => filesIn(root, "receipts").filter((f) => /txsubmission/i.test(f));
   const records = (root = ws) => submissions(root).map((f) => JSON.parse(fs.readFileSync(path.join(root, ".hardkas", "artifacts", "receipts", f), "utf8")));
-  const send = (sdk: any, signed: any, extra: Record<string, unknown> = {}) => outcome(sdk.tx.send(signed, { url: LOOPBACK, v1Facts: v1CorpusFacts(), ...extra }));
+  // Each send happens later than the one before. The fake Date moves with real time only in 20 ms steps, so on a fast
+  // machine two sends in a row, and the looks at the node they take, could share one instant; two looks at one sink at one
+  // instant are ordered by their id, not by when they were taken (V1S-3 read the look before the node dropped the
+  // transaction as the latest one, on Linux and macOS).
+  const send = (sdk: any, signed: any, extra: Record<string, unknown> = {}) => {
+    vi.advanceTimersByTime(1_000);
+    return outcome(sdk.tx.send(signed, { url: LOOPBACK, v1Facts: v1CorpusFacts(), ...extra }));
+  };
 
   /** The corpus transition (or another of the same covenant, at another fee), planned, signed by the engine and stored. */
   async function transition(sdk: any, fee?: bigint, store = true) {

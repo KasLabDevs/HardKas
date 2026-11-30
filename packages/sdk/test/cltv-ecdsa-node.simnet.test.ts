@@ -29,7 +29,7 @@ import {
 } from "@hardkas/tx-builder";
 import { EcdsaPrivateKeyAuthorizer, PrivateKeyAuthorizer, buildScriptFunding, buildSilverSweep, parseWasmTxToRpc } from "@hardkas/accounts";
 import { fundTestAccount, getHardkasFixtureKey, mineBlocks, startIsolatedSimnet, stopIsolatedSimnet, waitForUtxo, type IsolatedSimnetSession } from "../../testing/src/index.js";
-import { Hardkas, PAYMENT_PREFLIGHT_GUARANTEE_ECDSA } from "../src/index.js";
+import { Hardkas, PAYMENT_PREFLIGHT_GUARANTEE_ECDSA, recordAuthoredPlan } from "../src/index.js";
 
 vi.setConfig({ testTimeout: 900_000, hookTimeout: 900_000 });
 
@@ -504,10 +504,13 @@ describe("ECDSA spends · an ECDSA account's payments against rusty-kaspad", () 
       i.scriptPublicKey = c.scriptPublicKey;
     }
     finalizeTxPlanIdentity(plan);
+    recordAuthoredPlan(plan); // PLAN-AUTHORSHIP-1: this test is the planner of the plan it signs
     await sdk.artifacts.write(plan);
     const authorizers: Record<number, any> = {};
     plan.inputs.forEach((i: any, n: number) => (authorizers[n] = i.address === CAROL_ECDSA ? new EcdsaPrivateKeyAuthorizer("carol", CAROL_KEY) : new PrivateKeyAuthorizer("alice", ALICE_KEY)));
-    const signed: any = await sdk.tx.sign(plan, { authorizers });
+    // TX-01: signed with keys, not by a named account, and the inputs are two payers': the caller says where the change
+    // goes (alice, one of them), as a signer of a plan whose change goes to another payer must
+    const signed: any = await sdk.tx.sign(plan, { authorizers, expectedChangeAddress: ALICE });
     const sent = await settle(sdk.tx.send(signed));
     const ok = accepted(sent);
     const out = ok ? await confirm(BOB, { transactionId: signed.txId, index: 0 }) : undefined;

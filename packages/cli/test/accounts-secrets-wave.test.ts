@@ -11,6 +11,7 @@ import { createTxPlanArtifact } from "@hardkas/artifacts";
 import { systemRuntimeContext } from "@hardkas/core";
 import { ensureDevAccounts, loadKaspaWasm } from "@hardkas/accounts";
 import { TxPlanService } from "@hardkas/tx-builder";
+import { recordAuthoredPlan } from "@hardkas/sdk";
 
 // Accounts lifecycle wave (2026-10-03), reproduced live before any change:
 // - an encrypted real account could never sign: the signer only tried the development password
@@ -30,11 +31,17 @@ const USER_PW = "wave-user-pw-5c1e";
 const DEV_PW = "hardkas-local-dev";
 const ANSI = /\u001b\[/;
 
+/**
+ * PLAN-AUTHORSHIP-1: `tx sign` signs a node-network plan without --foreign-plan only when this user recorded it when it was
+ * planned. This file's plans are recorded in their own workspace, and the CLI it runs looks there.
+ */
+const authoredDir = (ws: string) => path.join(ws, ".authored-plans");
+
 const run = (args: string[], cwd: string, env: Record<string, string> = {}, input?: string) => {
   const r = spawnSync(process.execPath, [cliDist, ...args], {
     cwd,
     encoding: "utf8",
-    env: childEnv(env),
+    env: childEnv({ HARDKAS_AUTHORED_PLANS_DIR: authoredDir(cwd), ...env }),
     timeout: 120_000,
     ...(input !== undefined ? { input } : {})
   });
@@ -44,7 +51,7 @@ const run = (args: string[], cwd: string, env: Record<string, string> = {}, inpu
 /** `run`, asynchronous: the loopback fake node below lives in this process, which a synchronous spawn would freeze. */
 const runAsync = (args: string[], cwd: string, env: Record<string, string> = {}, input?: string) =>
   new Promise<{ status: number | null; stdout: string; stderr: string; all: string }>((resolve) => {
-    const child = spawn(process.execPath, [cliDist, ...args], { cwd, env: childEnv(env), stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [cliDist, ...args], { cwd, env: childEnv({ HARDKAS_AUTHORED_PLANS_DIR: authoredDir(cwd), ...env }), stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     const timer = setTimeout(() => child.kill(), 120_000);
@@ -100,7 +107,7 @@ async function startSimnetFake(k: any): Promise<{ url: string; close(): Promise<
 /** stdin stays an open, silent pipe (an automation tool that never writes to it). */
 const runOpenStdin = (args: string[], cwd: string, env: Record<string, string> = {}, timeoutMs = 20_000) =>
   new Promise<{ status: number | null; killed: boolean; out: string }>((resolve) => {
-    const child = spawn(process.execPath, [cliDist, ...args], { cwd, env: childEnv(env), stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [cliDist, ...args], { cwd, env: childEnv({ HARDKAS_AUTHORED_PLANS_DIR: authoredDir(cwd), ...env }), stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (out += d));
@@ -177,6 +184,8 @@ async function realPlan(ws: string, from: { name: string; address: string }, toA
       ...(result.plannerAuthorityDetail ? { plannerAuthorityDetail: result.plannerAuthorityDetail } : {})
     } as any
   });
+  // PLAN-AUTHORSHIP-1: `tx plan` records the plan it makes; so does this stand-in for it
+  recordAuthoredPlan(plan, authoredDir(ws));
   const file = path.join(ws, `plan-${from.name}.json`);
   fs.writeFileSync(file, JSON.stringify(plan, null, 2));
   return file;

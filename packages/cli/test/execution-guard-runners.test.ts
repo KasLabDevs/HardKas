@@ -74,6 +74,8 @@ describe("Execution Guard - CLI Runners", () => {
   });
 
   it("tx-plan-runner succeeds when account network matches execution target", async () => {
+    // PLAN-AUTHORSHIP-1: the runner records the plan it made (so this user's `tx sign` signs it without --foreign-plan)
+    const recordAuthoredPlan = vi.fn();
     // Mock the SDK fees estimate
     vi.doMock("@hardkas/sdk", () => {
       return {
@@ -88,7 +90,8 @@ describe("Execution Guard - CLI Runners", () => {
             filterSpendableOrFail: vi.fn((s, u) => u),
             persist: vi.fn()
           })
-        }
+        },
+        recordAuthoredPlan
       };
     });
 
@@ -137,7 +140,7 @@ describe("Execution Guard - CLI Runners", () => {
     const { runTxPlan: dynamicRunTxPlan } = await import("../src/runners/tx-plan-runner.js");
     const { assertAccountCompatible } = await import("@hardkas/accounts");
 
-    await dynamicRunTxPlan({
+    const plan = await dynamicRunTxPlan({
       from: "alice",
       to: "bob",
       amount: "1",
@@ -147,5 +150,6 @@ describe("Execution Guard - CLI Runners", () => {
     });
 
     expect(assertAccountCompatible).toHaveBeenCalled();
+    expect(recordAuthoredPlan).toHaveBeenCalledWith(plan);
   });
 });
