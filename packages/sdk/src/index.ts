@@ -45,6 +45,8 @@ export type { FundDevWalletsOptions } from "./node.js";
 // Curated explicit exports only. No `export *`
 export { HardkasAccounts } from "./accounts.js";
 export { HardkasTx } from "./tx.js";
+// FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: plans this user made, recorded outside the workspace (tx.sign reads them)
+export { authoredPlansDir, isAuthoredPlan, recordAuthoredPlan } from "./plan-authorship.js";
 export { PAYMENT_PREFLIGHT_GUARANTEE, preflightPaymentSend } from "./payment-preflight.js";
 // ECDSA spends: the preflight's guarantee for a send with an ECDSA input
 export { PAYMENT_PREFLIGHT_GUARANTEE_ECDSA } from "./payment-preflight.js";
@@ -170,8 +172,13 @@ export { HardkasFees } from "./fees.js";
 export { HardkasL2 } from "./l2.js";
 export {
   HardkasCovenants,
+  composeV1Facts,
   deriveCovenantStatus,
   createCovenantTransitionFactArtifact,
+  type CompositeV1FactsRef,
+  type CompositeV1FactsRoute,
+  type CovenantTransitionFamily,
+  type CovenantMultiTransitionOptions,
   type CovenantTransitionFact,
   type CovenantStatusResult
 } from "./covenants.js";
@@ -183,6 +190,7 @@ export { assertLockTimeMeetsContractEntry, contractEntryLockTimeRequirements, ty
 export { HardkasKcc20, KCC20_DEFAULT_OUTPUT_SOMPI, KCC20_SDK_SCOPE, kcc20ProgramFacts, kcc20StateOfProgramState, kcc20TransferFeeSource } from "./kcc20.js";
 export type {
   Kcc20Balance,
+  Kcc20BorrowReceiveOptions,
   Kcc20DeployOptions,
   Kcc20FeeSource,
   Kcc20Holder,
@@ -443,6 +451,11 @@ export interface HardkasOptions {
    * CLI). Without `target` and `network` the workspace's `execution.default` (or its single `execution`) decides.
    */
   target?: string;
+  /**
+   * Explicit node wRPC endpoint URL override for non-simulated networks. Validated through `resolveNodeEndpoint`
+   * (and never overrides mainnet lockdown or simulator targets).
+   */
+  rpcUrl?: string;
   autoBootstrap?: boolean;
   /**
    * INT9-A (I-3b): the default RPC client of a real Kaspa world also refuses (NODE_NOT_SYNCED) a node that does not say
@@ -568,6 +581,7 @@ export class Hardkas {
    * created for it. A client handed in from outside, or assigned to `rpc` later, is never this instance's.
    */
   private readonly ownedRpc: KaspaRpcClient | undefined;
+  private readonly explicitRpcUrl: string | undefined;
 
   private constructor(
     public readonly config: LoadedConfig,
@@ -581,6 +595,7 @@ export class Hardkas {
     this.execution = resolvedExecution.execution;
     this.executionSource = resolvedExecution.source;
     this.activeNetwork = resolvedExecution.networkId;
+    this.explicitRpcUrl = options?.rpcUrl;
 
     this.mode = options?.mode || "developer";
     this.policy = {
@@ -649,7 +664,11 @@ export class Hardkas {
   private resolveRpcUrl(): string {
     // TESTNET-PORT-COLLISION-1: the one endpoint authority the CLI uses too — the user's declared endpoint, else a local
     // network's default (CANONICAL-RPC-URL: the canonical localnet for simnet), else NETWORK_ENDPOINT_REQUIRED.
-    return resolveNodeEndpoint({ config: this.config.config, networkId: this.activeNetwork }).url;
+    return resolveNodeEndpoint({
+      config: this.config.config,
+      networkId: this.activeNetwork,
+      ...(this.explicitRpcUrl !== undefined ? { explicitUrl: this.explicitRpcUrl } : {})
+    }).url;
   }
 
   /**
@@ -679,6 +698,12 @@ export class Hardkas {
 
     const effectiveAllowPublic = options.policy?.allowPublic ?? loaded.config.network?.allowPublic;
     assertPublicNetworkAllowed(activeNetwork, effectiveAllowPublic === true ? { allowPublic: true } : {});
+    if (isSimulated && options.rpcUrl !== undefined && options.rpcUrl !== "") {
+      throw new HardkasError(
+        "ENDPOINT_ON_SIMULATOR",
+        `Cannot use explicit rpcUrl (${options.rpcUrl}) on the simulated execution target; specify a node network (e.g. 'simnet', 'devnet', 'testnet-10').`
+      );
+    }
 
     if (options.wasm) {
       loaded.config.wasm = options.wasm;

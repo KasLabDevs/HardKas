@@ -1,5 +1,10 @@
-import { HardkasError, assertMainnetTransactionsDisabled, getNetworkPrefix, loadManagedKaspaWasmSync, redactUrlCredentialsInText } from "@hardkas/core";
-import { covenantIdOf } from "@hardkas/tx-builder";
+import {
+  HardkasError,
+  assertMainnetTransactionsDisabled,
+  covenantIdOfUtxo,
+  redactUrlCredentialsInText,
+  scriptPublicKeyToAddress
+} from "@hardkas/core/portable";
 import { decodeNativePsktBundle } from "./native-sign-preflight.js";
 
 /*
@@ -68,10 +73,7 @@ interface InputToCheck {
 function addressOfScript(scriptHex: unknown, networkId: string): string | undefined {
   if (typeof scriptHex !== "string" || !/^[0-9a-fA-F]{6,}$/.test(scriptHex) || scriptHex.length % 2 !== 0) return undefined;
   try {
-    const k: any = loadManagedKaspaWasmSync();
-    const spk = new k.ScriptPublicKey(parseInt(scriptHex.slice(0, 4), 16), scriptHex.slice(4));
-    const address = k.addressFromScriptPublicKey(spk, getNetworkPrefix(networkId));
-    return address ? String(address.toString()) : undefined;
+    return scriptPublicKeyToAddress(scriptHex, networkId);
   } catch {
     return undefined;
   }
@@ -160,7 +162,7 @@ export async function assertPsktInputsOnSignerNetwork(
       const found = byOutpoint.get(`${c.transactionId}:${c.index}`);
       const label = `PSKT ${c.pskt} input ${c.input} (${c.transactionId}:${c.index})`;
       if (found === undefined) missing.push(label);
-      else if (covenantIdOf(found) !== undefined) covenant.push(label);
+      else if (covenantIdOfUtxo(found) !== undefined) covenant.push(label);
     }
   }
   if (covenant.length > 0) {

@@ -1,6 +1,7 @@
 import { blake2b } from "@noble/hashes/blake2.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { schnorr, secp256k1 } from "@noble/curves/secp256k1";
+import { bytesToHex, hexToBytes } from "./bytes-portable.js";
 
 /*
  * The Kaspa signature hash of a transaction input (rusty-kaspa v2.1.0 consensus/core/src/hashing/sighash.rs,
@@ -51,7 +52,7 @@ const ZERO_HASH = new Uint8Array(32);
 
 function hex(s: string, what: string): Uint8Array {
   if (typeof s !== "string" || !/^(?:[0-9a-f]{2})*$/i.test(s)) throw sighashError(`${what} is not hex`);
-  return Uint8Array.from(Buffer.from(s, "hex"));
+  return hexToBytes(s, what);
 }
 
 function sighashError(message: string): Error {
@@ -201,7 +202,38 @@ export function kaspaEcdsaSignatureHash(tx: KaspaSighashTransaction, inputIndex:
 /** The 33-byte compressed public key (hex) of a 32-byte private key (hex): what an ECDSA P2PK script commits to. */
 export function ecdsaCompressedPublicKey(privateKeyHex: string): string {
   if (typeof privateKeyHex !== "string" || !/^[0-9a-f]{64}$/i.test(privateKeyHex)) throw sighashError("an ECDSA private key is 32 bytes (64 hex)");
-  return Buffer.from(secp256k1.getPublicKey(Uint8Array.from(Buffer.from(privateKeyHex, "hex")), true)).toString("hex");
+  return bytesToHex(secp256k1.getPublicKey(hexToBytes(privateKeyHex, "privateKey"), true));
+}
+
+/** The 32-byte BIP340 x-only public key (hex) of a 32-byte private key (hex): what a Schnorr P2PK script commits to. */
+export function schnorrXOnlyPublicKey(privateKeyHex: string): string {
+  if (typeof privateKeyHex !== "string" || !/^[0-9a-f]{64}$/i.test(privateKeyHex)) throw sighashError("a Schnorr private key is 32 bytes (64 hex)");
+  return bytesToHex(schnorr.getPublicKey(hexToBytes(privateKeyHex, "privateKey")));
+}
+
+/** Alias for compressed 33-byte secp256k1 public key (hex), used as PSKT partialSigs / bip32Derivations key. */
+export function schnorrPublicKey(privateKeyHex: string): string {
+  return ecdsaCompressedPublicKey(privateKeyHex);
+}
+
+/**
+ * Pure-JS BIP340 Schnorr signature of input `inputIndex` (65 bytes hex: the 64-byte Schnorr signature and the sighash
+ * type byte), using `kaspaSchnorrSignatureHash`. Works identically on Node, browsers, WebViews, and React Native Hermes.
+ */
+export function signKaspaInputSchnorr(input: {
+  readonly tx: KaspaSighashTransaction;
+  readonly inputIndex: number;
+  readonly utxo: KaspaSighashUtxo;
+  readonly privateKey: string;
+  readonly hashType?: number | undefined;
+}): string {
+  const hashType = input.hashType ?? SIGHASH_ALL;
+  if (typeof input.privateKey !== "string" || !/^[0-9a-f]{64}$/i.test(input.privateKey)) {
+    throw sighashError("a Schnorr private key is 32 bytes (64 hex)");
+  }
+  const msg = kaspaSchnorrSignatureHash(input.tx, input.inputIndex, input.utxo, hashType);
+  const sig = schnorr.sign(msg, hexToBytes(input.privateKey, "privateKey"));
+  return bytesToHex(sig) + hashType.toString(16).padStart(2, "0");
 }
 
 /**
@@ -219,9 +251,9 @@ export function signKaspaInputEcdsa(input: {
   const hashType = input.hashType ?? SIGHASH_ALL;
   if (typeof input.privateKey !== "string" || !/^[0-9a-f]{64}$/i.test(input.privateKey)) throw sighashError("an ECDSA private key is 32 bytes (64 hex)");
   const msg = kaspaEcdsaSignatureHash(input.tx, input.inputIndex, input.utxo, hashType);
-  const sig = secp256k1.sign(msg, Uint8Array.from(Buffer.from(input.privateKey, "hex")), { lowS: true, prehash: false });
+  const sig = secp256k1.sign(msg, hexToBytes(input.privateKey, "privateKey"), { lowS: true, prehash: false });
   if (sig.s > SECP256K1_HALF_N) throw sighashError("the signature is not low-S");
-  return Buffer.from(sig.toCompactRawBytes()).toString("hex") + hashType.toString(16).padStart(2, "0");
+  return bytesToHex(sig.toCompactRawBytes()) + hashType.toString(16).padStart(2, "0");
 }
 
 /**
@@ -239,14 +271,14 @@ export function verifyKaspaInputSignatureEcdsa(input: {
 }): boolean {
   try {
     if (!/^[0-9a-f]{130}$/i.test(input.signature) || !/^(02|03)[0-9a-f]{64}$/i.test(input.publicKey)) return false;
-    const sig = Buffer.from(input.signature, "hex");
+    const sig = hexToBytes(input.signature, "signature");
     const hashType = sig[64]!;
     if (!(input.allowedTypes ?? [SIGHASH_ALL]).includes(hashType)) return false;
     const compact = Uint8Array.from(sig.subarray(0, 64));
-    const s = BigInt("0x" + Buffer.from(compact.subarray(32)).toString("hex"));
+    const s = BigInt("0x" + bytesToHex(compact.subarray(32)));
     if (s === 0n || s > SECP256K1_HALF_N) return false;
     const msg = kaspaEcdsaSignatureHash(input.tx, input.inputIndex, input.utxo, hashType);
-    return secp256k1.verify(compact, msg, Uint8Array.from(Buffer.from(input.publicKey, "hex")), { lowS: true, prehash: false });
+    return secp256k1.verify(compact, msg, hexToBytes(input.publicKey, "publicKey"), { lowS: true, prehash: false });
   } catch {
     return false;
   }
@@ -303,11 +335,11 @@ export function verifyKaspaInputSignature(input: {
 }): boolean {
   try {
     if (!/^[0-9a-f]{130}$/i.test(input.signature) || !/^[0-9a-f]{64}$/i.test(input.publicKey)) return false;
-    const sig = Buffer.from(input.signature, "hex");
+    const sig = hexToBytes(input.signature, "signature");
     const hashType = sig[64]!;
     if (!(input.allowedTypes ?? [SIGHASH_ALL]).includes(hashType)) return false;
     const msg = kaspaSchnorrSignatureHash(input.tx, input.inputIndex, input.utxo, hashType);
-    return schnorr.verify(Uint8Array.from(sig.subarray(0, 64)), msg, Uint8Array.from(Buffer.from(input.publicKey, "hex")));
+    return schnorr.verify(Uint8Array.from(sig.subarray(0, 64)), msg, hexToBytes(input.publicKey, "publicKey"));
   } catch {
     return false;
   }

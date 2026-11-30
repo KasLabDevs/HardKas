@@ -10,6 +10,7 @@ import {
 } from "@hardkas/artifacts";
 import {
   HardkasError,
+  assertMainnetConnectionsDisabled,
   declaredNetworkIdOf,
   getSilContract,
   loadManagedKaspaWasmSync,
@@ -295,6 +296,38 @@ export interface CovenantSignOptions {
   readonly keystorePassword?: string | undefined;
   /** Library use: a key resolver of your own (default: this workspace's accounts). */
   readonly keys?: V1KeyResolver | undefined;
+}
+
+export type CompositeV1FactsRef = Parameters<V1EngineFacts["contract"]>[0];
+
+export interface CompositeV1FactsRoute {
+  readonly match: (ref: CompositeV1FactsRef) => boolean;
+  readonly facts: V1EngineFacts;
+}
+
+/** Routes contract-facts lookups per contract reference before falling back to a default facts resolver. */
+export function composeV1Facts(routes: readonly CompositeV1FactsRoute[], fallback: V1EngineFacts): V1EngineFacts {
+  const resolverFor = (ref: CompositeV1FactsRef | undefined) => (ref && routes.find((r) => r.match(ref))?.facts) || fallback;
+  return {
+    contract: (ref) => resolverFor(ref).contract(ref),
+    successor: (plan, inputIndex, current) => resolverFor(plan?.inputs?.[inputIndex]?.contract).successor(plan, inputIndex, current)
+  };
+}
+
+export interface CovenantTransitionFamily {
+  readonly covenantId: string;
+  readonly inputs: ReadonlyArray<{ readonly outpoint: { readonly transactionId: string; readonly index: number }; readonly contract: V1ContractRef; readonly computeBudget?: number | "estimate" | undefined }>;
+  readonly continuations: ReadonlyArray<{ readonly amountSompi: bigint | "rest"; readonly state: Readonly<Record<string, V1ArgValue>> }>;
+  readonly facts?: V1EngineFacts | undefined;
+}
+
+export interface CovenantMultiTransitionOptions {
+  readonly transitions: ReadonlyArray<CovenantTransitionFamily>;
+  readonly payments?: ReadonlyArray<{ readonly address: string; readonly amountSompi: bigint }> | undefined;
+  readonly funder?: string | undefined;
+  readonly feeSompi?: bigint | undefined;
+  readonly maxFeeSompi?: bigint | undefined;
+  readonly lockTime?: LockTimeRequest | undefined;
 }
 
 // Re-export the artifact type for backward compatibility with code that
@@ -622,6 +655,12 @@ export class HardkasCovenants {
     const funder = this.funderAddress(options.funder);
     const facts = this.factsOf(sign);
     const base = await facts.contract(options.contract as any);
+    if (!base.declarations || base.declarations.length === 0) {
+      throw new HardkasError(
+        "COVENANT_POLICY_NOT_FOUND",
+        `contract '${base.contractName}' declares no #[covenant] entrypoints; use planContractDeploy/planContractSpend for non-covenant P2SH contracts, or annotate a #[covenant(..., termination = allowed)] function to permit 1->0 termination`
+      );
+    }
     const outputs = options.outputs.map((o) => ({ address: this.addressOf(o.state ? v1ContractFactsAtState(base, this.sil(o.state)) : base), amountSompi: o.amountSompi }));
     const total = outputs.reduce((s, o) => s + o.amountSompi, 0n);
     const states = options.outputs.every((o) => o.state !== undefined) ? { states: options.outputs.map((o) => o.state!) } : options.outputs.some((o) => o.state !== undefined) ? undefined : {};
@@ -647,63 +686,169 @@ export class HardkasCovenants {
    * upstream estimate when asked for ("estimate"); else V1_COMPUTE_BUDGET_REQUIRED.
    */
   async planTransition(options: CovenantTransitionOptions, sign: CovenantSignOptions = {}): Promise<any> {
+    return this.planTransitionsCore(
+      {
+        transitions: [{ covenantId: options.covenantId, inputs: options.inputs, continuations: options.continuations }],
+        ...(options.payments !== undefined ? { payments: options.payments } : {}),
+        ...(options.funder !== undefined ? { funder: options.funder } : {}),
+        ...(options.feeSompi !== undefined ? { feeSompi: options.feeSompi } : {}),
+        ...(options.maxFeeSompi !== undefined ? { maxFeeSompi: options.maxFeeSompi } : {}),
+        ...(options.lockTime !== undefined ? { lockTime: options.lockTime } : {})
+      },
+      sign,
+      true
+    );
+  }
+
+  /**
+   * Transitions multiple distinct covenant families atomically in one v1 transaction (e.g. an AMM covenant + KCC-20
+   * token covenant), placing each family's authorizing input index and continuations in `nextState`.
+   */
+  async planMultiTransition(options: CovenantMultiTransitionOptions, sign: CovenantSignOptions = {}): Promise<any> {
+    return this.planTransitionsCore(options, sign, false);
+  }
+
+  /** Composes contract-specific facts routes over this workspace's default facts resolver. */
+  composeFacts(routes: readonly CompositeV1FactsRoute[], options: Pick<CovenantSignOptions, "facts" | "compileRecords"> = {}): V1EngineFacts {
+    return composeV1Facts(routes, this.factsOf(options));
+  }
+
+  private async planTransitionsCore(
+    options: CovenantMultiTransitionOptions,
+    sign: CovenantSignOptions,
+    singleMode: boolean
+  ): Promise<any> {
+    assertMainnetConnectionsDisabled(
+      [String(this.sdk.network), this.networkId()],
+      singleMode ? "sdk.covenants.planTransition" : "sdk.covenants.planMultiTransition"
+    );
     // R3-F · CLTV: a lock time that is not a typed value is refused before anything is read (LOCK_TIME_INVALID)
-    const lockTime = parseLockTimeRequest(options.lockTime, "planTransition lockTime");
-    const facts = this.factsOf(sign);
-    const covenantId = options.covenantId.toLowerCase();
-    const inputs: any[] = [];
-    let leaderFacts: V1ContractFacts | undefined;
-    for (const [i, input] of options.inputs.entries()) {
-      const base = await facts.contract(input.contract as any);
-      const at = input.contract.state ? v1ContractFactsAtState(base, this.sil(input.contract.state)) : base;
-      if (i === 0) leaderFacts = at;
-      // R3-F · the leader's policy: its top-level `require(tx.daa >= x)` / `require(tx.time >= t)` against the lock time
-      const policy = input.contract.policy;
-      if (i === 0 && policy !== undefined && getSilContract(at.artifact, at.contractName).contract.cov_decl_to_abi?.[policy] === input.contract.entry) {
-        assertLockTimeMeetsContractEntry(
-          lockTime !== undefined ? lockTimeValueOf(lockTime) : 0n,
-          contractEntryLockTimeRequirements({ ast: at.ast, entry: input.contract.entry, policy, constructorArgs: at.constructorArgs }),
-          `${at.contractName}.${policy} (covenant ${covenantId})`
-        );
-      }
-      const address = this.addressOf(at);
-      const listed = await this.listed(address);
-      const key = `${input.outpoint.transactionId.toLowerCase()}:${input.outpoint.index}`;
-      const utxo = listed.get(key);
-      if (!utxo) throw new HardkasError("INPUT_NOT_UNSPENT", `input ${i} (${key}) is not listed unspent at ${address} (the contract holding the state the plan names)`);
-      if (utxo.covenantId !== covenantId) throw new HardkasError("INPUT_DIFFERS_FROM_NODE", `input ${i} (${key}) carries covenant ${utxo.covenantId ?? "none"} at the node, not ${covenantId}`);
-      const budget = this.budgetFor(`input ${i}`, "covenant", at, input.contract, utxo.scriptPublicKey, input.computeBudget);
-      inputs.push({
-        outpoint: { transactionId: input.outpoint.transactionId.toLowerCase(), index: input.outpoint.index },
-        amountSompi: String(utxo.amountSompi),
-        address,
-        scriptPublicKey: utxo.scriptPublicKey,
-        ...(utxo.blockDaaScore !== undefined ? { blockDaaScore: String(utxo.blockDaaScore) } : {}),
-        covenantId,
-        kind: "covenant",
-        computeBudget: budget,
-        contract: input.contract
-      });
+    const lockTime = parseLockTimeRequest(options.lockTime, singleMode ? "planTransition lockTime" : "planMultiTransition lockTime");
+    if (!Array.isArray(options.transitions) || options.transitions.length === 0) {
+      throw new HardkasError("V1_PLAN_INVALID", "at least one covenant transition family is required");
     }
-    const restCount = options.continuations.filter((c) => c.amountSompi === "rest").length;
-    if (restCount > 1 || (restCount === 1 && options.funder)) {
+    const seenIds = new Set<string>();
+    let totalRestCount = 0;
+    let totalContinuations = 0;
+    for (const family of options.transitions) {
+      const covenantId = String(family.covenantId).toLowerCase();
+      if (seenIds.has(covenantId)) {
+        throw new HardkasError("V1_PLAN_INVALID", `duplicate covenantId '${covenantId}' in transitions; combine all inputs and continuations of one covenant into a single entry`);
+      }
+      seenIds.add(covenantId);
+      if (!Array.isArray(family.inputs) || family.inputs.length === 0) {
+        throw new HardkasError("V1_PLAN_INVALID", `covenant ${covenantId}: at least one input is required`);
+      }
+      if (!Array.isArray(family.continuations)) {
+        throw new HardkasError("V1_PLAN_INVALID", `covenant ${covenantId}: continuations must be a list`);
+      }
+      totalRestCount += family.continuations.filter((c: CovenantTransitionFamily["continuations"][number]) => c.amountSompi === "rest").length;
+      totalContinuations += family.continuations.length;
+    }
+    if (totalRestCount > 1 || (totalRestCount === 1 && options.funder)) {
       throw new HardkasError("V1_PLAN_INVALID", "one continuation at most takes the rest of the covenant's value, and only when the covenant pays its own fee (no funder)");
     }
-    const continuationsAt = (rest: bigint) =>
-      options.continuations.map((c) => ({
-        address: this.addressOf(v1ContractFactsAtState(leaderFacts!, this.sil(c.state))),
-        amountSompi: String(c.amountSompi === "rest" ? rest : c.amountSompi),
-        covenant: { authorizingInput: 0, covenantId }
-      }));
-    const continuations = continuationsAt(0n);
     const payments = (options.payments ?? []).map((p) => ({ address: p.address, amountSompi: String(p.amountSompi), role: "payment" as const }));
-    const nextState = [{ covenantId, input: 0, outputs: continuations.map((_, k) => k), states: options.continuations.map((c) => c.state) }];
+    if (totalContinuations === 0 && payments.length === 0 && !options.funder) {
+      throw new HardkasError("V1_PLAN_INVALID", "a transaction must produce at least one continuation, payment, or funder change output");
+    }
+
+    const baseFacts = this.factsOf(sign);
+    const inputs: any[] = [];
+    const familyRoutes: CompositeV1FactsRoute[] = [];
+    const plannedFamilies: Array<{
+      covenantId: string;
+      leaderIndex: number;
+      leaderFacts: V1ContractFacts;
+      continuations: CovenantTransitionFamily["continuations"];
+      contStart: number;
+    }> = [];
+    let contCursor = 0;
+
+    for (const family of options.transitions) {
+      const covenantId = String(family.covenantId).toLowerCase();
+      const familyFacts = family.facts ?? baseFacts;
+      if (family.facts) {
+        const refMatch = family.inputs.map((inp: CovenantTransitionFamily["inputs"][number]) => inp.contract);
+        familyRoutes.push({
+          match: (ref) =>
+            refMatch.some(
+              (m: V1ContractRef) =>
+                m.contract === ref.contract &&
+                m.compileRecord?.contentHash === ref.compileRecord?.contentHash &&
+                m.compileRecord?.artifactSha256 === ref.compileRecord?.artifactSha256
+            ),
+          facts: familyFacts
+        });
+      }
+      const leaderIndex = inputs.length;
+      let leaderFacts: V1ContractFacts | undefined;
+      for (const [i, input] of family.inputs.entries()) {
+        const base = await familyFacts.contract(input.contract as any);
+        const at = input.contract.state ? v1ContractFactsAtState(base, this.sil(input.contract.state)) : base;
+        if (i === 0) leaderFacts = at;
+        // R3-F · the leader's policy: its top-level `require(tx.daa >= x)` / `require(tx.time >= t)` against the lock time
+        const policy = input.contract.policy;
+        if (i === 0 && policy !== undefined && getSilContract(at.artifact, at.contractName).contract.cov_decl_to_abi?.[policy] === input.contract.entry) {
+          assertLockTimeMeetsContractEntry(
+            lockTime !== undefined ? lockTimeValueOf(lockTime) : 0n,
+            contractEntryLockTimeRequirements({ ast: at.ast, entry: input.contract.entry, policy, constructorArgs: at.constructorArgs }),
+            `${at.contractName}.${policy} (covenant ${covenantId})`
+          );
+        }
+        const address = this.addressOf(at);
+        const listed = await this.listed(address);
+        const key = `${input.outpoint.transactionId.toLowerCase()}:${input.outpoint.index}`;
+        const utxo = listed.get(key);
+        const inputLabel = singleMode ? `input ${i}` : `covenant ${covenantId} input ${i}`;
+        if (!utxo) throw new HardkasError("INPUT_NOT_UNSPENT", `${inputLabel} (${key}) is not listed unspent at ${address} (the contract holding the state the plan names)`);
+        if (utxo.covenantId !== covenantId) throw new HardkasError("INPUT_DIFFERS_FROM_NODE", `${inputLabel} (${key}) carries covenant ${utxo.covenantId ?? "none"} at the node, not ${covenantId}`);
+        const budget = this.budgetFor(inputLabel, "covenant", at, input.contract, utxo.scriptPublicKey, input.computeBudget);
+        inputs.push({
+          outpoint: { transactionId: input.outpoint.transactionId.toLowerCase(), index: input.outpoint.index },
+          amountSompi: String(utxo.amountSompi),
+          address,
+          scriptPublicKey: utxo.scriptPublicKey,
+          ...(utxo.blockDaaScore !== undefined ? { blockDaaScore: String(utxo.blockDaaScore) } : {}),
+          covenantId,
+          kind: "covenant",
+          computeBudget: budget,
+          contract: input.contract
+        });
+      }
+      plannedFamilies.push({
+        covenantId,
+        leaderIndex,
+        leaderFacts: leaderFacts!,
+        continuations: family.continuations,
+        contStart: contCursor
+      });
+      contCursor += family.continuations.length;
+    }
+
+    const facts = familyRoutes.length > 0 ? composeV1Facts(familyRoutes, baseFacts) : baseFacts;
+    const continuationsAt = (rest: bigint) =>
+      plannedFamilies.flatMap((f) =>
+        f.continuations.map((c) => ({
+          address: this.addressOf(v1ContractFactsAtState(f.leaderFacts, this.sil(c.state))),
+          amountSompi: String(c.amountSompi === "rest" ? rest : c.amountSompi),
+          covenant: { authorizingInput: f.leaderIndex, covenantId: f.covenantId }
+        }))
+      );
+    const continuations = continuationsAt(0n);
+    const nextState = plannedFamilies.map((f) => ({
+      covenantId: f.covenantId,
+      input: f.leaderIndex,
+      outputs: f.continuations.map((_, k) => f.contStart + k),
+      states: f.continuations.map((c) => c.state)
+    }));
     // R3-F · CLTV: every input here is at sequence 0 (never void); the plan records the lock with the node's position
     const lockExtra: Record<string, unknown> = lockTime !== undefined ? { lockTime: planLockTimeRecord(lockTime, await readLockTimeChainPoint(this.sdk.rpc as any)) } : {};
     const covenantIn = inputs.reduce((s, i) => s + BigInt(i.amountSompi), 0n);
     const out = [...continuations, ...payments].reduce((s, o) => s + BigInt(o.amountSompi), 0n);
     const from = options.funder ? this.funderAddress(options.funder) : (inputs[0]!.address as string);
-    if (restCount === 1) {
+    const label = plannedFamilies.length > 1 ? "multi-covenant transition" : "covenant transition";
+    if (totalRestCount === 1) {
       // the covenant pays: the "rest" continuation keeps what the other outputs and the fee leave; the fee is the floor of
       // the very transaction it leaves (or feeSompi if larger) until both settle
       let fee = options.feeSompi ?? 0n;
@@ -713,7 +858,7 @@ export class HardkasCovenants {
         const body = this.bodyOf(inputs, [...continuationsAt(rest), ...payments], fee, options.maxFeeSompi, { nextState, ...lockExtra });
         const floor = await this.floorOf(body, from, facts);
         const next = options.feeSompi !== undefined && options.feeSompi > floor ? options.feeSompi : floor;
-        if (next === fee) return this.plan({ body, from: { address: from }, purpose: "covenant transition" });
+        if (next === fee) return this.plan({ body, from: { address: from }, purpose: label });
         fee = next;
       }
       throw new HardkasError("V1_FEE_UNSTABLE", "the fee and the continuation that pays it did not settle in six rounds");
@@ -725,7 +870,7 @@ export class HardkasCovenants {
       const floor = await this.floorOf(body, from, facts);
       if (fee < floor) throw new HardkasError("FEE_BELOW_V1_FLOOR", `the covenant's inputs leave ${fee} sompi for the fee; the node's floor for this transaction is ${floor}`, { metadata: { feeSompi: String(fee), floorSompi: String(floor) } });
       this.assertRemainderFee("transition", fee, floor, options.maxFeeSompi, covenantIn);
-      return this.plan({ body, from: { address: from }, purpose: "covenant transition" });
+      return this.plan({ body, from: { address: from }, purpose: label });
     }
     const p2pkBudget = proposeComputeBudget({ kind: "p2pk" })!.budget;
     const build = (coins: readonly V1FeeCoin[], fee: bigint): V1PlanBody => {
@@ -736,7 +881,7 @@ export class HardkasCovenants {
       return this.bodyOf([...inputs, ...feeInputs], outs, fee, options.maxFeeSompi, { nextState, ...lockExtra });
     };
     const body = await this.withFloor(from, out - covenantIn > 0n ? out - covenantIn : 0n, options.feeSompi, build, facts);
-    return this.plan({ body, from: { address: from, input: options.funder }, purpose: "covenant transition (fee from the funder)" });
+    return this.plan({ body, from: { address: from, input: options.funder }, purpose: `${label} (fee from the funder)` });
   }
 
   /**

@@ -1,18 +1,22 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import { KASPA_WASM_REFERENCE, getToolchainInstallDir, verifyManagedToolchainSync } from "./toolchains.js";
+import { getPortableKaspaWasm } from "./kaspa-wasm-registry.js";
 
 const localRequire = createRequire(import.meta.url);
 const managedModules = new Map<string, any>();
 
 /**
- * Loads the pinned official Kaspa WASM SDK from the managed toolchain directory.
+ * Loads the pinned official Kaspa WASM SDK from the managed toolchain directory, or uses an explicitly registered
+ * portable instance when set via `registerPortableKaspaWasm()`.
  *
  * Fails closed: a missing install or any file that differs from the pin is an
  * error, never a fallback to another SDK. Synchronous so that synchronous
  * callers (transaction planning, address derivation) share the same authority.
  */
 export function loadManagedKaspaWasmSync(): any {
+  const registered = getPortableKaspaWasm();
+  if (registered) return registered;
   const dir = getToolchainInstallDir(KASPA_WASM_REFERENCE);
 
   const cached = managedModules.get(dir);

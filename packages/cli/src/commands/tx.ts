@@ -515,6 +515,7 @@ export function registerTxCommands(program: Command) {
     .option("--target <name>", "Named execution target from hardkas.config.ts")
     .option("--password-env <env>", "Read the encrypted account's keystore password from this environment variable")
     .option("--password-stdin", "Read the encrypted account's keystore password from stdin", false)
+    .option("--foreign-plan", "Sign a node-network plan not made by this user here (another machine or person, or edited after planning); read the outputs the refusal lists first", false)
     .option("--wait-lock", "No effect, kept for compatibility: the command takes no lock of its own, and each store write waits for the store (up to 30 s)", false)
     .option("--lock-timeout <ms>", "No effect, kept for compatibility (see --wait-lock)", "30000")
     .option("--json", "Output as JSON", false)
@@ -531,6 +532,7 @@ export function registerTxCommands(program: Command) {
           target?: string;
           passwordEnv?: string;
           passwordStdin: boolean;
+          foreignPlan: boolean;
           waitLock: boolean;
           lockTimeout: string;
           json: boolean;
@@ -582,6 +584,7 @@ export function registerTxCommands(program: Command) {
               : {}),
             ...(options.passwordEnv ? { passwordEnv: options.passwordEnv } : {}),
             passwordStdin: options.passwordStdin,
+            ...(options.foreignPlan === true ? { allowForeignPlan: true } : {}),
             json: options.json,
             workspaceRoot
           });
@@ -601,6 +604,25 @@ export function registerTxCommands(program: Command) {
             UI.writeJson(signedArtifact);
           } else {
             getOutput().writeLine(formatSignedTxArtifact(signedArtifact));
+            // FORENSIC 2026-11-27 · TX-01: what was signed, output by output (From/To/Amount above are the plan's header,
+            // which names the first payment only): every output, the change and the fee the transaction pays.
+            const signedPlan: any = planArtifact;
+            if (Array.isArray(signedPlan?.outputs)) {
+              const { formatSompiToKas } = await import("@hardkas/core");
+              const sompi = (v: unknown): bigint => (typeof v === "string" && /^\d+$/.test(v) ? BigInt(v) : 0n);
+              const sum = (xs: any[]) => xs.reduce((acc: bigint, x: any) => acc + sompi(x?.amountSompi), 0n);
+              const changeSompi = signedPlan.change ? sompi(signedPlan.change.amountSompi) : 0n;
+              getOutput().writeLine(`\nSigned outputs (${signedPlan.outputs.length}):`);
+              signedPlan.outputs.forEach((o: any, i: number) =>
+                getOutput().writeLine(`  ${i + 1}. ${o.address}  ${formatSompiToKas(sompi(o.amountSompi))} KAS`)
+              );
+              if (changeSompi > 0n)
+                getOutput().writeLine(`Change:       ${signedPlan.change.address}  ${formatSompiToKas(changeSompi)} KAS`);
+              if (Array.isArray(signedPlan.inputs)) {
+                const paid = sum(signedPlan.inputs) - sum(signedPlan.outputs) - changeSompi;
+                getOutput().writeLine(`Fee paid:     ${formatSompiToKas(paid)} KAS`);
+              }
+            }
             if (options.out)
               getOutput().writeLine(`\nSigned artifact saved to: ${options.out}`);
           }

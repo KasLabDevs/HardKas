@@ -46,6 +46,7 @@ import {
 import { TxPlanService, assertFeeWithinLimitInForce, covenantIdOf, feeLimitInForce, type UtxoProvider } from "@hardkas/tx-builder";
 import { createTxPlanArtifact, type SignedTxArtifact, type TxPlanArtifact } from "@hardkas/artifacts";
 import { assertSdkMayConnect } from "./mainnet-lockdown.js";
+import { recordAuthoredPlan } from "./plan-authorship.js";
 import type { SendTxOptions } from "./tx.js";
 import type { Hardkas } from "./index.js";
 
@@ -416,6 +417,8 @@ export class HardkasHdWallets {
         ...(result.plannerAuthorityDetail ? { plannerAuthorityDetail: result.plannerAuthorityDetail } : {})
       } as any
     }) as unknown as TxPlanArtifact;
+    // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: this user made this plan (tx.sign reads the record)
+    recordAuthoredPlan(plan);
 
     const inputs: HdWalletPlannedInput[] = (plan.inputs as any[]).map((input, i) => {
       const where = byAddress.get(String(input.address));
@@ -488,7 +491,8 @@ export class HardkasHdWallets {
         const where = byAddress.get(input.address)!;
         authorizers[input.index] = new PrivateKeyAuthorizer(`hd-wallet:${opened.descriptor.label}`, opened.privateKeyHex(where.account, where.chain, where.index));
       }
-      const signed = (await this.sdk.tx.sign(planned.plan, { authorizers })) as SignedTxArtifact;
+      // FORENSIC 2026-11-27 · TX-01: the change goes to the wallet's own change address, derived here, never read from the plan
+      const signed = (await this.sdk.tx.sign(planned.plan, { authorizers, expectedChangeAddress: planned.change.address })) as SignedTxArtifact;
       const sent = await this.sdk.tx.send(signed, options.send ?? {});
       if (sent?.submitted === true || sent?.alreadySubmitted === true) {
         const account = options.account ?? 0;

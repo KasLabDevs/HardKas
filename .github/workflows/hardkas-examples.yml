@@ -12,13 +12,30 @@ permissions:
   contents: read
 
 jobs:
+  # MAC-INSTALL-1 (2026-11-29): on the three runner OSes, since HardKAS has to work on each (it ran on Linux only). The
+  # Ubuntu check keeps its old name, the job id (a branch rule may require it). Every step runs in bash (Git Bash on
+  # Windows). On Windows, TEMP is moved off its 8.3 short name and a failed turbo run is tried once more, as in ci.yml.
   validate-examples:
-    runs-on: ubuntu-latest
+    name: ${{ matrix.os == 'ubuntu-latest' && 'validate-examples' || format('validate-examples ({0})', matrix.os) }}
+    runs-on: ${{ matrix.os }}
     # RC1 · R3: bounded like the other jobs (GitHub's default is 6 h); it took ~40 min on 230123e87.
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0 (node24; resolved with git ls-remote on 2026-11-09)
+
+      - name: Long-name temp directory (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Install Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0 (node24; resolved with git ls-remote on 2026-11-09)
@@ -38,10 +55,18 @@ jobs:
       # (packages/simulator's consensus-vectors.simnet.test.ts imports @hardkas/testing, which the simulator cannot
       # declare: testing depends on it). turbo.json now builds @hardkas/testing before the simulator's typecheck.
       - name: Typecheck
-        run: pnpm typecheck
+        run: |
+          if pnpm typecheck; then exit 0; fi
+          if [ "$RUNNER_OS" != "Windows" ]; then exit 1; fi
+          echo "::warning::turbo typecheck failed on the Windows runner; trying once more (CI-WIN-TURBO)"
+          pnpm typecheck
 
       - name: Build packages
-        run: pnpm build
+        run: |
+          if pnpm build; then exit 0; fi
+          if [ "$RUNNER_OS" != "Windows" ]; then exit 1; fi
+          echo "::warning::turbo build failed on the Windows runner; trying once more (CI-WIN-TURBO)"
+          pnpm build
 
       # HardKAS loads only the pinned official Kaspa WASM SDK and compiles SilverScript only with the pinned official
       # silverc release (kaspanet/silverscript v1.0.0); the install verifies the release asset and every file against
@@ -52,6 +77,7 @@ jobs:
           ids: kaspa-wasm silverc
 
       # HK-22: the canonical gate (pnpm test) runs in ci.yml on Ubuntu, Windows and macOS; it is not repeated here.
+      # These examples run on the same three since MAC-INSTALL-1.
 
       # M-03 (2026-11-07): 01, 02, 03 and 06 ended in `|| echo "skipped (no node)"`, so a failure was reported as a
       # pass. They run on the in-memory simulator (Hardkas.create() opens the simulated network) and need no node:

@@ -74,21 +74,21 @@ jobs:
           build
 
       # RC1 · R3: cached per pin set, every file verified against the pin, only a failed download retried
-      # (.github/actions/hardkas-toolchains, scripts/ci-toolchain-install.mjs). silverc is pinned only for linux-x64 and
-      # win32-x64, so macOS installs kaspa-wasm alone (on 157fc03e4 the macOS gate failed on `toolchain install silverc`,
-      # which is not offered there); the canonical gate needs no silverc anyway (vitest.config.ts).
+      # (.github/actions/hardkas-toolchains, scripts/ci-toolchain-install.mjs). silverc is pinned for every runner OS since
+      # 2026-11-29 (macOS used to install kaspa-wasm alone: on 157fc03e4 the macOS gate failed on `toolchain install
+      # silverc`, which was not offered there); the canonical gate needs no silverc anyway (vitest.config.ts).
       - name: Install pinned toolchains
         uses: ./.github/actions/hardkas-toolchains
         with:
-          ids: ${{ runner.os == 'macOS' && 'kaspa-wasm' || 'kaspa-wasm silverc' }}
+          ids: kaspa-wasm silverc
 
       - name: Canonical gate
         run: pnpm test
 
       # AUDIT 2026-11-21 (A5): the hermetic e2e suites (built CLI, simulator, no node) ran in no workflow. The one that
       # manages a node (node-programmatic) stays in docker-suites.yml, which gives it a disposable engine.
+      # MAC-INSTALL-1 (2026-11-29): on the three runner OSes; until then they ran on Linux only.
       - name: Hermetic e2e (built CLI, no node)
-        if: runner.os == 'Linux'
         run: >-
           pnpm vitest run --config vitest.e2e.config.ts --no-file-parallelism
           packages/cli/test/artifact-create.e2e.test.ts
@@ -229,14 +229,33 @@ jobs:
   # release check P: they are packed from the release build (`pnpm release:build`: every published dist/ deleted, then built
   # with turbo --force, so no cached output is restored over older files), and the audit refuses any other dist/ and
   # flags every file the entry points do not reach (UNREFERENCED_FILE).
+  # MAC-INSTALL-1 (2026-11-29): on the three runner OSes, like the canonical gate. HardKAS has to install and run on each,
+  # and an install was reported broken on macOS, where only the repository's own gate had run, never an install of the
+  # packed packages. The Ubuntu check keeps its old name (a branch rule may require it). Every step runs in bash (Git Bash
+  # on Windows), so "$RUNNER_TEMP" means the same on all three.
   release-tarballs:
-    name: Release tarballs (audit and consumer smoke)
-    runs-on: ubuntu-latest
+    name: ${{ matrix.os == 'ubuntu-latest' && 'Release tarballs (audit and consumer smoke)' || format('Release tarballs (audit and consumer smoke, {0})', matrix.os) }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0 (node24; resolved with git ls-remote on 2026-11-09)
+
+      # As in the canonical gate (RC1 · R3): TEMP on GitHub's Windows runner is an 8.3 short name, and RUNNER_TEMP has
+      # none. The smoke makes its consumer project under TEMP.
+      - name: Long-name temp directory (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Setup Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0 (node24; resolved with git ls-remote on 2026-11-09)
@@ -252,8 +271,14 @@ jobs:
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
 
+      # CI-WIN-TURBO, as in the canonical gate: on Windows only, a failed build is tried once more (a real compile error
+      # fails both attempts). release:build deletes its stamp and every published dist/ first, so the retry starts clean.
       - name: Release build (clean dist, no turbo cache)
-        run: pnpm release:build
+        run: |
+          if pnpm release:build; then exit 0; fi
+          if [ "$RUNNER_OS" != "Windows" ]; then exit 1; fi
+          echo "::warning::release build failed on the Windows runner; trying once more (CI-WIN-TURBO)"
+          pnpm release:build
 
       - name: Tarball audit (check-release-tarballs, unreferenced files included)
         run: node scripts/check-release-tarballs.mjs --pack --dir "$RUNNER_TEMP/release-tarballs" --report "$RUNNER_TEMP/release-tarballs.json"

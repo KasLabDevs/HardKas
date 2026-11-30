@@ -28,6 +28,14 @@ const AST = path.join(repoRoot, "packages", "accounts", "test", "fixtures", "v1-
 const json = (p: string) => JSON.parse(fs.readFileSync(p, "utf8"));
 const ctx = { ...systemRuntimeContext, clock: { ...systemRuntimeContext.clock, now: () => Date.parse("2026-10-26T00:00:00.000Z") } } as any;
 
+/**
+ * FORENSIC 2026-11-27 · LEAD-01: the corpus plans are dated 2026-10-26, and signing and sending refuse a plan older than
+ * 30 days on the clock they run on (STALE_ARTIFACT_REFUSED). A suite that sends them runs on a controlled clock the day
+ * after (only Date is controlled; timers are real), as tx-fee-guard-1 does. On the wall clock it turned red on 2026-11-26
+ * with no product defect.
+ */
+export const CORPUS_CLOCK_NOW = Date.parse("2026-10-27T00:00:00.000Z");
+
 export const FIXTURE_KEY = "b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef";
 export const FIXTURE_XONLY = "dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659";
 export const FIXTURE = "kaspasim:qr0lr4ml9fn3chekrqmjdkergxl93l4wrk3dankcgvjq776s9wn9jeadh9sjw";

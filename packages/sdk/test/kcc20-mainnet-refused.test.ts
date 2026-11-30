@@ -71,10 +71,16 @@ describe("R3-A3 · sdk.kcc20 on mainnet: refused first, nothing read, nothing co
         const deployAll = await settle(sdk.kcc20.deploy({ program, holders: [{ owner: "22".repeat(32), amount: 1n }], funder: "alice" }, { keys }));
         const transfer = await settle(sdk.kcc20.planTransfer({ covenantId, from: "alice", to: [{ owner: "22".repeat(32), amount: 1n }] }, { keys }));
         const transferAll = await settle(sdk.kcc20.transfer({ covenantId, from: "alice", to: [{ owner: "22".repeat(32), amount: 1n }] }, { keys }));
+        const borrow = await settle(
+          (sdk.kcc20 as any).planBorrowReceive({ covenantId, targetOutpoint: { transactionId: "11".repeat(32), index: 0 }, receiveAmount: 10n, from: "alice" }, { keys })
+        );
+        const borrowAll = await settle(
+          (sdk.kcc20 as any).borrowReceive({ covenantId, targetOutpoint: { transactionId: "11".repeat(32), index: 0 }, receiveAmount: 10n, from: "alice" }, { keys })
+        );
         const sign = await settle(sdk.kcc20.sign({ networkId: declared, txVersion: 1 }, { keys }));
         const holdings = await settle(sdk.kcc20.holdings(covenantId));
         const balance = await settle(sdk.kcc20.balance(covenantId, "22".repeat(32)));
-        expect([deploy.code, deployAll.code, transfer.code, transferAll.code, sign.code]).toEqual(Array(5).fill("MAINNET_SIGNING_DISABLED"));
+        expect([deploy.code, deployAll.code, transfer.code, transferAll.code, borrow.code, borrowAll.code, sign.code]).toEqual(Array(7).fill("MAINNET_SIGNING_DISABLED"));
         expect([holdings.code, balance.code]).toEqual(["MAINNET_CONNECTION_DISABLED", "MAINNET_CONNECTION_DISABLED"]);
         expect(calls, "no key was asked for").toEqual([]);
         expect(node.connections(), "the mainnet endpoint was never contacted").toBe(0);

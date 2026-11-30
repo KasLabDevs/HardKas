@@ -162,7 +162,7 @@ describe("silverc pin", () => {
       languageVersion: "0.1.0",
       abiSchemaVersion: 1
     });
-    expect(Object.keys(SILVERC_REFERENCES).sort()).toEqual(["linux-x64", "win32-x64"]);
+    expect(Object.keys(SILVERC_REFERENCES).sort()).toEqual(["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-x64"]);
     for (const ref of Object.values(SILVERC_REFERENCES)) {
       expect(ref.id).toBe("silverc");
       expect(ref.releaseTag).toBe(SILVERSCRIPT_RELEASE.releaseTag);
@@ -173,10 +173,17 @@ describe("silverc pin", () => {
     }
     expect(SILVERC_REFERENCES["win32-x64"]!.assetSha256).toBe("3e0d660c15a9e7ac90f3960da24d348b076b1891481bfe758db18accc8a102e1");
     expect(SILVERC_REFERENCES["linux-x64"]!.assetSha256).toBe("058ffa17a390526f27280752f864b1bd680217cded14dfc5b7fd168d7e943fb5");
+    // 2026-11-29: the release's macOS and Linux arm64 assets, as GitHub digests them
+    expect(SILVERC_REFERENCES["darwin-arm64"]!.assetSha256).toBe("49e699f7df23805b3948b487fb9688f3ab4022fdc467fbb12c80850359f7eaa8");
+    expect(SILVERC_REFERENCES["darwin-x64"]!.assetSha256).toBe("c6e19c016070f65aa9a028d516ec1784695e9e3794c0a40f7d3d10d691aa419b");
+    expect(SILVERC_REFERENCES["linux-arm64"]!.assetSha256).toBe("6f8cf9a1eaf2904fa75c1b1ff85a1803a4d4939325de00431b6b05e20854083f");
   });
 
   it("has no silverc for an unpinned platform instead of an unverified one", () => {
     expect(getSilvercReference("win32", "x64").assetName).toBe("silverc-windows-x86_64.zip");
-    expect(() => getSilvercReference("darwin", "arm64")).toThrow(expect.objectContaining({ code: "SILVERC_PLATFORM_UNSUPPORTED" }));
+    expect(getSilvercReference("darwin", "arm64").assetName).toBe("silverc-darwin-arm64.tar.gz");
+    expect(getSilvercReference("darwin", "x64").assetName).toBe("silverc-darwin-x86_64.tar.gz");
+    expect(() => getSilvercReference("win32", "arm64")).toThrow(expect.objectContaining({ code: "SILVERC_PLATFORM_UNSUPPORTED" }));
+    expect(() => getSilvercReference("freebsd", "x64")).toThrow(expect.objectContaining({ code: "SILVERC_PLATFORM_UNSUPPORTED" }));
   });
 });

@@ -4841,6 +4841,8 @@ hardkas silver covenant inspect [options] <covenant>
 | Flag | Description | Default |
 | :--- | :--- | :--- |
 | `--network <network>` | Network (default: the workspace's) |  |
+| `--url <url>` | Node wRPC endpoint URL (default: the workspace's endpoint for the network) |  |
+| `--compile-record <file>` | A compile record file for verifying declared tip states (repeatable) |  |
 | `--no-node` | Do not ask the node for the tip (records only) |  |
 | `--no-states` | Do not check the declared states against the addresses |  |
 | `--json` | Output as JSON | false |
@@ -5153,7 +5155,7 @@ hardkas silver engine draft sign [options] <draft>
 
 ## hardkas silver engine plan
 
-Plan a v1 transaction (genesis, transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings
+Plan a v1 transaction (genesis, transition, multi-transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings
 
 ### Usage
 
@@ -6075,6 +6077,7 @@ hardkas tx sign [options] <planPath>
 | `--target <name>` | Named execution target from hardkas.config.ts |  |
 | `--password-env <env>` | Read the encrypted account's keystore password from this environment variable |  |
 | `--password-stdin` | Read the encrypted account's keystore password from stdin | false |
+| `--foreign-plan` | Sign a node-network plan not made by this user here (another machine or person, or edited after planning); read the outputs the refusal lists first | false |
 | `--wait-lock` | No effect, kept for compatibility: the command takes no lock of its own, and each store write waits for the store (up to 30 s) | false |
 | `--lock-timeout <ms>` | No effect, kept for compatibility (see --wait-lock) | 30000 |
 | `--json` | Output as JSON | false |

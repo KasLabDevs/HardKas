@@ -76,18 +76,30 @@ describe("hardkas pskt CLI flow", () => {
   }
 
   describe("Capabilities and Gating", () => {
-    it("reports unsupported capabilities for kaspa-wasm-local", async () => {
+    it("reports supported capabilities for kaspa-wasm-local", async () => {
       const result = await runHardkas("capabilities --adapter kaspa-wasm-local --json");
       expect(result.ok).toBe(true);
       const caps = JSON.parse(result.stdout);
-      expect(caps.operations.export).toBe(false);
-      expect(caps.operations.sign).toBe(false);
+      expect(caps.operations.export).toBe(true);
+      expect(caps.operations.sign).toBe(true);
+      expect(caps.operations.combine).toBe(true);
+      expect(caps.operations.finalize).toBe(true);
+      expect(caps.operations.extract).toBe(true);
     });
 
-    it("fails with PSKT_OPERATION_UNSUPPORTED when using default adapter", async () => {
-      const result = await runHardkas("export --plan plan.json --out sess.json --adapter kaspa-wasm-local --json");
+    it("fails with PSKT_OPERATION_UNSUPPORTED when using unavailable adapter", async () => {
+      const result = await runHardkas("export --plan plan.json --out sess.json --adapter unavailable --json");
       expect(result.ok).toBe(false);
       expect(result.stdout).toContain("PSKT_OPERATION_UNSUPPORTED");
+    });
+
+    it("supports default kaspa-wasm-local export directly through CLI", async () => {
+      const result = await runHardkas("export --plan plan.json --out wasm-session-0.json --json");
+      expect(result.ok).toBe(true);
+      const inspect = await runHardkas("inspect wasm-session-0.json --json");
+      expect(inspect.ok).toBe(true);
+      const meta = JSON.parse(inspect.stdout);
+      expect(meta.runtimeBinding.adapterId).toBe("kaspa-wasm-local");
     });
 
     it("reports supported capabilities for test-fake-adapter", async () => {

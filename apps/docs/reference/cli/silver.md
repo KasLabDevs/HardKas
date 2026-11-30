@@ -281,6 +281,8 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 #### Options
 
 - `--network &lt;network&gt;`: Network (default: the workspace's)
+- `--url &lt;url&gt;`: Node wRPC endpoint URL (default: the workspace's endpoint for the network)
+- `--compile-record &lt;file&gt;` (Default: ``): A compile record file for verifying declared tip states (repeatable)
 - `--no-node`: Do not ask the node for the tip (records only)
 - `--no-states`: Do not check the declared states against the addresses
 - `--json` (Default: `false`): Output as JSON
@@ -359,7 +361,7 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 
 ### Synopsis (Generated)
 
-**Purpose:** Plan a v1 transaction (genesis, transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings
+**Purpose:** Plan a v1 transaction (genesis, transition, multi-transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings
 
 #### Arguments
 

@@ -36,7 +36,8 @@ a node of your own, [Build on your own simnet](./build-on-simnet.md).
 Operating systems: the last release candidate was exercised end to end (install,
 simnet node, payment, SilverScript and covenants) on **Windows 11 x64**. Linux and
 macOS are expected to work, since HardKAS is Node.js plus the official release
-assets of kaspa-wasm and silverc for those platforms, but they were **not
+assets of kaspa-wasm and silverc for those platforms (silverc is pinned for Windows x64,
+Linux x64 and arm64, and macOS on Apple silicon and Intel), but they were **not
 verified** end to end by hand. The canonical test gate runs on Windows, Linux and
 macOS in CI.
 

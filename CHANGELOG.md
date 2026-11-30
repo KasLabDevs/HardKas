@@ -8,8 +8,15 @@
 
 ### Security
 - **Mainnet, a permanent rule** (independent of the mainnet lockdown, which still refuses first): `tx send` never sends a mainnet transaction with `--yes` or from a non-interactive terminal (`MAINNET_CONFIRMATION_REQUIRED`). `@hardkas/core` exports it as `assertMainnetInteractiveConfirmation`, and the existing refusal of plaintext mainnet keys as `assertMainnetNoPlaintext` (`PLAINTEXT_MAINNET_FORBIDDEN`).
+- **A plan changed after it was planned is not signed.** A plan's `contentHash` is not a signature: whoever can write a plan file can edit it and seal it again, and it still verifies. `tx sign` and `sdk.tx.sign` now refuse:
+  - an amount that is not plain decimal sompi (`TX_PLAN_AMOUNT_INVALID`). The check of a plan's header against its outputs used to skip such a plan, so its first output could pay someone else while the header named the intended recipient;
+  - change that does not go back to whoever pays (`TX_CHANGE_NOT_PAYER`): the signing account, or the address every input is spent from. `sdk.tx.sign` takes `expectedChangeAddress` for a change address the caller derives itself (an HD wallet's change chain);
+  - on a node network, a plan this user did not make on this machine (`TX_PLAN_NOT_AUTHORED`). Every plan HardKAS makes is recorded by its `contentHash` under `HARDKAS_HOME/authored-plans` (or `HARDKAS_AUTHORED_PLANS_DIR`). A plan made on another machine, by someone else, by an earlier version, or edited after it was made is signed only with `--foreign-plan` (`allowForeignPlan: true`); the refusal lists every output, the change and the fee it would sign. The simulator is not affected.
+
+  `tx sign` also prints every signed output, the change and the fee paid (its header still names the first payment only).
 
 ### Fixed
+- **SilverScript on macOS and Linux arm64.** `hardkas toolchain install silverc` installs the official `silverc` v1.0.0 asset on macOS (Apple silicon and Intel) and on Linux arm64, checked against pinned SHA-256 digests like the Windows and Linux x64 ones. Before, those platforms had no compiler: every command that compiles SilverScript (`silver`, covenants, escrow, KCC-20) failed there with `SILVERC_PLATFORM_UNSUPPORTED`. CI now also runs these on macOS and Windows, not only on Linux: the install of the packed packages from their tarballs (running the CLI and the SDK from them), the silverc and SilverScript runner levels, the hermetic end-to-end suites of the CLI and the SDK examples. The suites that need a local node stay on Linux: GitHub's macOS and Windows runners cannot start the node's Docker images.
 - **`scripts/bump-version.mjs` is safe for a final version (x.y.z).** A final version such as `1.0.0` is also the version of
   other things the repository cites (the pinned `silverc` v1.0.0, artifact and keystore formats, project templates,
   third-party packages). The script now rewrites only HardKAS's own references to it: workspace manifests, `@hardkas/*`

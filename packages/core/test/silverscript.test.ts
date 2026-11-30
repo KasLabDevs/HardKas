@@ -134,7 +134,7 @@ describe("managed silverc", () => {
     await fsp.rm(emptyHome, { recursive: true, force: true });
   });
 
-  // silverc is pinned for some platforms only (SILVERC_REFERENCES); on any other one (macOS today) there is no compiler
+  // silverc is pinned for some platforms only (SILVERC_REFERENCES); on any other one (Windows on ARM today) there is no compiler
   // at all, SILVERC_PLATFORM_UNSUPPORTED, rather than an unverified one.
   const pinnedHere = SILVERC_REFERENCES[`${process.platform}-${process.arch}`] !== undefined;
 

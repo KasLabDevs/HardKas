@@ -8,6 +8,7 @@ import { FakeNode } from "./helpers/fake-v1-node.js";
 import { RpcRequestNotSentError } from "@hardkas/kaspa-rpc";
 import { calculateContentHash, CURRENT_HASH_VERSION, nodeRejectionOf, submitOutcomeOf } from "@hardkas/artifacts";
 import {
+  CORPUS_CLOCK_NOW,
   COUNTER_ADDR,
   COVENANT_ID,
   FIXTURE,
@@ -97,6 +98,9 @@ describe("F1.6 · sdk.tx.send for v1 transactions", () => {
   }
 
   beforeEach(() => {
+    // LEAD-01: the corpus plans are dated; the suite runs on a controlled clock that starts the day after (CORPUS_CLOCK_NOW)
+    // and moves with real time (records of two sends in a row must not share one instant)
+    vi.useFakeTimers({ toFake: ["Date"], now: CORPUS_CLOCK_NOW, shouldAdvanceTime: true });
     ws = fs.mkdtempSync(path.join(os.tmpdir(), "hk-v1s1-"));
     fs.mkdirSync(path.join(ws, ".hardkas"));
     node = new FakeNode();
@@ -104,6 +108,7 @@ describe("F1.6 · sdk.tx.send for v1 transactions", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     fs.rmSync(ws, { recursive: true, force: true });
   });

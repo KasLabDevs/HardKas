@@ -1,4 +1,11 @@
-import { HardkasError, loadManagedKaspaWasmSync } from "@hardkas/core";
+import {
+  HardkasError,
+  base64ToBytes,
+  bytesToHex,
+  bytesToUtf8,
+  ecdsaCompressedPublicKey,
+  hexToBytes
+} from "@hardkas/core/portable";
 // R3-C · the lossless JSON reading, the canonical text and the signature shape, shared with the browser wallet check
 // (wallets/signed-transaction-check.ts): one comparison for every "sent vs returned" check, not a copy
 import { canonicalJson as canon, isSchnorrSignatureHex, parseJsonKeepingNumbers } from "../wallets/canonical-json.js";
@@ -38,11 +45,11 @@ function bundleOf(payload: unknown, which: "sent" | "returned"): any[] {
   }
   let bundle: unknown;
   try {
-    const text = Buffer.from(p.data, "base64").toString("utf8");
+    const text = bytesToUtf8(base64ToBytes(p.data));
     if (!text.startsWith("PSKB")) throw new Error("missing PSKB prefix");
     const hexBody = text.slice(4);
     if (!/^(?:[0-9a-fA-F]{2})*$/.test(hexBody)) throw new Error("PSKB body is not hex");
-    bundle = parseJsonKeepingNumbers(Buffer.from(hexBody, "hex").toString("utf8"));
+    bundle = parseJsonKeepingNumbers(bytesToUtf8(hexToBytes(hexBody, "PSKB body")));
   } catch (e: any) {
     throw fail(String(e?.message ?? e));
   }
@@ -84,8 +91,7 @@ function isSchnorrSignature(value: unknown): boolean {
 export function psktSignerPublicKey(keyMaterial: Uint8Array | undefined): string | undefined {
   if (!(keyMaterial instanceof Uint8Array) || keyMaterial.length !== 32) return undefined;
   try {
-    const k: any = loadManagedKaspaWasmSync();
-    return String(new k.PrivateKey(Buffer.from(keyMaterial).toString("hex")).toPublicKey().toString()).toLowerCase();
+    return ecdsaCompressedPublicKey(bytesToHex(keyMaterial)).toLowerCase();
   } catch {
     return undefined;
   }

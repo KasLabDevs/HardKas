@@ -322,6 +322,11 @@
         "defaultValue": false
       },
       {
+        "flags": "--foreign-plan",
+        "description": "Sign a node-network plan not made by this user here (another machine or person, or edited after planning); read the outputs the refusal lists first",
+        "defaultValue": false
+      },
+      {
         "flags": "--wait-lock",
         "description": "No effect, kept for compatibility: the command takes no lock of its own, and each store write waits for the store (up to 30 s)",
         "defaultValue": false
@@ -4394,6 +4399,15 @@
         "description": "Network (default: the workspace's)"
       },
       {
+        "flags": "--url <url>",
+        "description": "Node wRPC endpoint URL (default: the workspace's endpoint for the network)"
+      },
+      {
+        "flags": "--compile-record <file>",
+        "description": "A compile record file for verifying declared tip states (repeatable)",
+        "defaultValue": []
+      },
+      {
         "flags": "--no-node",
         "description": "Do not ask the node for the tip (records only)"
       },
@@ -4613,7 +4627,7 @@
   },
   {
     "commandPath": "hardkas silver engine plan",
-    "description": "Plan a v1 transaction (genesis, transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings",
+    "description": "Plan a v1 transaction (genesis, transition, multi-transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings",
     "arguments": [
       {
         "name": "operation",

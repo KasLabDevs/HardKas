@@ -24,10 +24,16 @@
       "import": "./dist/client.js",
       "require": "./dist/client.js",
       "default": "./dist/client.js"
+    },
+    "./mobile": {
+      "types": "./dist/mobile.d.ts",
+      "import": "./dist/mobile.js",
+      "require": "./dist/mobile.js",
+      "default": "./dist/mobile.js"
     }
   },
   "scripts": {
-    "build": "tsup src/index.ts src/client.ts --format esm --dts --clean --external @hardkas/pskt-native",
+    "build": "tsup src/index.ts src/client.ts src/mobile.ts --format esm --dts --clean --external @hardkas/pskt-native",
     "test": "vitest run --passWithNoTests",
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."

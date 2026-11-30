@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#060d11" />
+    <title>HardKAS Pocket</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="app" class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="logo-dot"></div>
+          <div>
+            <div class="brand-title">HardKAS Pocket</div>
+            <div id="runtime-badge" class="brand-sub">Initializing portable runtime...</div>
+          </div>
+        </div>
+        <button id="btn-sync" class="status-pill" type="button" title="Refresh node and UTXOs">
+          <span id="conn-dot" class="dot dot-idle"></span>
+          <span id="conn-label">Connect</span>
+        </button>
+      </header>
+
+      <main class="content">
+        <!-- WALLET TAB -->
+        <section id="tab-wallet" class="tab-panel active">
+          <div class="card hero-card">
+            <div class="hero-top">
+              <span class="chip" id="net-chip">simnet</span>
+              <div class="seg-toggle" role="group" aria-label="Signature scheme">
+                <button type="button" id="scheme-schnorr" class="seg-btn active">Schnorr</button>
+                <button type="button" id="scheme-ecdsa" class="seg-btn">ECDSA</button>
+              </div>
+            </div>
+            <div class="balance-label">Spendable Balance</div>
+            <div class="balance-row">
+              <span id="balance-kas" class="balance-num">0</span>
+              <span class="balance-unit">KAS</span>
+            </div>
+            <div id="balance-meta" class="muted mono small">0 sompi · 0 UTXOs</div>
+            <div class="qr-wrap">
+              <div id="wallet-qr" class="qr-box"></div>
+              <div class="addr-col">
+                <div class="field-label">Address (<span id="key-storage-label">Keystore</span>)</div>
+                <div id="wallet-address" class="mono addr-text">-</div>
+                <div class="btn-row">
+                  <button id="btn-copy-addr" class="btn btn-primary" type="button">Copy Address</button>
+                  <button id="btn-copy-uri" class="btn btn-ghost" type="button">Copy URI</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">Node Connection (wRPC WebSocket)</div>
+            <div class="preset-row">
+              <button type="button" class="preset-btn active" data-net="simnet" data-url="ws://127.0.0.1:18210">Simnet USB/ADB</button>
+              <button type="button" class="preset-btn" data-net="simnet" data-url="ws://10.0.2.2:18210">Simnet Emu Host</button>
+              <button type="button" class="preset-btn" data-net="testnet-10" data-url="wss://vector-10.kaspa.green/kaspa/testnet-10/wrpc/json">Testnet-10</button>
+            </div>
+            <label class="field-label" for="rpc-url">Endpoint URL</label>
+            <input id="rpc-url" class="input mono" type="text" value="ws://127.0.0.1:18210" />
+            <div class="grid-2">
+              <div>
+                <label class="field-label" for="network-select">Network</label>
+                <select id="network-select" class="input">
+                  <option value="simnet">simnet</option>
+                  <option value="testnet-10">testnet-10</option>
+                  <option value="devnet">devnet</option>
+                  <option value="mainnet">mainnet (blocked)</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label">Virtual DAA Score</label>
+                <div id="daa-score" class="metric-box mono">-</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">Active UTXOs & Recent Broadcasts</div>
+            <div id="utxo-list" class="list-stack muted small">Tap Connect to query UTXOs over MobileKaspaRpcClient.</div>
+          </div>
+        </section>
+
+        <!-- SEND TAB -->
+        <section id="tab-send" class="tab-panel">
+          <div class="card">
+            <div class="card-title">Pure-JS v0 Payment (No WASM)</div>
+            <label class="field-label" for="uri-import">Quick Parse Kaspa Payment URI (Optional)</label>
+            <div class="inline-form">
+              <input id="uri-import" class="input mono" type="text" placeholder="kaspasim:q...?amount=1.5" />
+              <button id="btn-parse-uri" class="btn btn-ghost" type="button">Parse</button>
+            </div>
+
+            <label class="field-label" for="send-to">Recipient Address</label>
+            <input id="send-to" class="input mono" type="text" placeholder="kaspasim:..." />
+
+            <div class="grid-2">
+              <div>
+                <label class="field-label" for="send-amount">Amount (KAS)</label>
+                <input id="send-amount" class="input mono" type="text" value="1" />
+              </div>
+              <div>
+                <label class="field-label" for="send-fee">Fee (sompi)</label>
+                <input id="send-fee" class="input mono" type="text" value="300000" />
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <button id="btn-fill-self" class="btn btn-ghost" type="button">Self-Test Transfer (0.25 KAS)</button>
+              <button id="btn-send-tx" class="btn btn-primary" type="button">Sign & Broadcast</button>
+            </div>
+            <div id="send-result" class="log-box mono small">Ready. Signs v0 BIP340/ECDSA in pure TS and broadcasts via wRPC WebSocket.</div>
+          </div>
+        </section>
+
+        <!-- PSKT TAB -->
+        <section id="tab-pskt" class="tab-panel">
+          <div class="card">
+            <div class="card-title">Backend ↔ Mobile PSKT Co-Signer</div>
+            <p class="muted small">
+              Inspect backend sessions (<span class="mono">hardkas:pskt:v1:...</span> QR or JSON), verify live UTXOs on-chain (A1 guard), and sign locally with <span class="mono">PortablePsktAdapter</span>.
+            </p>
+            <label class="field-label" for="pskt-input">Session QR or JSON</label>
+            <textarea id="pskt-input" class="input mono textarea" rows="4" placeholder="Paste hardkas:pskt:v1:... or PortableSigningSession JSON"></textarea>
+            <div class="grid-2">
+              <div>
+                <label class="field-label" for="pskt-inputs-idx">Input Indexes</label>
+                <input id="pskt-inputs-idx" class="input mono" type="text" value="0" />
+              </div>
+              <div>
+                <label class="field-label" for="pskt-participant">Participant ID</label>
+                <input id="pskt-participant" class="input mono" type="text" value="android-signer" />
+              </div>
+            </div>
+            <div class="btn-row">
+              <button id="btn-pskt-inspect" class="btn btn-ghost" type="button">Verify & Inspect</button>
+              <button id="btn-pskt-sign" class="btn btn-primary" type="button">Sign Session</button>
+              <button id="btn-pskt-copy" class="btn btn-ghost" type="button">Copy QR</button>
+            </div>
+            <div id="pskt-preview" class="log-box mono small">No PSKT session loaded yet.</div>
+          </div>
+        </section>
+
+        <!-- LAB / DIAGNOSTICS TAB -->
+        <section id="tab-lab" class="tab-panel">
+          <div class="card">
+            <div class="card-title">On-Device Cryptographic & Policy Self-Test</div>
+            <p class="muted small">
+              Runs live <span class="mono">@hardkas/sdk/mobile</span> checks inside this WebView runtime without <span class="mono">node:*</span>, <span class="mono">Buffer</span>, or WASM.
+            </p>
+            <div class="btn-row">
+              <button id="btn-run-diag" class="btn btn-primary" type="button">Run On-Device Suite</button>
+              <button id="btn-rotate-key" class="btn btn-danger" type="button">Rotate Key</button>
+            </div>
+            <div id="diag-list" class="list-stack" style="margin-top: 12px;">Tap "Run On-Device Suite" to verify mobile primitives here.</div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">Key Backup / Import (32-Byte Hex)</div>
+            <label class="field-label" for="import-hex">Import Private Key (simnet/testnet dev only)</label>
+            <div class="inline-form">
+              <input id="import-hex" class="input mono" type="password" placeholder="64 hex chars" />
+              <button id="btn-import-key" class="btn btn-ghost" type="button">Import</button>
+            </div>
+            <div id="device-info" class="log-box mono small"></div>
+          </div>
+        </section>
+      </main>
+
+      <nav class="tabbar" role="tablist">
+        <button class="tab-btn active" data-tab="tab-wallet" type="button">Wallet</button>
+        <button class="tab-btn" data-tab="tab-send" type="button">Send</button>
+        <button class="tab-btn" data-tab="tab-pskt" type="button">PSKT</button>
+        <button class="tab-btn" data-tab="tab-lab" type="button">Lab Check</button>
+      </nav>
+    </div>
+
+    <div id="toast" class="toast" aria-live="polite"></div>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

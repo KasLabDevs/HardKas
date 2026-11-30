@@ -1,3 +1,4 @@
+import { bytesToHex, hexToBytes } from "./bytes-portable.js";
 import { KaspaHasher } from "./kaspa-sighash.js";
 
 /*
@@ -22,12 +23,12 @@ function hex(s: string, what: string): Uint8Array {
     (err as any).code = "KASPA_COVENANT_ID_INPUT_INVALID";
     throw err;
   }
-  return Uint8Array.from(Buffer.from(s, "hex"));
+  return hexToBytes(s, what);
 }
 
 /** covenant_id(outpoint, auth_outputs): the 32-byte covenant id (hex) a genesis gives the outputs it authorizes. */
 export function kaspaCovenantId(outpoint: { readonly transactionId: string; readonly index: number }, outputs: readonly KaspaCovenantIdOutput[]): string {
   const h = new KaspaHasher("CovenantID").bytes(hex(outpoint.transactionId, "the outpoint's transaction id")).u32(outpoint.index).u64(BigInt(outputs.length));
   for (const o of outputs) h.u32(o.index).u64(o.value).u16(o.scriptPublicKey.version).varBytes(hex(o.scriptPublicKey.script, `output ${o.index}'s script`));
-  return Buffer.from(h.digest()).toString("hex");
+  return bytesToHex(h.digest());
 }

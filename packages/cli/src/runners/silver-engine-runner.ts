@@ -11,12 +11,13 @@ import type { Hardkas } from "@hardkas/sdk";
  * and finds the keystore password of the accounts a plan names.
  */
 
-export const SILVER_ENGINE_OPS = ["genesis", "transition", "deploy", "spend"] as const;
+export const SILVER_ENGINE_OPS = ["genesis", "transition", "multi-transition", "deploy", "spend"] as const;
 export type SilverEngineOp = (typeof SILVER_ENGINE_OPS)[number];
 
 const SPEC_KEYS: Record<SilverEngineOp, readonly string[]> = {
   genesis: ["contract", "outputs", "funder", "feeSompi", "maxFeeSompi", "fundingComputeBudget"],
   transition: ["covenantId", "inputs", "continuations", "payments", "funder", "feeSompi", "maxFeeSompi"],
+  "multi-transition": ["transitions", "payments", "funder", "feeSompi", "maxFeeSompi"],
   deploy: ["contract", "amountSompi", "state", "funder", "feeSompi", "maxFeeSompi"],
   spend: ["outpoint", "contract", "payments", "sweepTo", "feeSompi", "computeBudget", "sequence", "maxFeeSompi"]
 };
@@ -62,6 +63,16 @@ export function engineOptionsOf(op: SilverEngineOp, spec: unknown): any {
       return { ...s, outputs: amounts(s.outputs, "outputs"), ...fees };
     case "transition":
       return { ...s, continuations: amounts(s.continuations, "continuations", true), ...(s.payments !== undefined ? { payments: amounts(s.payments, "payments") } : {}), ...fees };
+    case "multi-transition":
+      return {
+        ...s,
+        transitions: list(s.transitions, "transitions").map((t, ti) => {
+          const fam = object(t, `transitions[${ti}]`);
+          return { ...fam, continuations: amounts(fam.continuations, `transitions[${ti}].continuations`, true) };
+        }),
+        ...(s.payments !== undefined ? { payments: amounts(s.payments, "payments") } : {}),
+        ...fees
+      };
     case "deploy":
       return { ...s, amountSompi: sompi(s.amountSompi, "amountSompi"), ...fees };
     case "spend":
@@ -78,9 +89,11 @@ export async function runSilverEnginePlan(sdk: Hardkas, op: SilverEngineOp, spec
       ? await c.planGenesis(options)
       : op === "transition"
         ? await c.planTransition(options)
-        : op === "deploy"
-          ? await c.planContractDeploy(options)
-          : await c.planContractSpend(options);
+        : op === "multi-transition"
+          ? await c.planMultiTransition(options)
+          : op === "deploy"
+            ? await c.planContractDeploy(options)
+            : await c.planContractSpend(options);
   return { plan, path: await storePathOf(sdk, plan) };
 }
 

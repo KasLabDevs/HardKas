@@ -133,7 +133,9 @@ dappTxRoutes.post("/sign", async (c) => {
       return envelope(c, false, null, autoSignRefusal(foreign));
     }
 
-    const signed = await sdk.tx.sign(planArtifact, body.account);
+    // PLAN-AUTHORSHIP-1: a plan a client hands in was not made by this user here, by definition; the dev server signs one
+    // only for a local world (P38 above), as it did before — the record protects plans that reach a network of value
+    const signed = await sdk.tx.sign(planArtifact, body.account, { allowForeignPlan: true });
     const response = envelope(c, true, signed);
     // Note: The envelope doesn't directly expose adding warnings dynamically after creation,
     // but the meta property indicates it's simulated/developer mode.

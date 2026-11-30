@@ -18,7 +18,11 @@ describe("R3-A3 · kcc20OwnerKeyMatches", () => {
     expect(kcc20OwnerKeyMatches({ owner: KEY, ownerScheme: 0x01 }, KEY)).toBe(false);
   });
 
-  it("the other schemes name no key; a key that is not 32 bytes of hex never matches", () => {
+  it("0x02 owns by the hash of a 33-byte compressed ECDSA key; non-matching schemes/lengths return false", () => {
+    const ecdsa33 = `02${"33".repeat(32)}`;
+    const ecdsaHash = kccHex(kcc1Hash(kccBytes(ecdsa33, "e")));
+    expect(kcc20OwnerKeyMatches({ owner: ecdsaHash, ownerScheme: 0x02 }, ecdsa33)).toBe(true);
+    expect(kcc20OwnerKeyMatches({ owner: ecdsaHash, ownerScheme: 0x02 }, `03${"33".repeat(32)}`)).toBe(false);
     for (const scheme of [0x02, 0x03, 0x04, 0x7f]) expect(kcc20OwnerKeyMatches({ owner: KEY, ownerScheme: scheme }, KEY)).toBe(false);
     expect(kcc20OwnerKeyMatches({ owner: KEY, ownerScheme: 0x00 }, "11")).toBe(false);
     expect(kcc20OwnerKeyMatches({ owner: KEY, ownerScheme: 0x00 }, "zz")).toBe(false);

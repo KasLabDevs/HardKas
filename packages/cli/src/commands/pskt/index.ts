@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { UI } from "../../ui.js";
 import { registerCapabilitiesCommand } from "./capabilities.js";
 import { registerInspectCommand } from "./inspect.js";
 import { registerVerifyCommand } from "./verify.js";
@@ -10,19 +11,18 @@ import { registerFinalizeCommand } from "./finalize.js";
 import { registerExtractCommand } from "./extract.js";
 
 export function registerPsktCommands(program: Command) {
-  // SURFACE-TRUTH-1B (ST-C): unavailable in this build. No PSKT adapter implements an operation (the default kaspa-wasm
-  // adapter maps none, the native one is never registered), so every command that would create or change a session
-  // refuses with a typed code; `capabilities`, `inspect` and `verify` only read what exists.
+  // SURFACE-TRUTH-1B (ST-C): backed by the local kaspa-wasm PSKT adapter (`kaspa-wasm-local`); hidden/experimental while
+  // `--account`/`--keystore`/`--key-stdin` and `import` are incomplete (`@hardkas/pskt-native` stays private/on-hold).
   const pskt = program
     .command("pskt", { hidden: true })
     .description(
-      "Portable Signing Sessions (PSKT): unavailable in this build. No adapter implements PSKT operations, so export, import, sign, merge, finalize and extract refuse"
+      `Portable Signing Sessions (PSKT, local kaspa-wasm adapter) ${UI.maturity("experimental")}`
     );
 
   pskt.hook("preAction", () => {
     if (!process.env.HARDKAS_EXPERIMENTAL) {
       console.warn(
-        "\n⚠️  WARNING: 'pskt' is unavailable in this build: no adapter implements PSKT operations (see `hardkas pskt capabilities`). Set HARDKAS_EXPERIMENTAL=1 to silence this warning.\n"
+        "\n⚠️  WARNING: 'pskt' is experimental (uses local kaspa-wasm PSKT adapter; see `hardkas pskt capabilities`). Set HARDKAS_EXPERIMENTAL=1 to silence this warning.\n"
       );
     }
   });

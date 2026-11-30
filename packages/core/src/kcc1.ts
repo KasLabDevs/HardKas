@@ -1,5 +1,6 @@
 import { blake3 } from "@noble/hashes/blake3.js";
 import { blake2b } from "@noble/hashes/blake2.js";
+import { bytesToHex, hexToBytes } from "./bytes-portable.js";
 
 /**
  * KCC-1 · Covenant Concepts, Byte Layouts, and ABI (kaspanet/kccs, Final).
@@ -42,13 +43,13 @@ export function kccBytes(value: unknown, where: string): Uint8Array {
   if (value instanceof Uint8Array) return Uint8Array.from(value);
   if (typeof value === "string") {
     if (!HEX.test(value)) throw kccError("KCC1_VALUE_INVALID", `${where}: '${value.slice(0, 40)}' is not an even-length hex string without a prefix`);
-    return Uint8Array.from(Buffer.from(value, "hex"));
+    return hexToBytes(value, where);
   }
   if (Array.isArray(value) && value.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) return Uint8Array.from(value as number[]);
   throw kccError("KCC1_VALUE_INVALID", `${where}: expected a byte string (hex, Uint8Array or byte array)`);
 }
 
-export const kccHex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
+export const kccHex = (bytes: Uint8Array): string => bytesToHex(bytes);
 
 function concat(...parts: readonly Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -607,7 +608,7 @@ function raise(t: Kcc1Type, leaves: unknown[], records: Kcc1Records, where: stri
   // a group of `byte` leaves decodes as one byte string: back to one byte per record
   const groups = slots.map(() => {
     const g = leaves.shift();
-    return typeof g === "string" ? Array.from(Buffer.from(g, "hex")) : (g as unknown[]);
+    return typeof g === "string" ? Array.from(hexToBytes(g, where)) : (g as unknown[]);
   });
   const counts = new Set(groups.map((g) => g.length));
   if (counts.size > 1) throw kccError("KCC1_DECODE_INVALID", `${where}: the record-array field groups hold different counts (${groups.map((g) => g.length).join(", ")})`);
@@ -1006,7 +1007,7 @@ export function kcc1ResolveLocation(root: unknown, type: Kcc1Type | string | rea
     const arr = Array.isArray(t) ? undefined : (t as Kcc1Type);
     if (!arr || arr.kind !== "array") throw kccError("KCC1_LOCATION_INVALID", `segment ${i}: an index selects an array element, not a part of a ${Array.isArray(t) ? "state" : kcc1TypeName(t as Kcc1Type)}`);
     const byteString = arr.item.kind === "scalar" && arr.item.name === "byte";
-    const items: unknown[] | undefined = byteString ? (typeof v === "string" && HEX.test(v) ? Array.from(Buffer.from(v, "hex")) : v instanceof Uint8Array ? Array.from(v) : undefined) : Array.isArray(v) ? v : undefined;
+    const items: unknown[] | undefined = byteString ? (typeof v === "string" && HEX.test(v) ? Array.from(hexToBytes(v, "location")) : v instanceof Uint8Array ? Array.from(v) : undefined) : Array.isArray(v) ? v : undefined;
     if (!items || !Number.isInteger(seg.index) || seg.index < 0 || seg.index >= items.length) {
       throw kccError("KCC1_LOCATION_INVALID", `segment ${i}: index ${seg.index} is not in the decoded array`);
     }

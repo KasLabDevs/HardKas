@@ -137,17 +137,29 @@ describe("Portable Signing Sessions (PSKT)", () => {
     expect(() => deserializeSession(JSON.stringify(session2))).toThrowError(/Sensitive material/);
   });
 
-  it("should throw blocked operations dynamically", async () => {
+  it("should throw blocked operations dynamically for unavailable adapter while reporting active kaspa-wasm-local capabilities", async () => {
+    const wasmCaps = await capabilities("kaspa-wasm-local");
+    expect(wasmCaps.operations.export).toBe(true);
+    expect(wasmCaps.formats).toEqual(["pskt-binary-base64"]);
+
+    const unavailableCaps = await capabilities("unavailable");
     const session = createValidBaseSession();
-    const caps = await capabilities("kaspa-wasm-local");
-    const capsHash = computeCapabilitiesHash(caps);
-    session.runtimeBinding.capabilitiesHash = capsHash;
+    session.runtimeBinding = {
+      adapterId: "unavailable",
+      adapterKind: "unavailable",
+      providerVersion: unavailableCaps.providerVersion,
+      capabilitiesHash: computeCapabilitiesHash(unavailableCaps)
+    };
     (session as any).integrityHash = computeIntegrityHash(session);
 
-    expect(caps.providerVersion).toBe("resolved-at-runtime");
-    expect(caps.operations.export).toBe(false);
+    expect(unavailableCaps.operations.export).toBe(false);
 
-    await expect(exportSession({ networkId: "simnet", planId: "test", inputs: [], outputs: [], from: {}, to: {}, amountSompi: "0", estimatedFeeSompi: "0", estimatedMass: "0" } as any)).rejects.toThrowError(PsktOperationUnsupportedError);
+    await expect(
+      exportSession(
+        { networkId: "simnet", planId: "test", inputs: [], outputs: [], from: {}, to: {}, amountSompi: "0", estimatedFeeSompi: "0", estimatedMass: "0" } as any,
+        "unavailable"
+      )
+    ).rejects.toThrowError(PsktOperationUnsupportedError);
     await expect(mergeSessions([session])).rejects.toThrowError(PsktOperationUnsupportedError);
     await expect(finalizeSession(session)).rejects.toThrowError(PsktOperationUnsupportedError);
   });

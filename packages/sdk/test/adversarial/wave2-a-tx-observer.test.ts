@@ -330,4 +330,33 @@ describe("Wave 2(a) · SDK: submission cursor, persisted observations, derived s
     expect(synthetic.isFinal).toBe(false);
     await expect(sdk.tx.observe(sent.receipt.txId)).rejects.toMatchObject({ code: "OBSERVATION_SYNTHETIC_TXID" });
   });
+
+  it("waitForAccepted and waitForConfirmations fail fast with TX_REJECTED when derived status is REJECTED_BY_NODE", async () => {
+    const plan = await sdk.tx.plan({ from: "alice", to: "bob", amount: "10" });
+    await sdk.artifacts.write(plan);
+    const signed: any = await sdk.tx.sign(plan, "alice");
+    const s: any = reissueAsBroadcastable(signed, plan);
+    await sdk.artifacts.write(s);
+    vi.spyOn(sdk.rpc, "submitTransaction").mockResolvedValueOnce({
+      accepted: false,
+      error: `Rejected transaction ${s.txId}: mempool double spend`
+    } as any);
+    const sent: any = await sendAsRpc(sdk, s, "http://127.0.0.1:16110");
+    expect(sent.submitted).toBe(false);
+    expect((await sdk.tx.status(s.txId)).status).toBe("REJECTED_BY_NODE");
+
+    const started = Date.now();
+    await expect(sdk.tx.waitForAccepted({ txId: s.txId, timeoutMs: 2000, pollIntervalMs: 50 })).rejects.toMatchObject({
+      code: "TX_REJECTED"
+    });
+    expect(Date.now() - started).toBeLessThan(800);
+
+    const startedConf = Date.now();
+    await expect(
+      sdk.tx.waitForConfirmations({ txId: s.txId, minConfirmations: 1, timeoutMs: 2000, pollIntervalMs: 50 })
+    ).rejects.toMatchObject({
+      code: "TX_REJECTED"
+    });
+    expect(Date.now() - startedConf).toBeLessThan(800);
+  });
 });
