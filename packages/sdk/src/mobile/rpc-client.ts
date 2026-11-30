@@ -3,8 +3,10 @@ import {
   assertMainnetConnectionsDisabled,
   assertMainnetTransactionsDisabled,
   assertValidNodeEndpoint,
+  computeKaspaTransactionId,
   isMainnetNetworkId,
-  redactUrlCredentialsInText
+  redactUrlCredentialsInText,
+  type PortableTxForId
 } from "@hardkas/core/portable";
 import { parseLosslessJson, stringifyLosslessJson, toPskbScriptPublicKeyHex } from "../pskt/pskb.js";
 import type { PsktUtxoSource } from "../pskt/input-verification.js";
@@ -119,10 +121,49 @@ function formatTransactionForWrpc(tx: Record<string, any>): Record<string, any> 
   };
 }
 
+/** A script public key as the txid hashes it: `{ version, script }`, or the RPC form (2 bytes of version, then the script). */
+function txIdScriptOf(raw: unknown): { readonly version: number; readonly script: string } {
+  if (raw && typeof raw === "object") {
+    const obj = raw as { version?: unknown; script?: unknown; scriptPublicKey?: unknown };
+    return { version: Number(obj.version ?? 0), script: String(obj.script ?? obj.scriptPublicKey ?? "").toLowerCase() };
+  }
+  const hex = String(raw ?? "").toLowerCase();
+  return { version: parseInt(hex.slice(0, 4) || "0", 16), script: hex.slice(4) };
+}
+
+/** The transaction a caller submits, in the shape `computeKaspaTransactionId` reads. */
+function txIdShapeOf(tx: Record<string, any>): PortableTxForId {
+  const inputs: any[] = Array.isArray(tx.inputs) ? tx.inputs : [];
+  const outputs: any[] = Array.isArray(tx.outputs) ? tx.outputs : [];
+  return {
+    version: Number(tx.version ?? 0),
+    inputs: inputs.map((inp) => ({
+      transactionId: String(inp.previousOutpoint?.transactionId ?? inp.transactionId ?? "").toLowerCase(),
+      index: Number(inp.previousOutpoint?.index ?? inp.index ?? 0),
+      sequence: BigInt(String(inp.sequence ?? 0)),
+      sigOpCount: Number(inp.sigOpCount ?? 1)
+    })),
+    outputs: outputs.map((out) => ({
+      value: BigInt(String(out.value ?? out.amount ?? out.amountSompi ?? 0)),
+      scriptPublicKey: txIdScriptOf(out.scriptPublicKey),
+      ...(out.covenant ? { covenant: out.covenant } : {})
+    })),
+    lockTime: BigInt(String(tx.lockTime ?? 0)),
+    subnetworkId: String(tx.subnetworkId ?? "00".repeat(20)).toLowerCase(),
+    gas: BigInt(String(tx.gas ?? 0)),
+    payload: String(tx.payload ?? ""),
+    signatureScripts: inputs.map((inp) => String(inp.signatureScript ?? ""))
+  };
+}
+
+const messageOfError = (e: unknown): string =>
+  redactUrlCredentialsInText(e instanceof Error ? e.message : String((e as { message?: unknown } | null)?.message ?? e));
+
 /**
  * Pure W3C `WebSocket` JSON-wRPC client compatible with React Native, Expo, Capacitor, WebViews, PWA,
  * and Node 22+ (`rusty-kaspad --rpclisten-json`). Enforces `MAINNET_CONNECTION_DISABLED`,
- * `NODE-NETWORK-IDENTITY-1`, `NODE_NOT_SYNCED`, and `MAINNET_BROADCAST_DISABLED`.
+ * `NODE-NETWORK-IDENTITY-1` (a node that does not say its network is refused: NODE_NETWORK_UNKNOWN), and, before a
+ * broadcast, `NODE_NOT_SYNCED` and `MAINNET_BROADCAST_DISABLED`; see `submitTransaction` for what a broadcast returns.
  */
 export class MobileKaspaRpcClient implements PsktUtxoSource {
   readonly endpoint: string;
@@ -218,6 +259,13 @@ export class MobileKaspaRpcClient implements PsktUtxoSource {
         [reportedNet, this.expectedNetworkId],
         "MobileKaspaRpcClient.connect"
       );
+      // FORENSIC 2026-11-27 · TX-10 (NODE-NETWORK-IDENTITY-1): a node that does not say its network is not used
+      if (!reportedNet) {
+        throw new HardkasError(
+          "NODE_NETWORK_UNKNOWN",
+          redactUrlCredentialsInText(`The node at ${this.endpoint} does not say which network it is on; it is not used`)
+        );
+      }
       if (isMainnetNetworkId(reportedNet)) {
         throw new HardkasError(
           "MAINNET_CONNECTION_DISABLED",
@@ -362,30 +410,118 @@ export class MobileKaspaRpcClient implements PsktUtxoSource {
     return this.getUtxosByAddresses([address]);
   }
 
+  /**
+   * Broadcasts a signed transaction. FORENSIC 2026-11-27 · TX-10: the main send path's rules (RPC-SUBMIT-SAFETY-1,
+   * EXPECTED-TXID-1, NODE-NETWORK-IDENTITY-1).
+   * - Before anything is sent: the transaction's id is computed (v0 here; a v1 id needs a registered kaspa-wasm, or
+   *   `expectedTransactionId`), and the node must say it is on the expected network (the one given, else the one it
+   *   said at connect) and that it is synced (NODE_NETWORK_UNKNOWN, NODE_NETWORK_MISMATCH, NODE_NOT_SYNCED). A failure
+   *   there, or a request that never left, sent nothing: SUBMIT_NOT_SENT.
+   * - After the request left: the answer must name that transaction. An answer that names none or another one, no
+   *   answer (a timeout), a connection lost, or "already in the mempool" is TX_SUBMISSION_OUTCOME_UNKNOWN: observe the
+   *   txId before any new attempt, since planning and sending again could pay twice. The node's own refusal is
+   *   TX_REJECTED.
+   * - A v0 payment commits storage mass 0, as the main path's payments do (accepted by rusty-kaspad v2.1.0:
+   *   docs/status/tx-version-compatibility.md).
+   */
   async submitTransaction(
     transaction: Record<string, any>,
-    options: { readonly allowOrphan?: boolean } = {}
+    options: { readonly allowOrphan?: boolean; readonly expectedTransactionId?: string } = {}
   ): Promise<{ readonly transactionId: string }> {
-    const info = await this.getServerInfo();
+    let expected: string;
+    try {
+      expected = String(options.expectedTransactionId ?? computeKaspaTransactionId(txIdShapeOf(transaction))).toLowerCase();
+    } catch (e) {
+      throw new HardkasError(
+        "SUBMIT_NOT_SENT",
+        `Refusing to broadcast: the transaction's id could not be computed (${messageOfError(e)}); pass expectedTransactionId. Nothing was sent.`
+      );
+    }
+    if (!/^[0-9a-f]{64}$/.test(expected)) {
+      throw new HardkasError(
+        "SUBMIT_NOT_SENT",
+        `Refusing to broadcast: expectedTransactionId '${expected.slice(0, 80)}' is not a 64-hex transaction id. Nothing was sent.`
+      );
+    }
+
+    let info: any;
+    try {
+      info = await this.getServerInfo();
+    } catch (e) {
+      throw new HardkasError(
+        "SUBMIT_NOT_SENT",
+        `Refusing to broadcast ${expected}: the node's state could not be read before sending (${messageOfError(e)}). Nothing was sent.`,
+        { metadata: { transactionId: expected } }
+      );
+    }
     const reportedNet = normalizeNetworkName(info?.networkId);
     assertMainnetTransactionsDisabled(
       "broadcast",
       [this.expectedNetworkId, this.serverInfo?.networkId, reportedNet],
       "MobileKaspaRpcClient.submitTransaction"
     );
-    if (info?.isSynced === false) {
+    if (!reportedNet) {
+      throw new HardkasError(
+        "NODE_NETWORK_UNKNOWN",
+        `Refusing to broadcast ${expected}: the node does not say which network it is on. Nothing was sent.`,
+        { metadata: { transactionId: expected } }
+      );
+    }
+    const expectedNet = normalizeNetworkName(this.expectedNetworkId ?? this.serverInfo?.networkId);
+    if (expectedNet && reportedNet !== expectedNet) {
+      throw new HardkasError(
+        "NODE_NETWORK_MISMATCH",
+        `Refusing to broadcast ${expected}: expected a node on '${expectedNet}', but the node says '${reportedNet}'. Nothing was sent.`,
+        { metadata: { transactionId: expected, expected: expectedNet, reported: reportedNet } }
+      );
+    }
+    if (info?.isSynced !== true) {
       throw new HardkasError(
         "NODE_NOT_SYNCED",
-        "Connected Kaspa node reports isSynced=false; refusing broadcast until synced"
+        info?.isSynced === false
+          ? `Refusing to broadcast ${expected}: the node reports isSynced=false. Nothing was sent.`
+          : `Refusing to broadcast ${expected}: the node does not say whether it is synced. Nothing was sent.`,
+        { metadata: { transactionId: expected } }
       );
     }
 
-    const res = await this.call<any>("submitTransaction", {
-      transaction: formatTransactionForWrpc(transaction),
-      allowOrphan: Boolean(options.allowOrphan)
-    });
-    const txId = String(res?.transactionId ?? res?.id ?? "").toLowerCase();
-    return { transactionId: txId };
+    let res: any;
+    try {
+      res = await this.call<any>("submitTransaction", {
+        transaction: formatTransactionForWrpc(transaction),
+        allowOrphan: Boolean(options.allowOrphan)
+      });
+    } catch (e: any) {
+      const code = typeof e?.code === "string" ? e.code : undefined;
+      const message = messageOfError(e);
+      if (code === "RPC_NOT_CONNECTED" || code === "RPC_SEND_FAILED") {
+        throw new HardkasError("SUBMIT_NOT_SENT", `Transaction ${expected} was not sent: ${message}. Nothing was sent.`, {
+          metadata: { transactionId: expected }
+        });
+      }
+      if (code === "RPC_REMOTE_ERROR" && !/already|duplicate/i.test(message)) {
+        throw new HardkasError("TX_REJECTED", `The node refused transaction ${expected}: ${message}`, {
+          metadata: { transactionId: expected, ...(e?.metadata?.code !== undefined ? { nodeCode: String(e.metadata.code) } : {}) }
+        });
+      }
+      throw new HardkasError(
+        "TX_SUBMISSION_OUTCOME_UNKNOWN",
+        `Transaction ${expected} may or may not have reached the node (${message}). Observe it before any new attempt: ` +
+          `planning and sending again could pay twice.`,
+        { metadata: { transactionId: expected } }
+      );
+    }
+    const answered = String(res?.transactionId ?? res?.id ?? "").toLowerCase();
+    if (answered !== expected) {
+      throw new HardkasError(
+        "TX_SUBMISSION_OUTCOME_UNKNOWN",
+        answered === ""
+          ? `The node answered without naming a transaction: whether it accepted ${expected} is unknown. Observe it before any new attempt.`
+          : `The node's answer names transaction ${answered}, not ${expected}: whether it accepted ${expected} is unknown. Observe it before any new attempt.`,
+        { metadata: { transactionId: expected, ...(answered !== "" ? { answeredTransactionId: answered } : {}) } }
+      );
+    }
+    return { transactionId: expected };
   }
 }
 

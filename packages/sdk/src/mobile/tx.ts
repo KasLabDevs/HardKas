@@ -9,6 +9,7 @@ import {
   ecdsaCompressedPublicKey,
   isValidSecp256k1PrivateKeyHex,
   kaspaNetworkIdForPrefix,
+  parseMaxFeeSompi,
   partitionCovenantUtxoEntries,
   schnorrXOnlyPublicKey,
   sha256Hex,
@@ -29,6 +30,58 @@ function estimateConservativeMobileFeeSompi(inputCount: number, outputCount: num
   // Approximate KIP-9 compute+storage margin (1-in 2-out compute mass is ~2036 => 203,600 sompi min fee on rusty-kaspad).
   const approxMass = BigInt(400 + inputCount * 1200 + outputCount * 450);
   return approxMass * 120n;
+}
+
+/**
+ * FORENSIC 2026-11-27 · TX-09: HardKAS's default total-fee limit, 10,000,000 sompi (0.1 KAS), the value of
+ * DEFAULT_MAX_FEE_SOMPI in @hardkas/tx-builder (the minimum relay fee of a transaction at the wallet's maximum standard
+ * mass). This Node-free entry point cannot import that package; a test keeps the two equal. A higher fee needs an
+ * explicit `maxFeeSompi`.
+ */
+export const MOBILE_DEFAULT_MAX_FEE_SOMPI = 10_000_000n;
+
+interface MobileFeeLimit {
+  readonly maxFeeSompi: bigint;
+  /** The caller's `maxFeeSompi`, the plan's own (which can only lower the limit), or HardKAS's default. */
+  readonly source: "caller" | "plan" | "default";
+}
+
+function mobileFeeLimit(callerMax: unknown, planMax: unknown): MobileFeeLimit {
+  const caller = callerMax === undefined || callerMax === null ? undefined : parseMaxFeeSompi(callerMax, "maxFeeSompi");
+  const base: MobileFeeLimit =
+    caller !== undefined ? { maxFeeSompi: caller, source: "caller" } : { maxFeeSompi: MOBILE_DEFAULT_MAX_FEE_SOMPI, source: "default" };
+  // a plan is data anyone can edit: its own limit may lower the one in force, never raise it
+  const plan = planMax === undefined || planMax === null ? undefined : parseMaxFeeSompi(planMax, "the plan's maxFeeSompi");
+  return plan !== undefined && plan < base.maxFeeSompi ? { maxFeeSompi: plan, source: "plan" } : base;
+}
+
+/** FEE_EXCEEDS_MAX, as the main path words it, when `feeSompi` is above the limit in force. */
+function assertMobileFeeWithinLimit(feeSompi: bigint, limit: MobileFeeLimit, stage: "plan" | "sign"): void {
+  if (feeSompi <= limit.maxFeeSompi) return;
+  const where =
+    limit.source === "caller"
+      ? "the maxFeeSompi given"
+      : limit.source === "plan"
+        ? "the plan's maxFeeSompi"
+        : `HardKAS's default limit (${MOBILE_DEFAULT_MAX_FEE_SOMPI} sompi); pass maxFeeSompi to allow more`;
+  throw new HardkasError(
+    "FEE_EXCEEDS_MAX",
+    `Refusing to ${stage}: the transaction pays a fee of ${feeSompi} sompi, above the limit of ${limit.maxFeeSompi} sompi (${where}). ` +
+      `Nothing was ${stage === "plan" ? "planned" : "signed"}.`,
+    { metadata: { stage, feeSompi: feeSompi.toString(), maxFeeSompi: limit.maxFeeSompi.toString(), source: limit.source } }
+  );
+}
+
+/** A plain decimal amount of sompi (a non-negative bigint or safe integer, or a string of digits); anything else is refused. */
+function planSompiOf(value: unknown, field: string): bigint {
+  if (typeof value === "bigint" && value >= 0n) return value;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return BigInt(value);
+  if (typeof value === "string" && /^\d+$/.test(value)) return BigInt(value);
+  throw new HardkasError(
+    "TX_PLAN_AMOUNT_INVALID",
+    `Refusing to sign: ${field} is ${JSON.stringify(String(value))}, not a plain decimal amount of sompi. Nothing was signed.`,
+    { metadata: { field } }
+  );
 }
 
 export interface MobileUtxoInputLike {
@@ -56,6 +109,8 @@ export interface MobilePaymentPlanInput {
   readonly changeAddress?: string;
   readonly amountSompi: bigint | number | string;
   readonly feeSompi?: bigint | number | string;
+  /** The most the payment may pay in fees, in sompi (default MOBILE_DEFAULT_MAX_FEE_SOMPI, 0.1 KAS). */
+  readonly maxFeeSompi?: bigint | number | string;
   readonly utxos: readonly MobileUtxoInputLike[];
   readonly lockTime?: bigint | number | string;
   readonly payload?: string;
@@ -71,6 +126,8 @@ export interface MobilePaymentPlan {
   readonly amountSompi: string;
   readonly feeSompi: string;
   readonly estimatedFeeSompi: string;
+  /** The caller's fee limit when it gave one; the signer lets it lower its own limit, never raise it. */
+  readonly maxFeeSompi?: string;
   readonly inputs: ReadonlyArray<{
     readonly outpoint: { readonly transactionId: string; readonly index: number };
     readonly amountSompi: string;
@@ -175,6 +232,9 @@ export function planSimpleMobilePayment(input: MobilePaymentPlanInput): MobilePa
   if (explicitFee !== undefined && explicitFee < 0n) {
     throw new HardkasError("INVALID_PAYMENT_FEE", "feeSompi cannot be negative");
   }
+  // FORENSIC 2026-11-27 · TX-09: the fee is within the limit in force (the caller's maxFeeSompi, else HardKAS's default)
+  const feeLimit = mobileFeeLimit(input.maxFeeSompi, undefined);
+  if (explicitFee !== undefined) assertMobileFeeWithinLimit(explicitFee, feeLimit, "plan");
 
   const { spendable, covenant } = partitionCovenantUtxoEntries(input.utxos);
   const candidates = spendable
@@ -234,6 +294,7 @@ export function planSimpleMobilePayment(input: MobilePaymentPlanInput): MobilePa
     effectiveFee += change;
     change = 0n;
   }
+  assertMobileFeeWithinLimit(effectiveFee, feeLimit, "plan");
 
   const toSpk = addressToScriptPublicKey(input.toAddress);
   const changeSpk = addressToScriptPublicKey(changeAddr);
@@ -258,6 +319,7 @@ export function planSimpleMobilePayment(input: MobilePaymentPlanInput): MobilePa
     amountSompi: amount.toString(),
     feeSompi: effectiveFee.toString(),
     estimatedFeeSompi: effectiveFee.toString(),
+    ...(feeLimit.source === "caller" ? { maxFeeSompi: feeLimit.maxFeeSompi.toString() } : {}),
     inputs: selected.map((s) => ({
       outpoint: s.outpoint,
       amountSompi: s.amountSompi.toString(),
@@ -289,22 +351,179 @@ export function planSimpleMobilePayment(input: MobilePaymentPlanInput): MobilePa
   };
 }
 
+interface SignableMobilePlan {
+  /** Each input's amount, in the plan's order. */
+  readonly inputAmounts: readonly bigint[];
+  /** The payment, then the change when there is one: what is signed. */
+  readonly outputs: ReadonlyArray<{ readonly value: bigint; readonly scriptPublicKey: { readonly version: number; readonly script: string } }>;
+}
+
+/** The script an entry of the plan pays: the one of its address; a stated script that pays something else is refused. */
+function planEntryScript(
+  entry: { readonly address?: unknown; readonly scriptPublicKey?: unknown } | undefined,
+  networkId: string,
+  role: string
+): { readonly version: number; readonly script: string } {
+  const address = typeof entry?.address === "string" ? entry.address : "";
+  if (address === "") {
+    throw new HardkasError(
+      "TX_PLAN_HEADER_MISMATCH",
+      `Refusing to sign: the plan's ${role} names no address. What a plan shows must be what it signs. Nothing was signed.`
+    );
+  }
+  assertAddressMatchesNetwork(address, networkId, role);
+  const own = addressToScriptPublicKey(address);
+  const ownScript = { version: Number(own.version), script: String(own.script).toLowerCase() };
+  const raw = entry?.scriptPublicKey as { version?: unknown; script?: unknown } | undefined;
+  if (raw && typeof raw === "object") {
+    const stated = { version: Number(raw.version ?? 0), script: String(raw.script ?? "").toLowerCase() };
+    if (stated.version !== ownScript.version || stated.script !== ownScript.script) {
+      throw new HardkasError(
+        "MOBILE_OUTPUT_SCRIPT_MISMATCH",
+        `Refusing to sign: the plan's ${role} shows ${address}, but its script does not pay that address. What a plan shows ` +
+          `must be what it signs; this one was edited or built by a tool that does not keep them together. Nothing was signed.`,
+        { metadata: { role, address } }
+      );
+    }
+  }
+  return ownScript;
+}
+
 /**
- * Pure-JS v0 transaction signer (Schnorr or ECDSA) producing a consensus-valid transaction + exact `tx.id`.
+ * FORENSIC 2026-11-27 · TX-09: what the mobile signer checks before it signs anything, the guards of the main path
+ * (`sdk.tx.sign`) that apply to a simple payment. A plan is data anyone can edit, so only what the plan shows is
+ * signed: one payment, the recipient and amount of its header (TX_PLAN_HEADER_MISMATCH); a change, if any, back to the
+ * key that signs or to the address the caller says it expects (TX_CHANGE_NOT_PAYER); every script the one its address
+ * pays (MOBILE_OUTPUT_SCRIPT_MISMATCH); every amount plain decimal sompi (TX_PLAN_AMOUNT_INVALID); inputs that pay
+ * exactly the outputs plus the fee the plan states (TX_VALUE_NOT_CONSERVED); a fee within the limit (FEE_EXCEEDS_MAX).
+ */
+function assertMobilePlanSignable(
+  plan: MobilePaymentPlan,
+  signerScript: string,
+  opts: { readonly maxFeeSompi?: unknown; readonly expectedChangeAddress?: string | undefined }
+): SignableMobilePlan {
+  if (!plan || typeof plan !== "object") {
+    throw new HardkasError("MOBILE_PLAN_INVALID", "Refusing to sign: no plan was given. Nothing was signed.");
+  }
+  if (plan.txVersion !== undefined && Number(plan.txVersion) !== 0) {
+    throw new HardkasError(
+      "MOBILE_PLAN_INVALID",
+      `Refusing to sign: the mobile signer builds version 0 transactions only, and this plan is version ${String(plan.txVersion)}. Nothing was signed.`
+    );
+  }
+  const networkId = String(plan.networkId ?? "");
+  const inputs = Array.isArray(plan.inputs) ? plan.inputs : [];
+  const outputs = Array.isArray(plan.outputs) ? plan.outputs : [];
+  if (inputs.length === 0) {
+    throw new HardkasError("MOBILE_PLAN_INVALID", "Refusing to sign: the plan spends no input. Nothing was signed.");
+  }
+  if (outputs.length !== 1) {
+    throw new HardkasError(
+      "MOBILE_PLAN_OUTPUTS_UNSUPPORTED",
+      `Refusing to sign: a mobile payment pays one recipient (and its change back), and this plan has ${outputs.length} ` +
+        `payment outputs. Nothing was signed.`,
+      { metadata: { outputs: outputs.length } }
+    );
+  }
+  const inputAmounts = inputs.map((inp, i) => planSompiOf(inp?.amountSompi, `input ${i}'s amount`));
+
+  // the header (what an app shows) is the payment that is signed
+  const payment = outputs[0]!;
+  const paid = planSompiOf(payment.amountSompi, "the payment's amount");
+  const declared = planSompiOf(plan.amountSompi, "the plan's amount");
+  if (paid === 0n) {
+    throw new HardkasError("MOBILE_PLAN_INVALID", "Refusing to sign: the plan's payment is 0 sompi. Nothing was signed.");
+  }
+  const problems: string[] = [];
+  if (paid !== declared) problems.push(`it declares ${declared} sompi and its output pays ${paid}`);
+  if (payment.address !== plan.to?.address) {
+    problems.push(`it declares the recipient ${String(plan.to?.address)} and its output pays ${String(payment.address)}`);
+  }
+  if (problems.length > 0) {
+    throw new HardkasError(
+      "TX_PLAN_HEADER_MISMATCH",
+      `Refusing to sign: this plan's header and outputs disagree (${problems.join("; ")}). What a plan shows must be what ` +
+        `it signs; this one was edited or built by a tool that does not keep them together. Plan it again. Nothing was signed.`
+    );
+  }
+  const signed: Array<{ value: bigint; scriptPublicKey: { version: number; script: string } }> = [
+    { value: paid, scriptPublicKey: { ...planEntryScript(payment, networkId, "payment output") } }
+  ];
+
+  // the change goes back to the key that signs, or to the address the caller says it expects
+  let change = 0n;
+  if (plan.change) {
+    change = planSompiOf(plan.change.amountSompi, "the change amount");
+    if (change > 0n) {
+      const changeScript = planEntryScript(plan.change, networkId, "change output");
+      const expected =
+        opts.expectedChangeAddress !== undefined ? addressToScriptPublicKey(opts.expectedChangeAddress) : undefined;
+      const toSigner = changeScript.version === 0 && changeScript.script === signerScript;
+      const toExpected =
+        expected !== undefined &&
+        Number(expected.version) === changeScript.version &&
+        String(expected.script).toLowerCase() === changeScript.script;
+      if (!toSigner && !toExpected) {
+        throw new HardkasError(
+          "TX_CHANGE_NOT_PAYER",
+          `Refusing to sign: this plan sends its change (${change} sompi) to ${String(plan.change.address)}, which is not the ` +
+            `address of the key that signs. Pass expectedChangeAddress for a change address you derive yourself. Nothing was signed.`,
+          { metadata: { changeAddress: String(plan.change.address), changeSompi: change.toString() } }
+        );
+      }
+      signed.push({ value: change, scriptPublicKey: { ...changeScript } });
+    }
+  }
+
+  // what the inputs hold beyond the outputs is the fee the plan states, nothing more
+  const totalIn = inputAmounts.reduce((a, b) => a + b, 0n);
+  const fee = planSompiOf(plan.feeSompi, "the plan's fee");
+  if (totalIn - paid - change !== fee) {
+    throw new HardkasError(
+      "TX_VALUE_NOT_CONSERVED",
+      `Refusing to sign: the inputs hold ${totalIn} sompi and the outputs pay ${paid + change}, so the transaction would pay ` +
+        `${totalIn - paid - change} sompi in fees, but the plan states a fee of ${fee}. The difference would go to the miner. ` +
+        `Nothing was signed.`,
+      { metadata: { inputSompi: totalIn.toString(), outputSompi: (paid + change).toString(), feeSompi: fee.toString() } }
+    );
+  }
+  assertMobileFeeWithinLimit(fee, mobileFeeLimit(opts.maxFeeSompi, plan.maxFeeSompi), "sign");
+  return { inputAmounts, outputs: signed };
+}
+
+/**
+ * Pure-JS v0 transaction signer (Schnorr or ECDSA) producing the signed transaction and its exact `tx.id`.
  * Never requires WASM and blocks mainnet with `MAINNET_SIGNING_DISABLED`.
+ *
+ * FORENSIC 2026-11-27 · TX-09: the plan is checked first (`assertMobilePlanSignable`), and the signature is SIGHASH_ALL
+ * only: NONE, SINGLE and ANYONECANPAY let someone else change the outputs or add inputs after the signature, so any
+ * other `hashType` is refused (MOBILE_SIGHASH_TYPE_UNSUPPORTED).
  */
 export function signMobileTransaction(input: {
   readonly plan: MobilePaymentPlan;
   readonly privateKeyHex?: string;
   readonly privateKeyBytes?: Uint8Array;
   readonly scheme?: MobileSignatureScheme;
+  /** SIGHASH_ALL, the default, only: any other value is refused. */
   readonly hashType?: number;
+  /** The most the transaction may pay in fees, in sompi (default MOBILE_DEFAULT_MAX_FEE_SOMPI, 0.1 KAS). */
+  readonly maxFeeSompi?: bigint | number | string;
+  /** A change address the caller derives itself; by default the change must go back to the key that signs. */
+  readonly expectedChangeAddress?: string;
 }): SignedMobileTransactionResult {
   const { plan } = input;
   assertMainnetTransactionsDisabled("sign", [plan?.networkId], "mobile.signMobileTransaction");
+  if (input.hashType !== undefined && input.hashType !== SIGHASH_ALL) {
+    throw new HardkasError(
+      "MOBILE_SIGHASH_TYPE_UNSUPPORTED",
+      `Refusing to sign with sighash type ${String(input.hashType)}: the mobile signer signs with SIGHASH_ALL (${SIGHASH_ALL}) ` +
+        `only. NONE, SINGLE and ANYONECANPAY let someone else change the outputs or add inputs after you sign. Nothing was signed.`,
+      { metadata: { hashType: String(input.hashType) } }
+    );
+  }
+  const hashType = SIGHASH_ALL;
 
   const scheme: MobileSignatureScheme = input.scheme ?? "schnorr";
-  const hashType = input.hashType ?? SIGHASH_ALL;
   const privHex =
     input.privateKeyBytes !== undefined
       ? bytesToHex(input.privateKeyBytes)
@@ -321,16 +540,11 @@ export function signMobileTransaction(input: {
   const verifyPubKey =
     scheme === "ecdsa" ? ecdsaCompressedPublicKey(privHex) : schnorrXOnlyPublicKey(privHex);
 
-  const outputs = [
-    ...plan.outputs,
-    ...(plan.change && BigInt(plan.change.amountSompi) > 0n ? [plan.change] : [])
-  ].map((o) => ({
-    value: BigInt(o.amountSompi),
-    scriptPublicKey: {
-      version: Number(o.scriptPublicKey.version ?? 0),
-      script: String(o.scriptPublicKey.script).toLowerCase()
-    }
-  }));
+  const checked = assertMobilePlanSignable(plan, expectedScript, {
+    maxFeeSompi: input.maxFeeSompi,
+    expectedChangeAddress: input.expectedChangeAddress
+  });
+  const outputs = checked.outputs.map((o) => ({ value: o.value, scriptPublicKey: { ...o.scriptPublicKey } }));
 
   const sighashTx: KaspaSighashTransaction = {
     version: 0,
@@ -347,8 +561,8 @@ export function signMobileTransaction(input: {
     payload: plan.payload ?? ""
   };
 
-  const utxos: KaspaSighashUtxo[] = plan.inputs.map((inp) => ({
-    amount: BigInt(inp.amountSompi),
+  const utxos: KaspaSighashUtxo[] = plan.inputs.map((inp, i) => ({
+    amount: checked.inputAmounts[i]!,
     scriptPublicKey: {
       version: Number(inp.scriptPublicKey.version ?? 0),
       script: String(inp.scriptPublicKey.script).toLowerCase()
