@@ -1,7 +1,7 @@
 import { defineHardkasConfig } from "@hardkas/config";
 
 export default defineHardkasConfig({
-  // HardKAS v1.0.0 Configuration
+  // HardKAS v1.0.1 Configuration
   defaultNetwork: "simulated",
 
   networks: {

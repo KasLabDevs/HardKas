@@ -1,13 +1,15 @@
 ## [Unreleased]
 
-### Changed
-- **Fewer published packages (22 → 18):** `@hardkas/escrow` is part of `@hardkas/sdk` (`createEscrow`, `escrowResolution`, `ESCROW_SOURCE`… are exported by the SDK), `@hardkas/jobs` of `@hardkas/toolkit` (`JobRunner`, `JobStoreJson`…), `@hardkas/sessions` of `@hardkas/core`, and `@hardkas/node-orchestrator` of `@hardkas/node-runner`. The code is the same; import it from its new package. The four old packages get no new version; their earlier versions stay on npm.
-- **`hardkas node` and `hardkas pskt` are hidden:** `node` is deprecated in favour of `hardkas localnet`; every `pskt` operation is unavailable in this build. Both still run when called.
-- **The `full-stack-demo` template** no longer declares `@hardkas/jobs` (it never imported it).
-- **Dependencies nobody imported are gone:** `@hardkas/cli` no longer declares `@hardkas/bridge-local` or `zod`, and `@hardkas/sdk` no longer declares `@hardkas/simulator`. The native PSKT addon's platform manifest is marked private, so it cannot be published by accident.
+## [1.0.1] - 2026-11-30
+
+### Added
+- **Experimental: `@hardkas/core/portable` and `@hardkas/sdk/mobile`**, for apps where the Kaspa WASM SDK does not load (a React Native or Expo app, a WebView). Both are plain JavaScript on `@noble/curves` and `@noble/hashes`: no module they reach imports a Node built-in or uses `Buffer` (a test checks every one of them; the tests themselves run on Node).
+  - `@hardkas/core/portable`: Kaspa addresses (encode, decode and check; Schnorr, ECDSA and P2SH), private keys, script pushes and signature scripts, transaction ids, Schnorr and ECDSA sighashes and signatures, and the covenant UTXO helpers. The tests compare its addresses, script pushes and v0 transaction ids with the pinned kaspa-wasm.
+  - `@hardkas/sdk/mobile`: an account from a private key, `kaspa:` payment URIs, a planner and a signer for v0 payments (Schnorr or ECDSA) that leave covenant UTXOs out, a WebSocket RPC client, and PSKT sessions handed to a phone as a QR code, whose inputs, outputs and fee the app can show before it signs. Mainnet is refused, as everywhere.
+  - Known gaps against the main signing and sending path: the mobile signer does not check that the inputs pay exactly the outputs and the fee, has no fee limit and signs with whatever sighash type it is given; the RPC client is tested only against a stand-in node, accepts a node that does not report whether it is synced and an answer that names no transaction id, and reports a timeout as `RPC_TIMEOUT` instead of as an unknown outcome.
+- **Experimental: PSKT sessions work.** The local kaspa-wasm adapter (`kaspa-wasm-local`, the SDK's default on Node) now implements every PSKT operation: export, import, inspect, sign, combine, finalize and extract; in `1.0.0` it implemented none. `@hardkas/sdk/mobile` signs a session with a pure-JavaScript adapter (`portable-js`). `hardkas pskt` stays hidden and experimental.
 
 ### Security
-- **Mainnet, a permanent rule** (independent of the mainnet lockdown, which still refuses first): `tx send` never sends a mainnet transaction with `--yes` or from a non-interactive terminal (`MAINNET_CONFIRMATION_REQUIRED`). `@hardkas/core` exports it as `assertMainnetInteractiveConfirmation`, and the existing refusal of plaintext mainnet keys as `assertMainnetNoPlaintext` (`PLAINTEXT_MAINNET_FORBIDDEN`).
 - **A plan changed after it was planned is not signed.** A plan's `contentHash` is not a signature: whoever can write a plan file can edit it and seal it again, and it still verifies. `tx sign` and `sdk.tx.sign` now refuse:
   - an amount that is not plain decimal sompi (`TX_PLAN_AMOUNT_INVALID`). The check of a plan's header against its outputs used to skip such a plan, so its first output could pay someone else while the header named the intended recipient;
   - change that does not go back to whoever pays (`TX_CHANGE_NOT_PAYER`): the signing account, or the address every input is spent from. `sdk.tx.sign` takes `expectedChangeAddress` for a change address the caller derives itself (an HD wallet's change chain);
@@ -17,6 +19,19 @@
 
 ### Fixed
 - **SilverScript on macOS and Linux arm64.** `hardkas toolchain install silverc` installs the official `silverc` v1.0.0 asset on macOS (Apple silicon and Intel) and on Linux arm64, checked against pinned SHA-256 digests like the Windows and Linux x64 ones. Before, those platforms had no compiler: every command that compiles SilverScript (`silver`, covenants, escrow, KCC-20) failed there with `SILVERC_PLATFORM_UNSUPPORTED`. CI now also runs these on macOS and Windows, not only on Linux: the install of the packed packages from their tarballs (running the CLI and the SDK from them), the silverc and SilverScript runner levels, the hermetic end-to-end suites of the CLI and the SDK examples. The suites that need a local node stay on Linux: GitHub's macOS and Windows runners cannot start the node's Docker images.
+
+## [1.0.0] - 2026-11-24 - First stable release
+
+### Changed
+- **Fewer published packages (22 → 18):** `@hardkas/escrow` is part of `@hardkas/sdk` (`createEscrow`, `escrowResolution`, `ESCROW_SOURCE`… are exported by the SDK), `@hardkas/jobs` of `@hardkas/toolkit` (`JobRunner`, `JobStoreJson`…), `@hardkas/sessions` of `@hardkas/core`, and `@hardkas/node-orchestrator` of `@hardkas/node-runner`. The code is the same; import it from its new package. The four old packages get no new version; their earlier versions stay on npm.
+- **`hardkas node` and `hardkas pskt` are hidden:** `node` is deprecated in favour of `hardkas localnet`; every `pskt` operation is unavailable in this build. Both still run when called.
+- **The `full-stack-demo` template** no longer declares `@hardkas/jobs` (it never imported it).
+- **Dependencies nobody imported are gone:** `@hardkas/cli` no longer declares `@hardkas/bridge-local` or `zod`, and `@hardkas/sdk` no longer declares `@hardkas/simulator`. The native PSKT addon's platform manifest is marked private, so it cannot be published by accident.
+
+### Security
+- **Mainnet, a permanent rule** (independent of the mainnet lockdown, which still refuses first): `tx send` never sends a mainnet transaction with `--yes` or from a non-interactive terminal (`MAINNET_CONFIRMATION_REQUIRED`). `@hardkas/core` exports it as `assertMainnetInteractiveConfirmation`, and the existing refusal of plaintext mainnet keys as `assertMainnetNoPlaintext` (`PLAINTEXT_MAINNET_FORBIDDEN`).
+
+### Fixed
 - **`scripts/bump-version.mjs` is safe for a final version (x.y.z).** A final version such as `1.0.0` is also the version of
   other things the repository cites (the pinned `silverc` v1.0.0, artifact and keystore formats, project templates,
   third-party packages). The script now rewrites only HardKAS's own references to it: workspace manifests, `@hardkas/*`

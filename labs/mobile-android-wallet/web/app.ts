@@ -61,7 +61,7 @@ function setConnectionState(kind: "idle" | "ok" | "err" | "busy", label: string)
 function updateAccountUi(): void {
   if (networkId === "mainnet") {
     byId<HTMLSpanElement>("net-chip").textContent = "mainnet (policy blocked)";
-    byId<HTMLDivElement>("wallet-address").textContent = "Mainnet disabled in HardKAS 1.0.0";
+    byId<HTMLDivElement>("wallet-address").textContent = "Mainnet disabled in HardKAS 1.0.1";
     byId<HTMLDivElement>("wallet-qr").innerHTML = "";
     return;
   }

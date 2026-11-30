@@ -120,7 +120,7 @@ The entire lifecycle of Kaspa UTXOs—from genesis injection to final signature 
 
 ## The Execution Contract
 
-HardKAS `1.0.0` uses the strictly partitioned Execution Contract.
+HardKAS `1.0.1` uses the strictly partitioned Execution Contract.
 The Execution Contract is a tuple of `(mode, domain, network)` that unambiguously identifies the context in which an artifact was created, an execution target is connected, or an account exists.
 
 - **`mode`**: The environment topology (`simulator`, `localnet`, `rpc`, `l2-rpc`)
@@ -148,7 +148,7 @@ Common targets:
 
 ## Local-First Status
 
-HardKAS `1.0.0` is local-first deterministic transaction infrastructure
+HardKAS `1.0.1` is local-first deterministic transaction infrastructure
 for Kaspa/Toccata development.
 
 Current baseline, verified by the release checks:

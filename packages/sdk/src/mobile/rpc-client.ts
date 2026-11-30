@@ -221,7 +221,7 @@ export class MobileKaspaRpcClient implements PsktUtxoSource {
       if (isMainnetNetworkId(reportedNet)) {
         throw new HardkasError(
           "MAINNET_CONNECTION_DISABLED",
-          "Connected node reports mainnet, which is blocked in HardKAS 1.0.0"
+          "Connected node reports mainnet, which is blocked in HardKAS 1.0.1"
         );
       }
       if (this.expectedNetworkId) {

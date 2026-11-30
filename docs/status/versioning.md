@@ -8,7 +8,7 @@ description: "Which HardKAS boundaries are stable, preview or experimental in 1.
 > [claims.generated.md](./claims.generated.md), produced from `packages/sdk` by
 > `pnpm docs:generate-claims`. Anything restated below is prose, not the source.
 
-HardKAS `1.0.0` is the first stable release: stable for local-first development
+HardKAS `1.0.1` is a patch of `1.0.0`, the first stable release: stable for local-first development
 workflows (the boundaries under [Stable](#stable)). From here they follow semantic
 versioning: a change to one of them needs a major version. What is listed under
 Preview and Experimental, and every command whose `--help` does not end in
@@ -61,6 +61,9 @@ These surfaces may change quickly:
   Neither is published (see [Not published](#not-published)).
 - `@hardkas/pskt-native`, which is on hold, carries no guarantee at all and is
   not published.
+- `@hardkas/core/portable` and `@hardkas/sdk/mobile` (the pure-JavaScript
+  primitives and the mobile runtime, since `1.0.1`), and PSKT sessions
+  (`hardkas pskt` and the SDK's PSKT adapters).
 
 Mainnet is not part of the 1.0.0 happy path.
 

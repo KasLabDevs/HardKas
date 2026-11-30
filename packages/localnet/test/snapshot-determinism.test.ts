@@ -15,7 +15,7 @@ function createMockState(
 ): LocalnetState {
   return {
     schema: "hardkas.localnetState.v1",
-    hardkasVersion: "1.0.0",
+    hardkasVersion: "1.0.1",
     version: "1.0.0-alpha",
     mode: "simulator",
     networkId: asNetworkId("simnet"),
