@@ -86,14 +86,19 @@ describe("SURFACE-TRUTH-1B · contract · CLI", () => {
     expect(covenantLine).toMatch(/planDeploy\/planSpend refuse/);
   });
 
-  it("pskt is declared unavailable, and the default adapter refuses with a typed code", () => {
-    expect(cli(["pskt", "--help"], ws).stdout).toMatch(/unavailable in this build/i);
+  it("pskt exposes local kaspa-wasm support while --adapter unavailable still refuses with a typed code", () => {
+    expect(cli(["pskt", "--help"], ws).stdout).toMatch(/kaspa-wasm|experimental/i);
     fs.writeFileSync(path.join(ws, "pskt-plan.json"), JSON.stringify({ planId: "p", networkId: "simnet", inputs: [], outputs: [] }));
-    const r = cli(["pskt", "export", "--plan", "pskt-plan.json", "--out", "pskt-session.json", "--json"], ws, { HARDKAS_EXPERIMENTAL: "1" });
-    expect({ failed: r.status !== 0, code: codeOf(r), written: fs.existsSync(path.join(ws, "pskt-session.json")) }, r.all).toEqual({
+    const blocked = cli(["pskt", "export", "--plan", "pskt-plan.json", "--adapter", "unavailable", "--out", "pskt-blocked.json", "--json"], ws, { HARDKAS_EXPERIMENTAL: "1" });
+    expect({ failed: blocked.status !== 0, code: codeOf(blocked), written: fs.existsSync(path.join(ws, "pskt-blocked.json")) }, blocked.all).toEqual({
       failed: true,
       code: "PSKT_OPERATION_UNSUPPORTED",
       written: false
+    });
+    const ok = cli(["pskt", "export", "--plan", "pskt-plan.json", "--out", "pskt-session.json", "--json"], ws, { HARDKAS_EXPERIMENTAL: "1" });
+    expect({ status: ok.status, written: fs.existsSync(path.join(ws, "pskt-session.json")) }, ok.all).toEqual({
+      status: 0,
+      written: true
     });
   });
 

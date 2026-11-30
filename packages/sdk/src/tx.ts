@@ -13,7 +13,7 @@ import {
   redactUrlCredentialsInText,
   loadManagedKaspaWasmSync
 } from "@hardkas/core";
-import { pollCondition } from "./waiters.js";
+import { pollCondition, WaitError } from "./waiters.js";
 import { Hardkas } from "./index.js";
 import {
   assertBroadcastNodeIdentity,
@@ -163,6 +163,139 @@ function endpointAuthority(rpc: unknown, explicit: string | undefined, operation
   return own;
 }
 
+/** A whole number of sompi written the one way every reader of a plan reads alike: decimal digits, no sign, no leading zero. */
+const CANONICAL_SOMPI = /^(?:0|[1-9][0-9]{0,19})$/;
+const U64_MAX = (1n << 64n) - 1n;
+
+/** The amount when it is canonical and within u64; undefined for any other spelling (hex, binary, octal, spaces, sign, fraction, exponent, empty). */
+function canonicalSompiOf(value: unknown): bigint | undefined {
+  if (typeof value !== "string" && typeof value !== "bigint" && typeof value !== "number") return undefined;
+  const text = String(value);
+  if (!CANONICAL_SOMPI.test(text)) return undefined;
+  const amount = BigInt(text);
+  return amount <= U64_MAX ? amount : undefined;
+}
+
+/**
+ * FORENSIC 2026-11-27 · TX-02 / SEC-01: every amount a plan signs is canonical, or nothing is signed. A field that a v0
+ * plan must carry (the header's, each input's and output's) and any other amount present (the fee, the change, a v1
+ * plan's) that is not canonical is a refusal: tools that read other spellings differently would show one payment and
+ * sign another.
+ */
+function refuseNonCanonicalPlanAmounts(plan: any, v0: boolean): void {
+  const bad: string[] = [];
+  const shown = (value: unknown) => (typeof value === "string" ? JSON.stringify(value) : String(value));
+  const check = (where: string, value: unknown, required: boolean) => {
+    if (value === undefined && !required) return;
+    if (canonicalSompiOf(value) === undefined) bad.push(`${where} = ${shown(value)}`);
+  };
+  check("amountSompi", plan.amountSompi, v0);
+  check("estimatedFeeSompi", plan.estimatedFeeSompi, false);
+  (Array.isArray(plan.inputs) ? plan.inputs : []).forEach((input: any, i: number) => check(`inputs[${i}].amountSompi`, input?.amountSompi, v0));
+  (Array.isArray(plan.outputs) ? plan.outputs : []).forEach((output: any, i: number) => check(`outputs[${i}].amountSompi`, output?.amountSompi, v0));
+  if (plan.change !== undefined && plan.change !== null) check("change.amountSompi", plan.change.amountSompi, true);
+  if (bad.length === 0) return;
+  throw new HardkasError(
+    "TX_PLAN_AMOUNT_INVALID",
+    `Refusing to sign: ${bad.length === 1 ? "an amount of this plan is" : "amounts of this plan are"} not a whole number of sompi ` +
+      `written in decimal digits (${bad.slice(0, 4).join("; ")}${bad.length > 4 ? "; …" : ""}). Tools read other spellings ` +
+      `differently, so what the plan shows could differ from what it signs. Plan it again. Nothing was signed.`,
+    { metadata: { fields: bad } }
+  );
+}
+
+/** A script public key as the signer transports it (`toWasmScriptPublicKey`): `version:script`, lowercase hex. */
+function scriptKeyOf(spk: unknown): string | undefined {
+  if (typeof spk === "string") {
+    const s = spk.toLowerCase();
+    if (!/^[0-9a-f]+$/.test(s)) return undefined;
+    return s.startsWith("0000") ? `0:${s.slice(4)}` : `0:${s}`;
+  }
+  if (spk !== null && typeof spk === "object") {
+    const o = spk as { version?: unknown; scriptPublicKey?: unknown; script?: unknown };
+    const version = Number(o.version ?? 0);
+    const script = String(o.scriptPublicKey ?? o.script ?? "").toLowerCase();
+    return Number.isInteger(version) && /^[0-9a-f]+$/.test(script) ? `${version}:${script}` : undefined;
+  }
+  return undefined;
+}
+
+/** The standard script an address is paid with (version 0); undefined for an address that denotes none. */
+async function addressScriptKey(address: string): Promise<string | undefined> {
+  try {
+    const { expectedScriptPublicKeyHex } = await import("@hardkas/artifacts");
+    const hex = expectedScriptPublicKeyHex(address);
+    return hex === undefined ? undefined : `0:${hex.toLowerCase()}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * FORENSIC 2026-11-27 · TX-01 (TX-CHANGE-BINDING-1): a plan's change goes back to who pays. contentHash is unkeyed, so a
+ * plan whose change was sent elsewhere and re-sealed verifies, and the change is usually most of the value spent: the
+ * header check does not cover it and a reviewer reading recipient, amount and fee sees nothing wrong. Accepted: the
+ * address the caller says it expects (never read from the plan); the address of the account the caller named to sign,
+ * or of the keystore account that signs; an address whose script is the script of every input the plan spends (what
+ * the signatures commit to: an input edited in the plan does not verify on a node). The simulator has no scripts; there
+ * the plan's `from` is the payer, because it authorizes a plan only by the account that owns it.
+ */
+export async function refusePlanForeignChange(plan: any, signerAddress: string | undefined, expected: string | undefined): Promise<void> {
+  const schema = plan?.schema;
+  if (schema !== HardkasSchemas.TxPlan && schema !== HardkasSchemas.TxPlanV1) return;
+  const change = plan.change;
+  if (change === undefined || change === null) return;
+  if (canonicalSompiOf(change.amountSompi) === 0n) return; // no change output is built
+  const address = typeof change.address === "string" ? change.address : "";
+  if (address !== "" && (address === expected || address === signerAddress)) return;
+  // The simulator authorizes a plan only by the account that owns its `from` (IC-6′.2, SIGNER_MISMATCH otherwise), so
+  // there its from IS the payer (a multisig's first signer may be another of its signers). A node network binds no
+  // signer to `from`: there it names nothing.
+  if (address !== "" && plan.mode === "simulator" && address === plan.from?.address) return;
+  if (address !== "" && plan.mode !== "simulator") {
+    // EVERY input: a plan that also spends an input of someone else's (signed by them afterwards) must not pay them the change
+    const inputs: any[] = Array.isArray(plan.inputs) ? plan.inputs : [];
+    const own = inputs.length > 0 ? await addressScriptKey(address) : undefined;
+    if (own !== undefined && inputs.every((i) => scriptKeyOf(i?.scriptPublicKey) === own)) return;
+  }
+  throw new HardkasError(
+    "TX_CHANGE_NOT_PAYER",
+    `Refusing to sign: this plan sends its change (${String(change.amountSompi)} sompi) to ${address || "no address"}, which is ` +
+      `neither the signing account's address nor an address its inputs are spent from` +
+      `${expected !== undefined ? `, nor the change address this call expects (${expected})` : ""}. A plan's contentHash is not ` +
+      `a signature: a plan edited and re-sealed after it was planned still verifies. Plan it again. Nothing was signed.`,
+    { metadata: { changeAddress: address || null, changeSompi: String(change.amountSompi) } }
+  );
+}
+
+/**
+ * FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: on a node network, a plan this user did not make here is signed only with the
+ * caller's explicit consent, and the refusal lists what it would sign (every output, the change, the fee). Closes what
+ * the checks above cannot see: an output ADDED to a re-sealed plan (its header still names the first payment, its change
+ * still goes back to the payer).
+ */
+export function refuseForeignPlan(plan: any, allowForeignPlan: boolean | undefined): void {
+  const schema = plan?.schema;
+  if (schema !== HardkasSchemas.TxPlan && schema !== HardkasSchemas.TxPlanV1) return;
+  if (plan.mode === "simulator" || allowForeignPlan === true || isAuthoredPlan(plan)) return;
+  const outputs: any[] = Array.isArray(plan.outputs) ? plan.outputs : [];
+  const inputs: any[] = Array.isArray(plan.inputs) ? plan.inputs : [];
+  const sompi = (v: unknown): bigint => canonicalSompiOf(v) ?? 0n;
+  const total = (xs: any[]): bigint => xs.reduce((a: bigint, x: any) => a + sompi(x?.amountSompi), 0n);
+  const changeSompi: bigint = plan.change ? sompi(plan.change.amountSompi) : 0n;
+  const fee = total(inputs) - total(outputs) - changeSompi;
+  const pays = outputs.map((o, i) => `${i + 1}. ${String(o?.address)} ${String(o?.amountSompi)} sompi`).join("; ") || "no payment output";
+  throw new HardkasError(
+    "TX_PLAN_NOT_AUTHORED",
+    `Refusing to sign: this plan was not made by this user here (no record of its contentHash ${String(plan.contentHash ?? "(none)")}): ` +
+      `it was planned on another machine or by someone else, or changed and sealed again after it was planned, and a plan's ` +
+      `contentHash is not a signature. It pays ${pays}${changeSompi > 0n ? `; change ${String(plan.change.address)} ${changeSompi} sompi` : ""}; ` +
+      `fee ${fee} sompi. If that is exactly what you mean to sign, sign it again with allowForeignPlan: true (CLI: --foreign-plan). ` +
+      `Nothing was signed.`,
+    { metadata: { contentHash: plan.contentHash ?? null, outputs: outputs.length } }
+  );
+}
+
 /**
  * AUDIT 2026-11-21 · A2 (TX-PLAN-HEADER-1) · a v0 payment plan's header against its body. The header (`to.address`,
  * `amountSompi`) is what people and tools read; the outputs are what gets signed. With payment outputs present, the
@@ -170,10 +303,15 @@ function endpointAuthority(rpc: unknown, explicit: string | undefined, operation
  * consolidation, whose value leaves as change) and every other schema are not this check's.
  */
 export function refusePlanHeaderMismatch(plan: any): void {
-  if (plan?.schema !== HardkasSchemas.TxPlan) return;
+  const schema = plan?.schema;
+  if (schema !== HardkasSchemas.TxPlan && schema !== HardkasSchemas.TxPlanV1) return;
+  // FORENSIC 2026-11-27 · TX-02 / SEC-01: this check used to SKIP a plan whose amounts it could not read as decimal digits
+  // (it returned), while the signer reads them with BigInt(), which also reads 0x…, 0b…, 0o… and padded spellings. It
+  // fails closed now: every amount is canonical, or nothing is signed.
+  refuseNonCanonicalPlanAmounts(plan, schema === HardkasSchemas.TxPlan);
+  if (schema !== HardkasSchemas.TxPlan) return;
   const outputs: any[] = Array.isArray(plan.outputs) ? plan.outputs : [];
   if (outputs.length === 0) return;
-  if (!outputs.every((o) => /^\d+$/.test(String(o?.amountSompi))) || !/^\d+$/.test(String(plan.amountSompi))) return;
   const declared = BigInt(plan.amountSompi);
   const to = typeof plan.to?.address === "string" ? plan.to.address : undefined;
   // The header names the FIRST payment output: the only one of a one-recipient plan, the first of a payment to several
@@ -182,6 +320,9 @@ export function refusePlanHeaderMismatch(plan: any): void {
   const problems: string[] = [];
   if (BigInt(first.amountSompi) !== declared) problems.push(`it declares ${declared} sompi and its first output pays ${first.amountSompi}`);
   if (to !== undefined && first?.address !== to) problems.push(`it declares the recipient ${to} and its first output pays ${String(first?.address)}`);
+  outputs.forEach((o, i) => {
+    if (typeof o?.address !== "string" || o.address === "") problems.push(`its output ${i} names no address`);
+  });
   if (problems.length === 0) return;
   throw new HardkasError(
     "TX_PLAN_HEADER_MISMATCH",
@@ -437,6 +578,7 @@ import {
   type UtxoProvider
 } from "@hardkas/tx-builder";
 import { HardkasSchemas } from "@hardkas/artifacts";
+import { isAuthoredPlan, recordAuthoredPlan } from "./plan-authorship.js";
 
 /**
  * CLTV · where a lock time is still not supported, refused before anything is read (LOCK_TIME_NOT_SUPPORTED): the
@@ -515,6 +657,18 @@ export interface SignTxOptions {
    * never stored, logged or written into any artifact. A development account needs none.
    */
   keystorePassword?: string;
+  /**
+   * FORENSIC 2026-11-27 · TX-01: the change address this call expects when it is neither the signing account's address
+   * nor an address the plan's inputs are spent from (an HD wallet's change chain). Stated by the caller, never read from
+   * the plan: a plan whose change goes anywhere else is refused.
+   */
+  expectedChangeAddress?: string;
+  /**
+   * FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: sign a node-network plan this user did not make here (planned on another
+   * machine, by someone else, or changed after it was planned). Without it such a plan is refused, and the refusal
+   * lists every output, the change and the fee it would sign: give it only after reading them.
+   */
+  allowForeignPlan?: boolean;
 }
 
 /**
@@ -527,6 +681,10 @@ export interface LegacySignTxOptions {
   authorizers?: any;
   /** See SignTxOptions.keystorePassword. */
   keystorePassword?: string;
+  /** See SignTxOptions.expectedChangeAddress. */
+  expectedChangeAddress?: string;
+  /** See SignTxOptions.allowForeignPlan. */
+  allowForeignPlan?: boolean;
 }
 
 function isSignTxOptions(value: unknown): value is SignTxOptions {
@@ -536,7 +694,9 @@ function isSignTxOptions(value: unknown): value is SignTxOptions {
     ("authorizers" in value ||
       "account" in value ||
       "requiredSigners" in value ||
-      "keystorePassword" in value)
+      "keystorePassword" in value ||
+      "expectedChangeAddress" in value ||
+      "allowForeignPlan" in value)
   );
 }
 
@@ -746,6 +906,7 @@ export class HardkasTx {
     return pollCondition(
       async () => {
         const { derived } = await this.observe(options.txId);
+        this.assertNotRejectedByNode(options.txId, derived);
         if (derived.status === "ACCEPTED" || derived.status === "CONFIRMED" || derived.status === "FINALIZED") {
           return {
             ok: true,
@@ -765,6 +926,16 @@ export class HardkasTx {
       "Timeout waiting for transaction acceptance",
       options
     );
+  }
+
+  private assertNotRejectedByNode(txId: string, derived: { status: string; reasons: readonly string[] }): void {
+    if (derived.status !== "REJECTED_BY_NODE") return;
+    const reason = derived.reasons.length ? derived.reasons.join("; ") : "rejected by node";
+    throw new WaitError(`Transaction rejected by node: ${reason}`, "TX_REJECTED", {
+      status: derived.status,
+      txId,
+      reasons: derived.reasons
+    });
   }
 
   /**
@@ -788,6 +959,7 @@ export class HardkasTx {
     return pollCondition(
       async () => {
         const { derived, observation } = await this.observe(options.txId, { policy });
+        this.assertNotRejectedByNode(options.txId, derived);
         const confirmations = derived.confirmations ? Number(derived.confirmations.blue) : undefined;
         if (
           derived.status === "FINALIZED" ||
@@ -1244,6 +1416,8 @@ export class HardkasTx {
       });
     }
 
+    // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: this user made this plan (tx.sign reads the record)
+    recordAuthoredPlan(basePlan);
     return basePlan;
   }
 
@@ -1380,6 +1554,8 @@ export class HardkasTx {
     // createTxPlanArtifact already sealed the identity in root form (D-Q1.d); nothing
     // was added since, so no second pass is needed or allowed (IC-1′.4). Not memoised:
     // the plan is not on disk yet (IC-5′.8).
+    // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: this user made this plan (tx.sign reads the record)
+    recordAuthoredPlan(basePlan);
     return basePlan;
   }
 
@@ -1615,6 +1791,18 @@ export class HardkasTx {
       // D-02: freshness is the signer's rule (verification reports age as a warning only)
       await refuseStaleForExecution(this.sdk, plan, "sign", actualOptions.plan);
     }
+
+    // FORENSIC 2026-11-27 · TX-01: the change goes back to who pays, decided before any signer is asked. An account counts
+    // as the payer when the caller named it, or when it was resolved from the plan and the keystore signs with it; with an
+    // external signer, an account resolved from the plan names nothing the signer is bound to.
+    {
+      const own = (resolvedAccount as any)?.address;
+      const signerAddress =
+        typeof own === "string" && own !== "" && (actualOptions.account !== undefined || !this.sdk.signer) ? own : undefined;
+      await refusePlanForeignChange(plan, signerAddress, actualOptions.expectedChangeAddress);
+    }
+    // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: last, so every check above keeps its own code
+    refuseForeignPlan(plan, actualOptions.allowForeignPlan);
 
     if (this.sdk.signer && plan.schema === HardkasSchemas.TxPlan) {
       const produced = await this.sdk.signer.signTransaction(

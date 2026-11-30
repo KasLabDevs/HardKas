@@ -16,6 +16,8 @@ import { HardkasCliError, HardkasExitCode } from "../cli-errors.js";
  */
 export const HARDKAS_ENV_VARIABLES: ReadonlyArray<{ name: string; meaning: string; secret?: true; obsolete?: true }> = [
   { name: "HARDKAS_HOME", meaning: "home of the managed toolchains (kaspa-wasm, silverc)" },
+  // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1 (packages/sdk/src/plan-authorship.ts)
+  { name: "HARDKAS_AUTHORED_PLANS_DIR", meaning: "where the plans this user made are recorded (default: HARDKAS_HOME/authored-plans); tx sign refuses a node-network plan with no record there unless --foreign-plan" },
   { name: "HARDKAS_KASPAD_IMAGE", meaning: "Docker image of the local node (default: the pinned rusty-kaspad); node start requires it pinned by digest (@sha256:)" },
   { name: "HARDKAS_ALLOW_SIMULATED_NODE", meaning: "1: report a simulated node when Docker is unavailable (never a real node)" },
   { name: "HARDKAS_ALLOW_UNVERIFIED_NODE", meaning: "testing harness: accept a node whose identity does not verify" },

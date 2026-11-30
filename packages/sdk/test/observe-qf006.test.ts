@@ -52,7 +52,8 @@ describe("QF-006: RpcObserverBackend Address-Scoped Mempool Route", () => {
 
     // 3. Verify snapshot mempool entries mapped incoming transaction
     expect(snapshot.mempool.incoming.length).toBe(1);
-    expect(snapshot.mempool.incoming[0].transactionId).toBe("tx-mempool-123");
+    expect(snapshot.mempool.incoming[0]!.txId).toBe("tx-mempool-123");
+    expect(snapshot.mempool.incoming[0]!.amount).toBe("5000000000");
     expect(snapshot.totals.mempoolIncomingSompi).toBe(5000000000n);
   });
 });

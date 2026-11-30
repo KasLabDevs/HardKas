@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Hardkas } from "../src/index.js";
+import { Hardkas, recordAuthoredPlan } from "../src/index.js";
 import {
   KeystoreManager,
   loadKaspaWasm,
@@ -53,7 +53,7 @@ async function planFrom(from: string) {
   const utxo = { outpoint: { transactionId: "ab".repeat(32), index: 0 }, address: from, amountSompi: 2_000_000_000n, scriptPublicKey: packed, isCoinbase: false, blockDaaScore: 1n };
   const service = new TxPlanService({ getUtxos: async () => [utxo as any], getVirtualDaaScore: async () => 100_000n });
   const result = await service.planTransactionUpstream({ fromAddress: from, toAddress: to, amountSompi: amount, feeRate: 100n, networkId: "simnet" });
-  return createTxPlanArtifact({
+  const plan = createTxPlanArtifact({
     networkId: "simnet" as any,
     mode: "localnet" as any,
     from: { input: NAME, address: from, accountName: NAME },
@@ -68,6 +68,8 @@ async function planFrom(from: string) {
       ...(result.plannerAuthorityDetail ? { plannerAuthorityDetail: result.plannerAuthorityDetail } : {})
     } as any
   });
+  recordAuthoredPlan(plan); // PLAN-AUTHORSHIP-1: this test is the planner of the plan it signs
+  return plan;
 }
 
 const runFrom = (dir: string) => vi.spyOn(process, "cwd").mockReturnValue(dir);

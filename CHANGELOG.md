@@ -1,5 +1,29 @@
 ## [Unreleased]
 
+## [1.0.1] - 2026-11-30
+
+### Added
+- **Experimental: `@hardkas/core/portable` and `@hardkas/sdk/mobile`**, for apps where the Kaspa WASM SDK does not load (a React Native or Expo app, a WebView). Both are plain JavaScript on `@noble/curves` and `@noble/hashes`: no module they reach imports a Node built-in or uses `Buffer` (a test checks every one of them; the tests themselves run on Node).
+  - `@hardkas/core/portable`: Kaspa addresses (encode, decode and check; Schnorr, ECDSA and P2SH), private keys, script pushes and signature scripts, transaction ids, Schnorr and ECDSA sighashes and signatures, and the covenant UTXO helpers. The tests compare its addresses, script pushes and v0 transaction ids with the pinned kaspa-wasm.
+  - `@hardkas/sdk/mobile`: an account from a private key, `kaspa:` payment URIs, a planner and a signer for v0 payments (Schnorr or ECDSA) that leave covenant UTXOs out, a WebSocket RPC client, and PSKT sessions handed to a phone as a QR code, whose inputs, outputs and fee the app can show before it signs. Mainnet is refused, as everywhere.
+  - The mobile signer signs only what the plan shows, with the main path's checks and codes: one payment, the one the plan's header names (`TX_PLAN_HEADER_MISMATCH`); change back to the key that signs, or to an `expectedChangeAddress` the caller gives (`TX_CHANGE_NOT_PAYER`); scripts that pay the addresses shown; inputs that pay exactly the outputs plus the stated fee (`TX_VALUE_NOT_CONSERVED`); a fee within 0.1 KAS unless `maxFeeSompi` allows more (`FEE_EXCEEDS_MAX`); and SIGHASH_ALL only.
+  - The RPC client broadcasts only to a node that says it is synced and on the expected network. An answer that does not name the transaction the client computed, no answer, or a connection lost after the send is `TX_SUBMISSION_OUTCOME_UNKNOWN` (observe the transaction before trying again); the node's own refusal is `TX_REJECTED`; anything refused before the send is `SUBMIT_NOT_SENT`.
+  - Not covered yet: the planner does not compute KIP-9 storage mass, so the node can refuse a payment whose payment or change output is very small; the RPC client is tested only against a stand-in node.
+- **Experimental: PSKT sessions work.** The local kaspa-wasm adapter (`kaspa-wasm-local`, the SDK's default on Node) now implements every PSKT operation: export, import, inspect, sign, combine, finalize and extract; in `1.0.0` it implemented none. `@hardkas/sdk/mobile` signs a session with a pure-JavaScript adapter (`portable-js`). `hardkas pskt` stays hidden and experimental.
+
+### Security
+- **A plan changed after it was planned is not signed.** A plan's `contentHash` is not a signature: whoever can write a plan file can edit it and seal it again, and it still verifies. `tx sign` and `sdk.tx.sign` now refuse:
+  - an amount that is not plain decimal sompi (`TX_PLAN_AMOUNT_INVALID`). The check of a plan's header against its outputs used to skip such a plan, so its first output could pay someone else while the header named the intended recipient;
+  - change that does not go back to whoever pays (`TX_CHANGE_NOT_PAYER`): the signing account, or the address every input is spent from. `sdk.tx.sign` takes `expectedChangeAddress` for a change address the caller derives itself (an HD wallet's change chain);
+  - on a node network, a plan this user did not make on this machine (`TX_PLAN_NOT_AUTHORED`). Every plan HardKAS makes is recorded by its `contentHash` under `HARDKAS_HOME/authored-plans` (or `HARDKAS_AUTHORED_PLANS_DIR`). A plan made on another machine, by someone else, by an earlier version, or edited after it was made is signed only with `--foreign-plan` (`allowForeignPlan: true`); the refusal lists every output, the change and the fee it would sign. The simulator is not affected.
+
+  `tx sign` also prints every signed output, the change and the fee paid (its header still names the first payment only).
+
+### Fixed
+- **SilverScript on macOS and Linux arm64.** `hardkas toolchain install silverc` installs the official `silverc` v1.0.0 asset on macOS (Apple silicon and Intel) and on Linux arm64, checked against pinned SHA-256 digests like the Windows and Linux x64 ones. Before, those platforms had no compiler: every command that compiles SilverScript (`silver`, covenants, escrow, KCC-20) failed there with `SILVERC_PLATFORM_UNSUPPORTED`. CI now also runs these on macOS and Windows, not only on Linux: the install of the packed packages from their tarballs (running the CLI and the SDK from them), the silverc and SilverScript runner levels, the hermetic end-to-end suites of the CLI and the SDK examples. The suites that need a local node stay on Linux: GitHub's macOS and Windows runners cannot start the node's Docker images.
+
+## [1.0.0] - 2026-11-24 - First stable release
+
 ### Changed
 - **Fewer published packages (22 → 18):** `@hardkas/escrow` is part of `@hardkas/sdk` (`createEscrow`, `escrowResolution`, `ESCROW_SOURCE`… are exported by the SDK), `@hardkas/jobs` of `@hardkas/toolkit` (`JobRunner`, `JobStoreJson`…), `@hardkas/sessions` of `@hardkas/core`, and `@hardkas/node-orchestrator` of `@hardkas/node-runner`. The code is the same; import it from its new package. The four old packages get no new version; their earlier versions stay on npm.
 - **`hardkas node` and `hardkas pskt` are hidden:** `node` is deprecated in favour of `hardkas localnet`; every `pskt` operation is unavailable in this build. Both still run when called.

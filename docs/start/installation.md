@@ -10,7 +10,7 @@ HardKAS is published to npm as a set of scoped packages. This page covers the
 prerequisites, which packages you actually need, what HardKAS downloads on first
 use, and how to confirm the install worked.
 
-The versioned commands below install `1.0.0` from npm. The last candidate,
+The versioned commands below install `1.0.1` from npm. The last candidate,
 `0.13.0-rc.3`, has its own [release notes](../release/0.13.0-rc.3-notes.md).
 
 If you would rather see a transaction first and read afterwards, go to the
@@ -36,7 +36,8 @@ a node of your own, [Build on your own simnet](./build-on-simnet.md).
 Operating systems: the last release candidate was exercised end to end (install,
 simnet node, payment, SilverScript and covenants) on **Windows 11 x64**. Linux and
 macOS are expected to work, since HardKAS is Node.js plus the official release
-assets of kaspa-wasm and silverc for those platforms, but they were **not
+assets of kaspa-wasm and silverc for those platforms (silverc is pinned for Windows x64,
+Linux x64 and arm64, and macOS on Apple silicon and Intel), but they were **not
 verified** end to end by hand. The canonical test gate runs on Windows, Linux and
 macOS in CI.
 
@@ -114,8 +115,8 @@ installs whatever npm's `latest` tag points to, which can be an earlier
 candidate. Do not use the `rc` dist-tag: it still points to the 0.12 line.
 
 ```bash
-npm install --save-dev @hardkas/cli@1.0.0
-npm install @hardkas/sdk@1.0.0
+npm install --save-dev @hardkas/cli@1.0.1
+npm install @hardkas/sdk@1.0.1
 ```
 
 In a TypeScript project, also install the Node.js type definitions. The
@@ -151,7 +152,7 @@ networks, as the rest of this guide does.
 A global install gives you a bare `hardkas` command:
 
 ```bash
-npm install --global @hardkas/cli@1.0.0
+npm install --global @hardkas/cli@1.0.1
 ```
 
 This is convenient for exploration, but a globally installed CLI can drift from
@@ -182,7 +183,7 @@ already created it, so `init` adds no test script or test dependencies, and its
 "npm test" hint does not apply yet. To run the example test:
 
 ```bash
-npm install --save-dev @hardkas/testing@1.0.0 vitest@^2
+npm install --save-dev @hardkas/testing@1.0.1 vitest@^2
 npm pkg set scripts.test="vitest run"
 npm test
 ```

@@ -205,4 +205,31 @@ describe("F1.10 · hardkas silver engine = the SDK's v1 engine", () => {
     expect(paths).toEqual(expect.arrayContaining(["silver engine", "silver engine plan", "silver engine sign"]));
     expect(COMMANDS_HONORING_WORKSPACE).toContain("silver engine");
   });
+
+  it("EN-7 `multi-transition`: parses multiple covenant families cleanly in engineOptionsOf and rejects invalid nested specs", () => {
+    const o = engineOptionsOf("multi-transition" as any, {
+      transitions: [
+        {
+          covenantId: COVENANT_ID,
+          inputs: [{ outpoint: { transactionId: "a".repeat(64), index: 0 }, contract: COUNTER }],
+          continuations: [{ amountSompi: "rest", state: { value: { kind: "int", value: "12" } } }]
+        },
+        {
+          covenantId: "22".repeat(32),
+          inputs: [{ outpoint: { transactionId: "b".repeat(64), index: 0 }, contract: COUNTER }],
+          continuations: [{ amountSompi: "500000000", state: { value: { kind: "int", value: "1" } } }]
+        }
+      ],
+      payments: [{ address: FIXTURE, amountSompi: "1000" }],
+      feeSompi: "5000"
+    });
+    expect(o.transitions).toHaveLength(2);
+    expect(o.transitions[0].continuations[0].amountSompi).toBe("rest");
+    expect(o.transitions[1].continuations[0].amountSompi).toBe(500_000_000n);
+    expect(o.payments[0].amountSompi).toBe(1000n);
+    expect(o.feeSompi).toBe(5000n);
+
+    expect(() => engineOptionsOf("multi-transition" as any, { transitions: "bad" })).toThrowError(expect.objectContaining({ code: "SILVER_ENGINE_SPEC_INVALID" }));
+    expect(() => engineOptionsOf("multi-transition" as any, { transitions: [], extra: 1 })).toThrowError(expect.objectContaining({ code: "SILVER_ENGINE_SPEC_INVALID" }));
+  });
 });

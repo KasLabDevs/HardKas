@@ -1,6 +1,6 @@
 {
   "name": "@hardkas/example-bl-001-offline-multisig",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "scripts": {

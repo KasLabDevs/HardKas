@@ -1,6 +1,6 @@
 {
   "name": "@hardkas/core",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Core of HardKAS, the Kaspa L1 development framework: shared types and errors, the execution guard, workspace locks and atomic persistence.",
   "keywords": ["hardkas", "kaspa", "kaspa-l1", "blockdag", "utxo", "developer-tools", "core"],
   "type": "module",
@@ -12,10 +12,16 @@
       "import": "./dist/index.js",
       "require": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./portable": {
+      "types": "./dist/portable.d.ts",
+      "import": "./dist/portable.js",
+      "require": "./dist/portable.js",
+      "default": "./dist/portable.js"
     }
   },
   "scripts": {
-    "build": "tsup src/index.ts --format esm --dts --clean",
+    "build": "tsup src/index.ts src/portable.ts --format esm --dts --clean",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."

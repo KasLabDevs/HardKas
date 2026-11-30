@@ -1,6 +1,6 @@
 {
   "name": "@hardkas/tx-builder",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Kaspa L1 transaction planning for HardKAS: mass and fee rules and plan verification.",
   "keywords": ["hardkas", "kaspa", "kaspa-l1", "blockdag", "utxo", "developer-tools", "transactions", "fees", "mass"],
   "type": "module",

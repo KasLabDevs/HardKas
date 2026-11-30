@@ -181,3 +181,95 @@ test("unknown target -> explicit error", async () => {
      expect(e.code).toBe("OBSERVATION_UNKNOWN_TARGET");
   }
 });
+
+test("ObservedUtxo and ObservedTransaction align with @hardkas/artifacts schema (txId, amount)", async () => {
+  const { ObservedUtxoSchema, ObservedTransactionSchema, AddressObservationSchema } = await import("@hardkas/artifacts");
+  const { RpcObserverBackend } = await import("../src/observe/backends.js");
+
+  const hk = await Hardkas.create({
+    network: "simulated",
+    autoBootstrap: true,
+    cwd: tmpDir
+  });
+
+  const alice = (await hk.accounts.resolve("alice")).address;
+  const simSnapshot = await hk.observe.address({ address: alice, target: "simulated", produceArtifact: true });
+  expect(simSnapshot.utxos.length).toBeGreaterThan(0);
+  const firstSimUtxo = simSnapshot.utxos[0]!;
+  expect(typeof firstSimUtxo.txId).toBe("string");
+  expect(typeof firstSimUtxo.amount).toBe("string");
+  expect(firstSimUtxo.txId.length).toBeGreaterThan(0);
+  expect(BigInt(firstSimUtxo.amount)).toBeGreaterThan(0n);
+  expect(ObservedUtxoSchema.safeParse(firstSimUtxo).success).toBe(true);
+
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const miscDir = path.join(tmpDir, ".hardkas", "artifacts", "misc");
+  const files = fs.existsSync(miscDir) ? fs.readdirSync(miscDir).filter((f) => f.endsWith(".json")) : [];
+  const obsArtifacts = files
+    .map((f) => JSON.parse(fs.readFileSync(path.join(miscDir, f), "utf8")))
+    .filter((a) => a?.type === "address_observation" && a?.totals?.acceptedUtxoSompi === simSnapshot.totals.acceptedUtxoSompi.toString());
+  expect(obsArtifacts.length).toBeGreaterThan(0);
+  const loaded = obsArtifacts[obsArtifacts.length - 1]!;
+  expect(ObservedUtxoSchema.parse(loaded.utxos[0])).toEqual({
+    txId: firstSimUtxo.txId,
+    index: firstSimUtxo.index,
+    amount: firstSimUtxo.amount
+  });
+  expect(AddressObservationSchema.parse(loaded).utxos[0]).toEqual({
+    txId: firstSimUtxo.txId,
+    index: firstSimUtxo.index,
+    amount: firstSimUtxo.amount
+  });
+
+  const mockRpcSdk = {
+    rpc: {
+      call: async (method: string) => {
+        if (method === "getMempoolEntriesByAddressesRequest") {
+          return {
+            entries: [
+              {
+                transaction: {
+                  verboseData: { transactionId: "tx-in-1" },
+                  inputs: [],
+                  outputs: [{ value: "2500", verboseData: { scriptPublicKeyAddress: alice } }]
+                }
+              },
+              {
+                transaction: {
+                  verboseData: { transactionId: "tx-out-1" },
+                  inputs: [{ index: 0 }],
+                  outputs: [{ value: "1000", verboseData: { scriptPublicKeyAddress: "kaspa:other" } }]
+                }
+              }
+            ]
+          };
+        }
+        if (method === "getUtxosByAddressesRequest") {
+          return {
+            entries: [
+              {
+                outpoint: { transactionId: "utxo-tx-1", index: 2 },
+                utxoEntry: { amount: "50000", scriptPublicKey: { scriptPublicKey: "20abcd" }, blockDaaScore: "10" }
+              }
+            ]
+          };
+        }
+        throw new Error(`Unexpected RPC call: ${method}`);
+      },
+      getBlockDagInfo: async () => ({ virtualDaaScore: 42n })
+    }
+  };
+  const rpcBackend = new RpcObserverBackend(mockRpcSdk as any, { mode: "localnet", network: "simnet", domain: "rpc" } as any);
+  const rpcSnap = await rpcBackend.observeAddress(alice);
+  expect(rpcSnap.utxos[0]!.txId).toBe("utxo-tx-1");
+  expect(rpcSnap.utxos[0]!.index).toBe(2);
+  expect(rpcSnap.utxos[0]!.amount).toBe("50000");
+  expect(ObservedUtxoSchema.safeParse(rpcSnap.utxos[0]).success).toBe(true);
+  expect(rpcSnap.mempool.incoming[0]!.txId).toBe("tx-in-1");
+  expect(rpcSnap.mempool.incoming[0]!.amount).toBe("2500");
+  expect(ObservedTransactionSchema.safeParse(rpcSnap.mempool.incoming[0]).success).toBe(true);
+  expect(rpcSnap.mempool.outgoing[0]!.txId).toBe("tx-out-1");
+  expect(rpcSnap.mempool.outgoing[0]!.amount).toBe("0");
+  expect(ObservedTransactionSchema.safeParse(rpcSnap.mempool.outgoing[0]).success).toBe(true);
+});

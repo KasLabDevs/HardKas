@@ -6,7 +6,7 @@ import {
   PortableSigningPayload,
   PsktSignRequest,
   PsktInspection
-} from "@hardkas/core";
+} from "@hardkas/core/portable";
 
 export class UnavailablePsktAdapter implements PsktRuntimeAdapter {
   readonly id = "unavailable";

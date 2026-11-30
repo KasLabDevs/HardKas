@@ -271,4 +271,96 @@ describe("V1-ENGINE-2 · the silver commands' runner = the SDK's v1 engine", () 
     expect(r.json.tip.map((x: any) => [x.outpoint, x.node, x.amountSompi])).toEqual([[`${t.txId}:0`, "not-checked", String(1_000_000_000n - 71_900n)]]);
     expect((await run(["not-a-covenant", "--no-node", "--json"])).error?.code).toBe("SILVER_FILE_NOT_FOUND");
   });
+
+  it("SE-9b `silver covenant inspect <id> --url <url> --compile-record <file> --json`: queries node at --url, validates compile record, refuses mainnet", async () => {
+    const { WebSocketServer } = await import("ws");
+    const ctx = await context([FIXTURE_ACCOUNT]);
+    const g = await counterCovenant(ctx);
+    const t = await silverEngineTransition(ctx, bumpTo(g, 12n, 5n));
+    await ctx.sdk.close();
+
+    const compileFile = path.join(ws, "external-two-of-two.compile.json");
+    const rec = twoOfTwoCompileRecord();
+    fs.writeFileSync(compileFile, JSON.stringify(rec, null, 2));
+    const tamperedFile = path.join(ws, "tampered.compile.json");
+    fs.writeFileSync(tamperedFile, JSON.stringify({ ...rec, source: { ...rec.source, text: "tampered" } }, null, 2));
+
+    const tipAmount = Number(1_000_000_000n - 71_900n);
+    const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    await new Promise<void>((r) => server.on("listening", () => r()));
+    const port = (server.address() as any).port;
+    const url = `ws://127.0.0.1:${port}`;
+    const methodsCalled: string[] = [];
+    server.on("connection", (socket) => {
+      socket.on("message", (data) => {
+        const text = String(data);
+        const id = /"id"\s*:\s*(\d+)/.exec(text)?.[1];
+        const method = /"method"\s*:\s*"([^"]+)"/.exec(text)?.[1] ?? "?";
+        methodsCalled.push(method);
+        if (!id) return;
+        const ok = (r: unknown) => socket.send(`{"id":${id},"method":"${method}","params":${JSON.stringify(r)}}`);
+        if (method === "getServerInfo") {
+          return ok({ rpcApiVersion: 1, rpcApiRevision: 0, serverVersion: "2.1.0", networkId: "simnet", hasUtxoIndex: true, isSynced: true, virtualDaaScore: 100 });
+        }
+        if (method === "getBlockDagInfo") {
+          return ok({ network: "simnet", blockCount: 1, headerCount: 1, tipHashes: ["0".repeat(64)], difficulty: 1, pastMedianTime: Date.now(), virtualParentHashes: ["0".repeat(64)], pruningPointHash: "0".repeat(64), virtualDaaScore: 100, sink: "0".repeat(64) });
+        }
+        if (method === "getUtxosByAddresses") {
+          return ok({
+            entries: [
+              {
+                address: SUCCESSOR_ADDR,
+                outpoint: { transactionId: t.txId, index: 0 },
+                utxoEntry: {
+                  amount: tipAmount,
+                  scriptPublicKey: { version: 0, script: "aa" + "20" + "00".repeat(32) + "87" },
+                  blockDaaScore: 50,
+                  isCoinbase: false,
+                  covenantId: COVENANT_ID
+                }
+              }
+            ]
+          });
+        }
+        return ok({});
+      });
+    });
+
+    const run = async (args: string[]) => {
+      let stdout = "";
+      setGlobalOutput(createCommandOutput({ mode: "json", stdout: { write: (m: string) => void (stdout += m) }, stderr: { write: () => undefined } }));
+      noteParsedWorkspace(ws);
+      const program = new Command();
+      program.exitOverride();
+      registerSilverCommand(program);
+      let error: any;
+      try {
+        await program.parseAsync(["node", "hardkas", "silver", "covenant", "inspect", ...args]);
+      } catch (e) {
+        error = e;
+      }
+      return { json: stdout ? JSON.parse(stdout) : undefined, error };
+    };
+
+    try {
+      const okRes = await run([COVENANT_ID, "--url", url, "--compile-record", compileFile, "--no-states", "--json"]);
+      expect(okRes.error).toBeUndefined();
+      expect(okRes.json).toMatchObject({
+        covenantId: COVENANT_ID,
+        active: true,
+        checks: { node: "checked", tip: "unspent" }
+      });
+      expect(methodsCalled).toContain("getUtxosByAddresses");
+
+      const badRec = await run([COVENANT_ID, "--url", url, "--compile-record", tamperedFile, "--no-states", "--json"]);
+      expect(badRec.error?.code).toBe("SILVER_RECORD_TAMPERED");
+
+      const callsBefore = methodsCalled.length;
+      const mainnetRes = await run([COVENANT_ID, "--network", "mainnet", "--url", url, "--json"]);
+      expect(mainnetRes.error?.code).toBe("SILVERSCRIPT_MAINNET_NOT_ENABLED");
+      expect(methodsCalled.length).toBe(callsBefore);
+    } finally {
+      server.close();
+    }
+  });
 });

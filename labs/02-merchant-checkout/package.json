@@ -1,6 +1,6 @@
 {
   "name": "merchant-checkout",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "HardKAS Builder Lab 02 - Merchant Checkout",
   "type": "module",

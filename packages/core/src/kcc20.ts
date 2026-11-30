@@ -8,6 +8,7 @@ import {
   kcc1FunctionSignature,
   kcc1DispatchTagOfSignature,
   kcc1Hash,
+  kcc1Int8,
   kcc1ParseSignatureScript,
   kcc1ParseType,
   kcc1PushMinimal,
@@ -308,6 +309,16 @@ export function kcc20OwnerAuthBytes(auth: Kcc20OwnerAuth): Uint8Array {
 export const kcc20TransferWitness = (auth: Kcc20OwnerAuth): Uint8Array => Uint8Array.from([0x00, ...kcc20OwnerAuthBytes(auth)]);
 /** A delegator's complete witness: its owner-authentication bytes, without a path byte. */
 export const kcc20DelegatorWitness = (auth: Kcc20OwnerAuth): Uint8Array => kcc20OwnerAuthBytes(auth);
+
+/**
+ * Encodes an `amount-threshold/v1` (0x01) borrow guard: 8-byte little-endian threshold in the low bytes, zero-padded to 32 bytes.
+ */
+export function kcc20ThresholdGuard(threshold: bigint): string {
+  if (typeof threshold !== "bigint" || threshold < 0n || threshold >= 1n << 63n) {
+    throw kccError("KCC20_STATE_INVALID", "threshold must be a non-negative 64-bit signed integer");
+  }
+  return kccHex(Uint8Array.from([...kcc1Int8(threshold), ...new Uint8Array(24)]));
+}
 
 /** The leader's witness for a borrowed receive: `01 || borrow witness`. */
 export function kcc20BorrowWitness(auth: Kcc20BorrowAuth): Uint8Array {
@@ -711,10 +722,10 @@ export function kcc20OwnerKeyMatches(state: Pick<Kcc20State, "owner" | "ownerSch
   } catch {
     return false;
   }
-  if (key.length !== 32) return false;
   const owner = String(state.owner).toLowerCase();
-  if (state.ownerScheme === 0x00) return owner === kccHex(key);
-  if (state.ownerScheme === 0x01) return owner === kccHex(kcc1Hash(key));
+  if (state.ownerScheme === 0x00) return key.length === 32 && owner === kccHex(key);
+  if (state.ownerScheme === 0x01) return key.length === 32 && owner === kccHex(kcc1Hash(key));
+  if (state.ownerScheme === 0x02) return key.length === 33 && (key[0] === 0x02 || key[0] === 0x03) && owner === kccHex(kcc1Hash(key));
   return false;
 }
 

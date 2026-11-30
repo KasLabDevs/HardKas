@@ -735,5 +735,8 @@ export async function runTxPlan(input: TxPlanRunnerInput): Promise<TxPlanArtifac
   // was discarded by it (no envelope, no correlation). It is gone: the formal `workflow.plan.created` belongs to the
   // owner of a workflow (tx-flow emits it under its workflowId), and a plan `tx plan` writes is announced as
   // `artifact.written` by the command, under the plan's own workflowId (D4).
+  // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: this user made this plan (`tx sign` reads the record)
+  const { recordAuthoredPlan } = await import("@hardkas/sdk");
+  recordAuthoredPlan(artifact);
   return artifact;
 }

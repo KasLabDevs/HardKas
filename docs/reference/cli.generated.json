@@ -6460,6 +6460,20 @@
                   "mandatory": false
                 },
                 {
+                  "flags": "--url <url>",
+                  "description": "Node wRPC endpoint URL (default: the workspace's endpoint for the network)",
+                  "default": null,
+                  "required": true,
+                  "mandatory": false
+                },
+                {
+                  "flags": "--compile-record <file>",
+                  "description": "A compile record file for verifying declared tip states (repeatable)",
+                  "default": [],
+                  "required": true,
+                  "mandatory": false
+                },
+                {
                   "flags": "--no-node",
                   "description": "Do not ask the node for the tip (records only)",
                   "default": null,
@@ -7073,7 +7087,7 @@
               "path": "hardkas silver engine plan",
               "name": "plan",
               "aliases": [],
-              "description": "Plan a v1 transaction (genesis, transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings",
+              "description": "Plan a v1 transaction (genesis, transition, multi-transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings",
               "usage": "hardkas silver engine plan [options] <operation> <spec>",
               "arguments": [
                 {
@@ -8575,6 +8589,13 @@
             {
               "flags": "--password-stdin",
               "description": "Read the encrypted account's keystore password from stdin",
+              "default": false,
+              "required": false,
+              "mandatory": false
+            },
+            {
+              "flags": "--foreign-plan",
+              "description": "Sign a node-network plan not made by this user here (another machine or person, or edited after planning); read the outputs the refusal lists first",
               "default": false,
               "required": false,
               "mandatory": false

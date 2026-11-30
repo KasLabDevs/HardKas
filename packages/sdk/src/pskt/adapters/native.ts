@@ -9,6 +9,7 @@ import {
   PsktInspection
 } from "@hardkas/core";
 import { preflightNativePsktSign } from "../native-sign-preflight.js";
+import { extractSignedInputsValidation } from "../pskb.js";
 
 interface NativeExtractedTransaction {
   readonly version: number;
@@ -358,17 +359,7 @@ export class NativePsktAdapter implements PsktRuntimeAdapter {
     }
     // §2.3 item 4 (notes cross-check): an input whose signature script is empty (or not hex) is unsigned; the node would
     // refuse the transaction, and a P2SH input always pushes at least its redeem script.
-    const unsigned = extracted.transaction.inputs
-      .map((input, index) => ({ index, script: input.signatureScript }))
-      .filter(({ script }) => typeof script !== "string" || !/^(?:[0-9a-fA-F]{2})+$/.test(script))
-      .map(({ index }) => index);
-    if (unsigned.length > 0) {
-      throw new HardkasError(
-        "PSKT_EXTRACTED_INPUT_UNSIGNED",
-        `The extracted transaction has an empty or malformed signature script on input(s) ${unsigned.join(", ")}: it is not signed there, and the node would refuse it. Nothing was extracted.`,
-        { metadata: { inputs: unsigned, payloadHash: payload.payloadHash } }
-      );
-    }
+    extractSignedInputsValidation(extracted.transaction.inputs, payload.payloadHash);
     return extracted;
   }
 }

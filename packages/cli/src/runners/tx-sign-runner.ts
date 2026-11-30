@@ -20,6 +20,8 @@ export interface TxSignRunnerInput {
   passwordStdin?: boolean;
   /** TX-BATCH-1: the password itself, already acquired by the caller (in memory only); nothing else is asked. */
   keystorePassword?: string;
+  /** PLAN-AUTHORSHIP-1 (`--foreign-plan`): sign a node-network plan this user did not make here. */
+  allowForeignPlan?: boolean;
   /** Machine-readable output: never prompts. */
   json?: boolean;
   /**
@@ -168,7 +170,8 @@ export async function runTxSign(input: TxSignRunnerInput): Promise<SignedTxArtif
       ...(append !== undefined ? { append } : {}),
       ...(threshold !== undefined ? { threshold } : {}),
       ...(requiredSigners !== undefined ? { requiredSigners } : {}),
-      ...(keystorePassword !== undefined ? { keystorePassword } : {})
+      ...(keystorePassword !== undefined ? { keystorePassword } : {}),
+      ...(input.allowForeignPlan === true ? { allowForeignPlan: true } : {})
     });
 
     return signedArtifact;

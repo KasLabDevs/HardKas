@@ -1,4 +1,5 @@
 import { Hardkas } from "../index.js";
+import type { ObservedTransaction, ObservedUtxo } from "@hardkas/artifacts";
 import { AddressObservationSnapshot, HardkasObserverBackend } from "./types.js";
 import { executionModeSchema, kaspaNetworkIdSchema } from "@hardkas/core";
 
@@ -49,8 +50,8 @@ export class RpcObserverBackend implements HardkasObserverBackend {
       throw e;
     }
 
-    const incoming: any[] = [];
-    const outgoing: any[] = [];
+    const incoming: ObservedTransaction[] = [];
+    const outgoing: ObservedTransaction[] = [];
 
     let mempoolIncomingSompi = 0n;
     let acceptedUtxoSompi = 0n;
@@ -71,14 +72,14 @@ export class RpcObserverBackend implements HardkasObserverBackend {
                 sompi += BigInt(out.value || out.amount || 0);
               }
             }
-            incoming.push({ transactionId: txId, sompi: sompi.toString() });
+            incoming.push({ txId, amount: sompi.toString() });
             mempoolIncomingSompi += sompi;
           }
 
           for (const txItem of (item.sending || [])) {
             const tx = txItem?.transaction || txItem;
             const txId = tx?.verboseData?.transactionId || tx?.id || txItem?.transactionId || "unknown";
-            outgoing.push({ transactionId: txId, sompi: "0" });
+            outgoing.push({ txId, amount: "0" });
           }
           continue;
         }
@@ -103,9 +104,9 @@ export class RpcObserverBackend implements HardkasObserverBackend {
           }
         }
 
-        const observedTx = {
-          transactionId: tx.verboseData?.transactionId || tx.id || "unknown",
-          sompi: incomingSompi.toString()
+        const observedTx: ObservedTransaction = {
+          txId: tx.verboseData?.transactionId || tx.id || "unknown",
+          amount: incomingSompi.toString()
         };
 
         if (isIncoming) {
@@ -117,14 +118,14 @@ export class RpcObserverBackend implements HardkasObserverBackend {
       }
     }
 
-    const utxos: any[] = [];
+    const utxos: Array<ObservedUtxo & { scriptPublicKey?: string; blockDaaScore?: string }> = [];
     if (utxosRes && utxosRes.entries) {
       for (const u of utxosRes.entries) {
         const sompi = BigInt(u.utxoEntry?.amount || 0);
         utxos.push({
-          transactionId: u.outpoint?.transactionId,
-          index: u.outpoint?.index,
-          sompi: sompi.toString(),
+          txId: String(u.outpoint?.transactionId ?? ""),
+          index: Number(u.outpoint?.index ?? 0),
+          amount: sompi.toString(),
           scriptPublicKey: u.utxoEntry?.scriptPublicKey?.scriptPublicKey,
           blockDaaScore: u.utxoEntry?.blockDaaScore?.toString()
         });
@@ -136,10 +137,10 @@ export class RpcObserverBackend implements HardkasObserverBackend {
       address,
       execution: this.execution,
       mempool: {
-        incoming: incoming as any,
-        outgoing: outgoing as any
+        incoming,
+        outgoing
       },
-      utxos: utxos as any,
+      utxos,
       totals: {
         mempoolIncomingSompi,
         acceptedUtxoSompi
@@ -168,8 +169,8 @@ export class SimulatorObserverBackend implements HardkasObserverBackend {
     // Minimal mock for mempool if getMempoolTxs exists, otherwise empty
     let mempoolIncomingSompi = 0n;
     let acceptedUtxoSompi = 0n;
-    const incoming: any[] = [];
-    const outgoing: any[] = [];
+    const incoming: ObservedTransaction[] = [];
+    const outgoing: ObservedTransaction[] = [];
 
     if (typeof getMempoolTxs === "function") {
        const mPool = getMempoolTxs(localState);
@@ -183,9 +184,9 @@ export class SimulatorObserverBackend implements HardkasObserverBackend {
       const sompi = BigInt(u.amountSompi);
       acceptedUtxoSompi += sompi;
       return {
-        transactionId,
+        txId: transactionId,
         index,
-        sompi: sompi.toString(),
+        amount: sompi.toString(),
         blockDaaScore: "0" // Simulator doesn't track this accurately yet
       };
     });
@@ -193,8 +194,8 @@ export class SimulatorObserverBackend implements HardkasObserverBackend {
     return {
       address,
       execution: this.execution,
-      mempool: { incoming: incoming as any, outgoing: outgoing as any },
-      utxos: utxos as any,
+      mempool: { incoming, outgoing },
+      utxos,
       totals: {
         mempoolIncomingSompi,
         acceptedUtxoSompi

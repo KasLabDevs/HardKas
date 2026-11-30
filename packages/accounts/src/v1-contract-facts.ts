@@ -130,51 +130,71 @@ export function silverSignatureSlotKeys(
   const fnParams = (fn.params ?? []) as AstNode[];
   const sigParams = fnParams.filter((p) => p.type_ref?.base === "sig").map((p) => String(p.name));
 
+  const fieldKeyOf = (name: string): string | undefined => {
+    const field = fields.find((f) => f.name === name);
+    if (!field) return undefined;
+    if (state && name in state) return hexOfBytes(state[name]);
+    const fromParam = identifierOf(field.expr);
+    const pi = fromParam !== undefined ? ctorParams.indexOf(fromParam) : -1;
+    return pi >= 0 ? hexOfBytes(constructorArgs[pi]) : undefined;
+  };
+
   // the key a name stands for, in the scope of the top-level function
   const keyOfName = (name: string): string | undefined => {
     const ci = ctorParams.indexOf(name);
     if (ci >= 0) return hexOfBytes(constructorArgs[ci]);
-    const field = fields.find((f) => f.name === name);
-    if (field) {
-      if (state && name in state) return hexOfBytes(state[name]);
-      const fromParam = identifierOf(field.expr);
-      const pi = fromParam !== undefined ? ctorParams.indexOf(fromParam) : -1;
-      return pi >= 0 ? hexOfBytes(constructorArgs[pi]) : undefined;
-    }
+    if (fields.some((f) => f.name === name)) return fieldKeyOf(name);
     const fp = fnParams.find((p) => p.name === name);
     if (fp && fp.type_ref?.base === "pubkey") return hexOfBytes(functionArgs[name]);
     return undefined;
   };
-  // an expression naming a key: `x` or `pubkey(x)`
-  const keyExpr = (e: AstNode | undefined): string | undefined => {
-    if (e?.kind === "call" && e.data?.name === "pubkey" && Array.isArray(e.data.args) && e.data.args.length === 1) return identifierOf(e.data.args[0]);
-    return identifierOf(e);
+  const isSingleStateParam = (p: AstNode): boolean =>
+    p.type_ref?.base === "State" && !(Array.isArray(p.type_ref?.array_dims) && p.type_ref.array_dims.length > 0);
+  const topStateParams = new Set(fnParams.filter(isSingleStateParam).map((p) => String(p.name)));
+  const resolveKeyExpr = (
+    e: AstNode | undefined,
+    keyOf: (local: string) => string | undefined,
+    stateOf: (local: string) => boolean
+  ): string | undefined => {
+    if (e?.kind === "call" && e.data?.name === "pubkey" && Array.isArray(e.data.args) && e.data.args.length === 1) {
+      return resolveKeyExpr(e.data.args[0], keyOf, stateOf);
+    }
+    const id = identifierOf(e);
+    if (id !== undefined) return keyOf(id);
+    if (e?.kind === "field_access") {
+      const src = identifierOf(e.data?.source);
+      const field = typeof e.data?.field === "string" ? e.data.field : undefined;
+      if (src !== undefined && field !== undefined && stateOf(src)) return fieldKeyOf(field);
+    }
+    return undefined;
   };
 
   const out: Record<string, string[] | null> = Object.fromEntries(sigParams.map((s) => [s, [] as string[]]));
   const unresolved = new Set<string>();
   /**
    * Walk a body. `sigOf`: the top-level sig a local name stands for; `keyOf`: the key a local name stands for (undefined:
-   * not a key this analysis can follow).
+   * not a key this analysis can follow); `stateOf`: whether a local name stands for the spent UTXO's State.
    */
-  const walk = (body: unknown, sigOf: (local: string) => string | undefined, keyOf: (local: string) => string | undefined, visiting: Set<string>) => {
+  const walk = (
+    body: unknown,
+    sigOf: (local: string) => string | undefined,
+    keyOf: (local: string) => string | undefined,
+    stateOf: (local: string) => boolean,
+    visiting: Set<string>
+  ) => {
     for (const call of calls(body)) {
       const args = (call.args ?? []) as AstNode[];
       if (call.name === "checkSig") {
         const sigLocal = identifierOf(args[0]);
         const sig = sigLocal !== undefined ? sigOf(sigLocal) : undefined;
         if (sig === undefined) continue;
-        const keyLocal = keyExpr(args[1]);
-        const k = keyLocal !== undefined ? keyOf(keyLocal) : undefined;
+        const k = resolveKeyExpr(args[1], keyOf, stateOf);
         if (k === undefined) unresolved.add(sig);
         else (out[sig] as string[]).push(k);
       } else if (call.name === "checkMultiSig") {
         const sigs = (identifiersOfArray(args[0]) ?? []).map(sigOf).filter((s): s is string => s !== undefined);
         const items = args[1]?.kind === "array" && Array.isArray(args[1].data) ? (args[1].data as AstNode[]) : undefined;
-        const resolved = items?.map((x) => {
-          const local = keyExpr(x);
-          return local !== undefined ? keyOf(local) : undefined;
-        });
+        const resolved = items?.map((x) => resolveKeyExpr(x, keyOf, stateOf));
         for (const sig of sigs) {
           if (!resolved || resolved.some((k) => k === undefined)) unresolved.add(sig);
           else (out[sig] as string[]).push(...(resolved as string[]));
@@ -184,24 +204,41 @@ export function silverSignatureSlotKeys(
         const helper = functions.find((f) => f.name === call.name && f.entrypoint !== true);
         if (!helper || visiting.has(helper.name)) continue;
         const params = (helper.params ?? []) as AstNode[];
-        const bound = new Map<string, string | undefined>();
-        params.forEach((p, i) => bound.set(String(p.name), identifierOf(args[i])));
+        const sigBound = new Map<string, string | undefined>();
+        const keyBound = new Map<string, string | undefined>();
+        const helperStateParams = new Set<string>();
+        params.forEach((p, i) => {
+          const pName = String(p.name);
+          const arg = args[i];
+          if (p.type_ref?.base === "sig") {
+            sigBound.set(pName, identifierOf(arg));
+          } else if (isSingleStateParam(p)) {
+            const src = identifierOf(arg);
+            if (src !== undefined && stateOf(src)) helperStateParams.add(pName);
+          } else {
+            keyBound.set(pName, resolveKeyExpr(arg, keyOf, stateOf));
+          }
+        });
         const helperSigOf = (local: string) => {
-          const outer = bound.get(local);
+          const outer = sigBound.get(local);
           return outer !== undefined ? sigOf(outer) : undefined;
         };
         const helperKeyOf = (local: string) => {
-          if (bound.has(local)) {
-            const outer = bound.get(local);
-            return outer !== undefined ? keyOf(outer) : undefined;
-          }
+          if (keyBound.has(local)) return keyBound.get(local);
           return keyOfName(local); // contract-level names (constructor params, State fields)
         };
-        walk(helper.body, helperSigOf, helperKeyOf, new Set([...visiting, String(helper.name)]));
+        const helperStateOf = (local: string) => local === "this" || helperStateParams.has(local);
+        walk(helper.body, helperSigOf, helperKeyOf, helperStateOf, new Set([...visiting, String(helper.name)]));
       }
     }
   };
-  walk(fn.body, (local) => (local in out ? local : undefined), keyOfName, new Set([String(fn.name)]));
+  walk(
+    fn.body,
+    (local) => (local in out ? local : undefined),
+    keyOfName,
+    (local) => local === "this" || topStateParams.has(local),
+    new Set([String(fn.name)])
+  );
   for (const sig of sigParams) {
     const keys = out[sig] as string[];
     out[sig] = unresolved.has(sig) || keys.length === 0 ? null : [...new Set(keys)];

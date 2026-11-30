@@ -4,12 +4,17 @@ import {
   assertMainnetConnectionsDisabled,
   assertMainnetTransactionsDisabled,
   declaredNetworkIdOf,
+  ecdsaCompressedPublicKey,
   getSilContract,
+  kaspaSighashInputsFromWasm,
+  kcc1Hash,
   kcc1SilverDispatchTags,
+  kcc20BorrowWitness,
   kcc20CheckConfig,
   kcc20CheckTransfer,
   kcc20DelegatorWitness,
   kcc20Entrypoints,
+  kcc20HashChainLink,
   kcc20OwnerKeyMatches,
   kcc20SilverStateLayout,
   kcc20State,
@@ -17,7 +22,9 @@ import {
   kccBytes,
   kccHex,
   loadManagedKaspaWasmSync,
+  signKaspaInputEcdsa,
   silverSigFromInputSignature,
+  type Kcc20BorrowAuth,
   type Kcc20Config,
   type Kcc20OwnerAuth,
   type Kcc20State,
@@ -83,14 +90,20 @@ export interface Kcc20Program {
   readonly config?: Kcc20Config | undefined;
 }
 
-/** A token output to create: its owner (p2pk-schnorr/v1), its token amount and the KAS it locks. */
+/** A token output to create: its owner (0x00/0x01 Schnorr or 0x02 compressed ECDSA), optional borrow scheme, amount and KAS. */
 export interface Kcc20Holder {
-  /** An account of this workspace, a P2PK (Schnorr) address or a 32-byte x-only public key (hex). */
+  /** An account of this workspace, a P2PK address (Schnorr or ECDSA), a 32-byte x-only pubkey (hex), or a 33-byte compressed ECDSA pubkey (hex). */
   readonly owner: string;
   /** Token base units: an exact integer, 0 to 2^63 - 1. */
   readonly amount: bigint;
   /** KAS locked in the output (sompi); default KCC20_DEFAULT_OUTPUT_SOMPI at deploy, an equal share at transfer. */
   readonly kasSompi?: bigint | undefined;
+  /** Owner authentication scheme: 0x00 (p2pk-schnorr/v1, default), 0x01 (p2pkh-schnorr/v1), or 0x02 (p2pkh-ecdsa/v1). */
+  readonly ownerScheme?: 0x00 | 0x01 | 0x02 | undefined;
+  /** Optional borrow scheme on the created output: 0x00 (disabled, default), 0x01 (amount-threshold), 0x02 (schnorr-signature), 0x03 (hash-chain). */
+  readonly borrowScheme?: 0x00 | 0x01 | 0x02 | 0x03 | undefined;
+  /** Optional 32-byte hex borrow guard committed on this output (required when borrowScheme is 0x02/0x03, or threshold payload for 0x01). */
+  readonly borrowGuard?: string | undefined;
 }
 
 export interface Kcc20SignOptions extends CovenantSignOptions {
@@ -170,6 +183,33 @@ export interface Kcc20PlannedTransfer {
   readonly program: Kcc20Program;
   /** Who paid the fee (kcc20TransferFeeSource): the funder, the sender's token change, the sender's own coins, or the explicit outputs' remainder. */
   readonly feeSource: Kcc20FeeSource;
+}
+
+export interface Kcc20BorrowReceiveOptions {
+  readonly covenantId: string;
+  /** The receiver's borrowable leader token UTXO (output 0 preserves its owner, schemes, commitment, and at least its KAS). */
+  readonly targetOutpoint: { readonly transactionId: string; readonly index: number };
+  /** Token base units added to the target output (`successor.amount = target.amount + receiveAmount`). */
+  readonly receiveAmount: bigint;
+  /** Donor account supplying token inputs (selected largest-first, excluding `targetOutpoint`; returns token change to `from`). */
+  readonly from?: string | undefined;
+  /** Explicit donor delegator inputs (spent alongside leader `targetOutpoint` as input 0). */
+  readonly senderInputs?: ReadonlyArray<{ readonly outpoint: { readonly transactionId: string; readonly index: number }; readonly signer?: string | undefined }> | undefined;
+  /** Optional additional token recipients beyond borrowed output 0. */
+  readonly extraRecipients?: readonly Kcc20Holder[] | undefined;
+  /** Required for borrow_scheme 0x02 (`schnorr-signature/v1`): signer account matching `leader.borrowGuard`. */
+  readonly borrowSigner?: string | undefined;
+  /** Required for borrow_scheme 0x03 (`hash-chain/v1`): 32-byte revealed link preimage (`Hash(revealed || oneTimeKey) == borrowGuard`). */
+  readonly revealedGuard?: string | undefined;
+  /** Required for borrow_scheme 0x03 (`hash-chain/v1`): one-time Schnorr signer matching `oneTimePublicKey`. */
+  readonly oneTimeSigner?: string | undefined;
+  /** Optional non-negative extra KAS added to output 0 (default 0n). */
+  readonly targetExtraKasSompi?: bigint | undefined;
+  readonly funder?: string | undefined;
+  readonly feeSompi?: bigint | undefined;
+  readonly maxFeeSompi?: bigint | undefined;
+  readonly computeBudget?: number | "estimate" | undefined;
+  readonly config?: Kcc20Config | undefined;
 }
 
 const kcc20Error = (code: string, message: string, metadata?: Record<string, unknown>) => new HardkasError(code, message, metadata ? { metadata } : undefined);
@@ -303,10 +343,28 @@ export class HardkasKcc20 {
   constructor(private sdk: Hardkas) {}
 
   /** The engine's facts for KCC-20 programs (kcc20ProgramFacts over this workspace's reproduced compile records). */
-  facts(config: Kcc20Config = KCC20_DEFAULT_CONFIG, sign: Pick<CovenantSignOptions, "facts" | "compileRecords"> = {}): V1EngineFacts {
+  facts(
+    config: Kcc20Config = KCC20_DEFAULT_CONFIG,
+    sign: Pick<CovenantSignOptions, "facts" | "compileRecords"> = {},
+    filter?: { readonly contracts?: readonly string[]; readonly compileRecordHashes?: readonly string[] }
+  ): V1EngineFacts {
     const checked = kcc20CheckConfig(config);
     const base = sign.facts ?? createWorkspaceV1Facts({ workspaceRoot: this.sdk.workspace.root, records: sign.compileRecords });
-    return { contract: async (ref) => kcc20ProgramFacts(await base.contract(ref), checked), successor: base.successor };
+    const matches = (ref: { contract?: string; compileRecord?: { contentHash?: string } }) => {
+      if (!filter) return true;
+      const byContract = filter.contracts ? filter.contracts.includes(String(ref?.contract ?? "")) : true;
+      const byHash = filter.compileRecordHashes
+        ? filter.compileRecordHashes.includes(String(ref?.compileRecord?.contentHash ?? "").toLowerCase())
+        : true;
+      return byContract && byHash;
+    };
+    return {
+      contract: async (ref) => {
+        const f = await base.contract(ref);
+        return matches(ref as any) ? kcc20ProgramFacts(f, checked) : f;
+      },
+      successor: base.successor
+    };
   }
 
   /** Plans a token genesis: one output per holder (the program holding its KCC20State), all one covenant id. */
@@ -318,10 +376,7 @@ export class HardkasKcc20 {
     const facts = this.facts(config, sign);
     const base = await facts.contract(this.refOf(program) as any);
     const commitment = kcc20State({ amount: 0n, owner: ZERO32, ownerScheme: 0, borrowScheme: 0, borrowGuard: ZERO32, extensionCommitment: options.extensionCommitment ?? ZERO32 }).extensionCommitment;
-    const states = options.holders.map((h, k) => {
-      if (typeof h.amount !== "bigint" || h.amount < 0n || h.amount > INT_MAX) throw kcc20Error("KCC20_STATE_INVALID", `holder ${k}: the amount is an exact integer from 0 to 2^63 - 1`);
-      return kcc20State({ amount: h.amount, owner: this.publicKeyOfOwner(h.owner), ownerScheme: 0x00, borrowScheme: 0x00, borrowGuard: ZERO32, extensionCommitment: commitment });
-    });
+    const states = options.holders.map((h, k) => this.holderState(h, commitment, `holder ${k}`));
     if (states.reduce((n, s) => n + s.amount, 0n) > INT_MAX) throw kcc20Error("KCC20_STATE_INVALID", "the token's total supply exceeds 2^63 - 1 (KCC-20 limits a transfer's total)");
     const own = this.programOwnFields(base);
     const plan = await this.sdk.covenants.planGenesis(
@@ -363,11 +418,6 @@ export class HardkasKcc20 {
     for (const [k, t] of options.to.entries()) {
       if (typeof t.amount !== "bigint" || t.amount < 0n || t.amount > INT_MAX) throw kcc20Error("KCC20_TRANSFER_INVALID", `recipient ${k}: the amount is an exact integer from 0 to 2^63 - 1`);
     }
-    const signerKey = (account: string) => {
-      const pk = keys.publicKeyOf(account);
-      if (pk === undefined) throw kcc20Error("KCC20_SIGNER_NOT_OWNER", `account '${account}' has no known public key (a P2PK account of this workspace)`);
-      return pk.toLowerCase();
-    };
     let chosen: Array<{ h: LiveHolding; signer: string }>;
     if (options.inputs && options.inputs.length > 0) {
       chosen = options.inputs.map((i, k) => {
@@ -380,153 +430,175 @@ export class HardkasKcc20 {
       });
     } else {
       if (options.from === undefined) throw kcc20Error("KCC20_TRANSFER_INVALID", "name the holder whose outputs are spent (from), or the inputs");
-      const pk = signerKey(options.from);
-      const mine = live.holdings.filter((h) => kcc20OwnerKeyMatches(h.state, pk)).sort((a, b) => (a.state.amount > b.state.amount ? -1 : a.state.amount < b.state.amount ? 1 : 0));
-      chosen = [];
-      let got = 0n;
-      for (const h of mine) {
-        if (got >= want && chosen.length > 0) break;
-        chosen.push({ h, signer: options.from });
-        got += h.state.amount;
-      }
-      if (got < want || chosen.length === 0) {
-        throw kcc20Error("KCC20_INSUFFICIENT_TOKENS", `'${options.from}' holds ${mine.reduce((n, h) => n + h.state.amount, 0n)} of covenant ${covenantId} in live outputs; the transfer needs ${want}`, { held: String(got), needed: String(want) });
-      }
+      chosen = this.selectSenderInputs(live.holdings, covenantId, options.from, want, keys, sign.keys !== undefined);
     }
     const leader = chosen[0]!.h;
-    const programKey = (p: Kcc20Program) => `${p.compileRecord.contentHash}:${p.contract}`;
-    for (const c of chosen) {
-      if (programKey(c.h.program) !== programKey(leader.program)) throw kcc20Error("KCC20_INPUT_NOT_HELD", `${c.h.outpoint} is held by another program than the leader's ${leader.outpoint}`);
-    }
-    const program: Kcc20Program = { ...leader.program, config };
-    // each input's owner is its signer's key (checked from the account store, no keystore opened)
-    const pks = chosen.map((c, k) => {
-      const s = c.h.state;
-      if (s.ownerScheme !== 0x00 && s.ownerScheme !== 0x01) {
-        throw kcc20Error("KCC20_OWNER_SCHEME_UNSUPPORTED", `input ${k} (${c.h.outpoint}): owner scheme 0x${s.ownerScheme.toString(16).padStart(2, "0")}; the SDK signs p2pk-schnorr/v1 (0x00) and p2pkh-schnorr/v1 (0x01) owners`);
-      }
-      const pk = signerKey(c.signer);
-      if (!kcc20OwnerKeyMatches(s, pk)) throw kcc20Error("KCC20_SIGNER_NOT_OWNER", `input ${k} (${c.h.outpoint}): '${c.signer}' is not its owner (${s.owner}, scheme 0x${s.ownerScheme.toString(16).padStart(2, "0")})`, { input: k });
-      return pk;
-    });
+    const pks = this.verifyOwnerSigners(chosen, 0, keys, sign.keys !== undefined);
     const held = chosen.reduce((n, c) => n + c.h.state.amount, 0n);
-    const recipients: Array<{ state: Kcc20State; kasSompi?: bigint | undefined }> = options.to.map((t) => ({
-      state: kcc20State({ amount: t.amount, owner: this.publicKeyOfOwner(t.owner), ownerScheme: 0x00, borrowScheme: 0x00, borrowGuard: ZERO32, extensionCommitment: leader.state.extensionCommitment }),
+    const recipients: Array<{ state: Kcc20State; kasSompi?: bigint | undefined }> = options.to.map((t, k) => ({
+      state: this.holderState(t, leader.state.extensionCommitment, `recipient ${k}`),
       kasSompi: t.kasSompi
     }));
-    // the change in tokens goes back to `from` (a p2pk-schnorr/v1 output)
     let changeIndex = -1;
     if (options.from !== undefined && held > want) {
       changeIndex = recipients.length;
-      recipients.push({ state: kcc20State({ amount: held - want, owner: signerKey(options.from), ownerScheme: 0x00, borrowScheme: 0x00, borrowGuard: ZERO32, extensionCommitment: leader.state.extensionCommitment }) });
-    }
-    // the KAS of the outputs: given, else an equal share of the inputs'. BETA-FIX W2: who pays the fee is the sender's
-    // side, never a recipient (kcc20TransferFeeSource): the token change output keeps what the fee leaves (the fee is then
-    // the node's floor for this very transaction), else the sender's own coins pay it (the sender as the funder)
-    const fees = kcc20TransferFeeSource({ recipients, changeIndex, funder: options.funder, from: options.from });
-    const kasIn = chosen.reduce((n, c) => n + c.h.kasSompi, 0n);
-    const explicit = recipients.reduce((n, r) => n + (r.kasSompi ?? 0n), 0n);
-    const free = recipients.filter((r) => r.kasSompi === undefined).length;
-    const share = free > 0 && kasIn > explicit ? (kasIn - explicit) / BigInt(free) : 0n;
-    const restAt = fees.restAt;
-    const funder = fees.funder;
-    const amounts = recipients.map((r, k) => (k === restAt ? ("rest" as const) : (r.kasSompi ?? share)));
-    const nextStates = recipients.map((r) => r.state);
-
-    const witnessOf = (k: number, signature: string): Uint8Array => {
-      const auth: Kcc20OwnerAuth = chosen[k]!.h.state.ownerScheme === 0x00 ? { scheme: 0x00, signature } : { scheme: 0x01, publicKey: pks[k]!, signature };
-      return k === 0 ? kcc20TransferWitness(auth) : kcc20DelegatorWitness(auth);
-    };
-    const verdictOf = (signatures: readonly string[], signatureValid: (c: { familyInput: number; publicKey: string; signature: string }) => boolean) =>
-      kcc20CheckTransfer({
-        config,
-        inputs: chosen.map((c, k) => ({ state: c.h.state, kasValueSompi: c.h.kasSompi, witness: kccHex(witnessOf(k, signatures[k]!)) })),
-        nextStates,
-        outputs: recipients.map((r, k) => ({ state: r.state, kasValueSompi: typeof amounts[k] === "bigint" ? (amounts[k] as bigint) : share })),
-        signatureValid
+      recipients.push({
+        state: this.changeHolderState(held - want, options.from, leader.state.extensionCommitment, keys, sign.keys !== undefined)
       });
-    const refuse = (v: Kcc20Verdict, when: string) =>
-      kcc20Error("KCC20_TRANSFER_REJECTED", `${v.rule}: ${v.reason} (KCC-20 rules, ${when}; nothing was signed or sent)`, { rule: v.rule, ...(v.path ? { path: v.path } : {}) });
-
-    // 1. the KCC-20 rules before any key is read: each signature slot stands for its owner's key
-    const placeholder = "00".repeat(65);
-    const before = verdictOf(chosen.map(() => placeholder), (c) => c.publicKey.toLowerCase() === pks[c.familyInput]);
-    if (!before.accepted) throw refuse(before, "checked before any owner's key was asked for");
-
-    const facts = this.facts(config, sign);
-    const base = await facts.contract(this.refOf(program) as any);
-    const own = this.programOwnFields(base, leader.programState);
-    const optionsOf = (signatures: readonly string[], budgets?: readonly number[], feeSompi?: bigint) => ({
+    }
+    return this.executeTransferPlan({
       covenantId,
-      inputs: chosen.map((c, k) => ({
-        outpoint: parseOutpoint(c.h.outpoint),
-        contract: {
-          ...this.refOf(program),
-          entry: k === 0 ? config.transferEntrypoint : config.delegatorEntrypoint,
-          policy: config.transferEntrypoint,
-          args: k === 0 ? [{ kind: "array", value: nextStates.map(structOf) } as V1ArgValue, bytesArg(witnessOf(0, signatures[0]!))] : [bytesArg(witnessOf(k, signatures[k]!))],
-          state: c.h.programState
-        },
-        computeBudget: budgets?.[k] ?? options.computeBudget ?? ("estimate" as const)
-      })),
-      continuations: recipients.map((r, k) => ({ amountSompi: amounts[k]!, state: this.programState(base, own, r.state) })),
-      ...(funder !== undefined ? { funder } : {}),
-      ...(feeSompi !== undefined ? { feeSompi } : options.feeSompi !== undefined ? { feeSompi: options.feeSompi } : {}),
-      ...(options.maxFeeSompi !== undefined ? { maxFeeSompi: options.maxFeeSompi } : {})
+      config,
+      chosen,
+      ownerInputStart: 0,
+      ownerPks: pks,
+      recipients,
+      changeIndex,
+      from: options.from,
+      funder: options.funder,
+      feeSompi: options.feeSompi,
+      maxFeeSompi: options.maxFeeSompi,
+      computeBudget: options.computeBudget,
+      keys,
+      sign
     });
-    const engine = { ...sign, facts, keys };
-    // 2. the engine's plan with placeholder signatures of the final size: the node's inputs, the budgets, the fee. The
-    // sender as the funder (no token change) without spendable coins is refused as "name a funder", never re-planned on
-    // a recipient's KAS
-    let draft: any;
-    try {
-      draft = await this.sdk.covenants.planTransition(optionsOf(chosen.map(() => placeholder)) as any, engine);
-    } catch (e: any) {
-      if (fees.source.kind === "sender-coins" && e?.code === "V1_FEE_INPUTS_INSUFFICIENT") {
-        throw kcc20Error(
-          "KCC20_FEE_SOURCE_REQUIRED",
-          `the transfer leaves '${fees.source.account}' no token change to pay the fee from, and its own coins cannot pay it (${String(e?.message ?? e).replace(/^[A-Z0-9_]+: /, "")}). ` +
-            "A recipient's output is never charged: name a funder (an account whose coins pay the fee; it may be the sender once it holds KAS). Nothing was signed or sent.",
-          { feeSource: "sender-coins", account: fees.source.account }
-        );
+  }
+
+  /**
+   * Plans a `PATH_BORROW` receive (`witness[0] = 0x01`): spends a borrowable target output (input 0) plus donor token
+   * inputs (`inputs[1..]`, owner-signed delegators), delivering the increased token output at output 0 while enforcing
+   * borrow scheme 0x01 (amount-threshold), 0x02 (schnorr-signature), or 0x03 (hash-chain).
+   */
+  async planBorrowReceive(options: Kcc20BorrowReceiveOptions, sign: Kcc20SignOptions = {}): Promise<Kcc20PlannedTransfer> {
+    assertMainnetTransactionsDisabled("sign", this.networkIds(), "sdk.kcc20.borrowReceive");
+    const config = kcc20CheckConfig(options.config ?? sign.config ?? KCC20_DEFAULT_CONFIG);
+    if (typeof options.receiveAmount !== "bigint" || options.receiveAmount <= 0n || options.receiveAmount > INT_MAX) {
+      throw kcc20Error("KCC20_TRANSFER_INVALID", "receiveAmount must be a positive integer within 1..2^63-1");
+    }
+    if (options.targetExtraKasSompi !== undefined && options.targetExtraKasSompi < 0n) {
+      throw kcc20Error("KCC20_TRANSFER_INVALID", "targetExtraKasSompi cannot be negative (borrowed successor KAS cannot decrease)");
+    }
+    const keys = sign.keys ?? this.sdk.covenants.defaultKeys(sign.keystorePassword);
+    const live = await this.live(options.covenantId, sign);
+    const covenantId = String(options.covenantId).toLowerCase();
+    const targetKey = outpointKey(options.targetOutpoint);
+    const leader = live.holdings.find((x) => x.outpoint === targetKey);
+    if (!leader) {
+      throw kcc20Error("KCC20_INPUT_NOT_HELD", `${targetKey} is not a live token output of covenant ${covenantId} (this workspace's records, unspent at the node, state verified)`, { input: 0 });
+    }
+    const borrowScheme = leader.state.borrowScheme;
+    if (borrowScheme === 0x00) {
+      throw kcc20Error("KCC20_TRANSFER_REJECTED", `borrow_scheme: borrow_scheme is disabled/v1 on ${targetKey}`, { rule: "borrow_scheme", path: "borrowed" });
+    }
+    if (borrowScheme > 0x03) {
+      throw kcc20Error("KCC20_TRANSFER_REJECTED", `borrow_scheme: borrow_scheme 0x${borrowScheme.toString(16)} is unassigned`, { rule: "borrow_scheme", path: "borrowed" });
+    }
+
+    let borrowExpect: { scheme: 0x01 } | { scheme: 0x02; signer: string; pk: string } | { scheme: 0x03; revealedGuard: string; signer: string; pk: string };
+    let nextBorrowGuard = leader.state.borrowGuard;
+    if (borrowScheme === 0x01) {
+      borrowExpect = { scheme: 0x01 };
+    } else if (borrowScheme === 0x02) {
+      if (!options.borrowSigner) throw kcc20Error("KCC20_TRANSFER_INVALID", "borrow_scheme 0x02 requires borrowSigner");
+      const pk = this.signerKeyForScheme(options.borrowSigner, 0x00, keys, sign.keys !== undefined);
+      if (pk.toLowerCase() !== leader.state.borrowGuard.toLowerCase()) {
+        throw kcc20Error("KCC20_SIGNER_NOT_OWNER", `input 0 (${targetKey}): '${options.borrowSigner}' does not match borrow_guard ${leader.state.borrowGuard}`, { input: 0 });
       }
-      throw e;
+      borrowExpect = { scheme: 0x02, signer: options.borrowSigner, pk };
+    } else {
+      if (!options.revealedGuard || !options.oneTimeSigner) {
+        throw kcc20Error("KCC20_TRANSFER_INVALID", "borrow_scheme 0x03 requires revealedGuard and oneTimeSigner");
+      }
+      const revealed = kccHex(kccBytes(options.revealedGuard, "revealedGuard"));
+      if (kccBytes(revealed, "revealedGuard").length !== 32) throw kcc20Error("KCC20_WITNESS_INVALID", "revealedGuard: expected 32 bytes");
+      const pk = this.signerKeyForScheme(options.oneTimeSigner, 0x00, keys, sign.keys !== undefined);
+      nextBorrowGuard = revealed;
+      borrowExpect = { scheme: 0x03, revealedGuard: revealed, signer: options.oneTimeSigner, pk };
     }
-    const budgets = (draft.inputs as any[]).slice(0, chosen.length).map((i) => Number(i.computeBudget));
-    const k = loadManagedKaspaWasmSync() as any;
-    const unsigned = buildV1WasmTransaction(k, draft);
-    // 3. each owner signs the engine's transaction (its sighash and id do not cover signature scripts), keys read only now
-    const privateKeys = new Map<string, string>();
-    const made = new Map<string, string>();
-    const signatures: string[] = [];
-    for (const [i, c] of chosen.entries()) {
-      if (!privateKeys.has(c.signer)) privateKeys.set(c.signer, await keys.privateKeyOf(c.signer));
-      const priv = privateKeys.get(c.signer)!;
-      const pk = String(new k.PrivateKey(priv).toPublicKey().toXOnlyPublicKey().toString()).toLowerCase();
-      if (pk !== pks[i]) throw kcc20Error("KCC20_SIGNER_NOT_OWNER", `input ${i}: the key of '${c.signer}' is not the public key its account names`, { input: i });
-      const signature = kccHex(silverSigFromInputSignature(String(k.createInputSignature(unsigned, i, new k.PrivateKey(priv), k.SighashType.All))));
-      made.set(signature, pk);
-      signatures.push(signature);
+
+    const extraRecipients = options.extraRecipients ?? [];
+    for (const [k, r] of extraRecipients.entries()) {
+      if (typeof r.amount !== "bigint" || r.amount < 0n || r.amount > INT_MAX) {
+        throw kcc20Error("KCC20_TRANSFER_INVALID", `extraRecipients[${k}]: amount must be an exact integer from 0 to 2^63 - 1`);
+      }
     }
-    // 4. the same plan with the signatures in the witnesses: same size, so the same mass, fee and transaction
-    const plan = await this.sdk.covenants.planTransition(optionsOf(signatures, budgets, BigInt(draft.estimatedFeeSompi)) as any, engine);
-    const txId = String(buildV1WasmTransaction(k, plan).id).toLowerCase();
-    if (txId !== String(unsigned.id).toLowerCase()) {
-      throw kcc20Error("KCC20_PLAN_UNSTABLE", `the plan with the signatures is transaction ${txId}, the signatures were made for ${String(unsigned.id).toLowerCase()} (the node's inputs or fee changed in between); nothing was signed by the engine or sent: plan it again`);
+    const want = options.receiveAmount + extraRecipients.reduce((n, r) => n + r.amount, 0n);
+
+    let donors: Array<{ h: LiveHolding; signer: string }>;
+    if (options.senderInputs && options.senderInputs.length > 0) {
+      donors = options.senderInputs.map((i, k) => {
+        const key = outpointKey(i.outpoint);
+        if (key === targetKey) throw kcc20Error("KCC20_TRANSFER_INVALID", `senderInputs[${k}] (${key}) duplicates targetOutpoint`);
+        const h = live.holdings.find((x) => x.outpoint === key);
+        if (!h) throw kcc20Error("KCC20_INPUT_NOT_HELD", `${key} is not a live token output of covenant ${covenantId}`, { input: k + 1 });
+        const signer = i.signer ?? options.from;
+        if (signer === undefined) throw kcc20Error("KCC20_TRANSFER_INVALID", `senderInputs[${k}]: name signer or from`);
+        return { h, signer };
+      });
+    } else {
+      if (options.from === undefined) throw kcc20Error("KCC20_TRANSFER_INVALID", "name from (donor account) or senderInputs");
+      donors = this.selectSenderInputs(
+        live.holdings.filter((x) => x.outpoint !== targetKey),
+        covenantId,
+        options.from,
+        want,
+        keys,
+        sign.keys !== undefined
+      );
     }
-    // 5. the KCC-20 rules again: each signature the one made here, for its owner's key
-    const after = verdictOf(signatures, (c) => made.get(c.signature.toLowerCase()) === c.publicKey.toLowerCase());
-    if (!after.accepted) throw refuse(after, "with the signatures made");
-    return {
-      plan,
-      txId,
+
+    const chosen: Array<{ h: LiveHolding; signer: string }> = [{ h: leader, signer: borrowExpect.scheme === 0x01 ? "" : borrowExpect.signer }, ...donors];
+    const donorPks = this.verifyOwnerSigners(donors, 1, keys, sign.keys !== undefined);
+    const heldDonor = donors.reduce((n, c) => n + c.h.state.amount, 0n);
+    const borrowedKas = leader.kasSompi + (options.targetExtraKasSompi ?? 0n);
+    const borrowedState = kcc20State({
+      amount: leader.state.amount + options.receiveAmount,
+      owner: leader.state.owner,
+      ownerScheme: leader.state.ownerScheme,
+      borrowScheme: leader.state.borrowScheme,
+      borrowGuard: nextBorrowGuard,
+      extensionCommitment: leader.state.extensionCommitment
+    });
+    const recipients: Array<{ state: Kcc20State; kasSompi?: bigint | undefined }> = [
+      { state: borrowedState, kasSompi: borrowedKas },
+      ...extraRecipients.map((r, k) => ({
+        state: this.holderState(r, leader.state.extensionCommitment, `extraRecipients[${k}]`),
+        kasSompi: r.kasSompi
+      }))
+    ];
+    let changeIndex = -1;
+    if (options.from !== undefined && heldDonor > want) {
+      changeIndex = recipients.length;
+      recipients.push({
+        state: this.changeHolderState(heldDonor - want, options.from, leader.state.extensionCommitment, keys, sign.keys !== undefined)
+      });
+    }
+
+    return this.executeTransferPlan({
       covenantId,
-      verdict: after,
-      inputs: chosen.map((c, i) => ({ outpoint: c.h.outpoint, role: i === 0 ? ("leader" as const) : ("delegator" as const), signer: c.signer, state: c.h.state, kasSompi: c.h.kasSompi })),
-      outputs: recipients.map((r, i) => ({ index: i, address: String(plan.outputs[i].address), kasSompi: BigInt(plan.outputs[i].amountSompi), state: r.state })),
-      program,
-      feeSource: fees.source
-    };
+      config,
+      chosen,
+      ownerInputStart: 1,
+      ownerPks: donorPks,
+      borrowLeader: borrowExpect,
+      recipients,
+      changeIndex,
+      from: options.from,
+      funder: options.funder,
+      feeSompi: options.feeSompi,
+      maxFeeSompi: options.maxFeeSompi,
+      computeBudget: options.computeBudget,
+      keys,
+      sign
+    });
+  }
+
+  /** Borrow-receives tokens on PATH_BORROW: planBorrowReceive, then engine signs fees (if any) and sends. */
+  async borrowReceive(options: Kcc20BorrowReceiveOptions, sign: Kcc20SignOptions & SendTxOptions = {}): Promise<Kcc20PlannedTransfer & { signed: any; sent: any }> {
+    const planned = await this.planBorrowReceive(options, sign);
+    const s = await this.sign(planned.plan, { ...sign, config: planned.program.config });
+    const sent = await this.send(s.signed, { ...sign, config: planned.program.config });
+    return { ...planned, signed: s.signed, sent };
   }
 
   /** Transfers tokens: planTransfer, then the engine signs (the fee inputs) and sends it. */
@@ -555,7 +627,7 @@ export class HardkasKcc20 {
     return { covenantId: l.covenantId, holdings: l.holdings.map(({ programState: _p, program: _q, ...h }) => h), findings: l.findings, scope: KCC20_SDK_SCOPE };
   }
 
-  /** A holder's balance: its live outputs (owned by its key, 0x00, or by its key's hash, 0x01) and their sum. */
+  /** A holder's balance: its live outputs (owned by its Schnorr key 0x00, Schnorr key hash 0x01, or ECDSA key hash 0x02) and their sum. */
   async balance(covenantId: string, holder: string, options: Pick<CovenantSignOptions, "facts" | "compileRecords"> = {}): Promise<Kcc20Balance> {
     const publicKey = this.publicKeyOfOwner(holder);
     const all = await this.holdings(covenantId, options);
@@ -566,6 +638,272 @@ export class HardkasKcc20 {
   // ------------------------------------------------------------------------------------------------------------ helpers
   private networkIds(): string[] {
     return [String(this.sdk.network), declaredNetworkIdOf(this.sdk.config.config, this.sdk.network) ?? "", String((this.sdk.execution as any)?.network ?? "")];
+  }
+
+  private holderState(h: Kcc20Holder, extensionCommitment: string, where: string): Kcc20State {
+    if (typeof h.amount !== "bigint" || h.amount < 0n || h.amount > INT_MAX) {
+      throw kcc20Error("KCC20_STATE_INVALID", `${where}: the amount is an exact integer from 0 to 2^63 - 1`);
+    }
+    const ownerScheme = h.ownerScheme ?? 0x00;
+    if (ownerScheme !== 0x00 && ownerScheme !== 0x01 && ownerScheme !== 0x02) {
+      throw kcc20Error("KCC20_OWNER_SCHEME_UNSUPPORTED", `${where}: owner scheme 0x${Number(ownerScheme).toString(16).padStart(2, "0")}; supported holder creation schemes are 0x00, 0x01, and 0x02`);
+    }
+    const borrowScheme = h.borrowScheme ?? 0x00;
+    if (!Number.isInteger(borrowScheme) || borrowScheme < 0 || borrowScheme > 0x03) {
+      throw kcc20Error("KCC20_STATE_INVALID", `${where}: borrow_scheme 0x${Number(borrowScheme).toString(16)} is unassigned`);
+    }
+    const rawPk = this.publicKeyOfOwner(h.owner, ownerScheme);
+    const owner = ownerScheme === 0x00 ? rawPk : kccHex(kcc1Hash(kccBytes(rawPk, "owner")));
+    return kcc20State({
+      amount: h.amount,
+      owner,
+      ownerScheme,
+      borrowScheme,
+      borrowGuard: h.borrowGuard ?? ZERO32,
+      extensionCommitment
+    });
+  }
+
+  private changeHolderState(amount: bigint, from: string, extensionCommitment: string, keys: V1KeyResolver, hasCustomKeys: boolean): Kcc20State {
+    const anyPk = this.signerAnyKey(from, keys, hasCustomKeys);
+    if (anyPk.length === 66) {
+      return kcc20State({
+        amount,
+        owner: kccHex(kcc1Hash(kccBytes(anyPk, "owner"))),
+        ownerScheme: 0x02,
+        borrowScheme: 0x00,
+        borrowGuard: ZERO32,
+        extensionCommitment
+      });
+    }
+    return kcc20State({ amount, owner: anyPk, ownerScheme: 0x00, borrowScheme: 0x00, borrowGuard: ZERO32, extensionCommitment });
+  }
+
+  private signerAnyKey(account: string, keys: V1KeyResolver, hasCustomKeys: boolean): string {
+    const custom = keys.publicKeyOf(account);
+    if (custom !== undefined) return custom.toLowerCase();
+    if (!hasCustomKeys) return this.publicKeyOfOwner(account);
+    throw kcc20Error("KCC20_SIGNER_NOT_OWNER", `account '${account}' has no known public key`);
+  }
+
+  private signerKeyForScheme(account: string, scheme: number, keys: V1KeyResolver, hasCustomKeys: boolean): string {
+    const custom = keys.publicKeyOf(account);
+    const resolved = custom !== undefined ? custom.toLowerCase() : !hasCustomKeys ? this.publicKeyOfOwner(account, scheme === 0x02 ? 0x02 : 0x00) : undefined;
+    if (resolved === undefined) throw kcc20Error("KCC20_SIGNER_NOT_OWNER", `account '${account}' has no known public key`);
+    const needHexLen = scheme === 0x02 ? 66 : 64;
+    if (resolved.length !== needHexLen) {
+      throw kcc20Error("KCC20_SIGNER_NOT_OWNER", `account '${account}' key length does not match scheme 0x${scheme.toString(16).padStart(2, "0")}`);
+    }
+    return resolved;
+  }
+
+  private selectSenderInputs(
+    holdings: readonly LiveHolding[],
+    covenantId: string,
+    from: string,
+    want: bigint,
+    keys: V1KeyResolver,
+    hasCustomKeys: boolean
+  ): Array<{ h: LiveHolding; signer: string }> {
+    const pk = this.signerAnyKey(from, keys, hasCustomKeys);
+    const mine = holdings
+      .filter((h) => kcc20OwnerKeyMatches(h.state, pk))
+      .sort((a, b) => (a.state.amount > b.state.amount ? -1 : a.state.amount < b.state.amount ? 1 : 0));
+    const chosen: Array<{ h: LiveHolding; signer: string }> = [];
+    let got = 0n;
+    for (const h of mine) {
+      if (got >= want && chosen.length > 0) break;
+      chosen.push({ h, signer: from });
+      got += h.state.amount;
+    }
+    if (got < want || chosen.length === 0) {
+      throw kcc20Error("KCC20_INSUFFICIENT_TOKENS", `'${from}' holds ${mine.reduce((n, h) => n + h.state.amount, 0n)} of covenant ${covenantId} in live outputs; the transfer needs ${want}`, { held: String(got), needed: String(want) });
+    }
+    return chosen;
+  }
+
+  private verifyOwnerSigners(chosen: Array<{ h: LiveHolding; signer: string }>, startIndex: number, keys: V1KeyResolver, hasCustomKeys: boolean): string[] {
+    return chosen.map((c, offset) => {
+      const k = startIndex + offset;
+      const s = c.h.state;
+      if (s.ownerScheme !== 0x00 && s.ownerScheme !== 0x01 && s.ownerScheme !== 0x02) {
+        throw kcc20Error("KCC20_OWNER_SCHEME_UNSUPPORTED", `input ${k} (${c.h.outpoint}): owner scheme 0x${s.ownerScheme.toString(16).padStart(2, "0")}; the SDK signs p2pk-schnorr/v1 (0x00), p2pkh-schnorr/v1 (0x01) and p2pkh-ecdsa/v1 (0x02) owners`);
+      }
+      const pk = this.signerKeyForScheme(c.signer, s.ownerScheme, keys, hasCustomKeys);
+      if (!kcc20OwnerKeyMatches(s, pk)) {
+        throw kcc20Error("KCC20_SIGNER_NOT_OWNER", `input ${k} (${c.h.outpoint}): '${c.signer}' is not its owner (${s.owner}, scheme 0x${s.ownerScheme.toString(16).padStart(2, "0")})`, { input: k });
+      }
+      return pk;
+    });
+  }
+
+  private async executeTransferPlan(params: {
+    covenantId: string;
+    config: Kcc20Config;
+    chosen: Array<{ h: LiveHolding; signer: string }>;
+    ownerInputStart: number;
+    ownerPks: readonly string[];
+    borrowLeader?: { scheme: 0x01 } | { scheme: 0x02; signer: string; pk: string } | { scheme: 0x03; revealedGuard: string; signer: string; pk: string };
+    recipients: ReadonlyArray<{ state: Kcc20State; kasSompi?: bigint | undefined }>;
+    changeIndex: number;
+    from?: string | undefined;
+    funder?: string | undefined;
+    feeSompi?: bigint | undefined;
+    maxFeeSompi?: bigint | undefined;
+    computeBudget?: number | "estimate" | undefined;
+    keys: V1KeyResolver;
+    sign: Kcc20SignOptions;
+  }): Promise<Kcc20PlannedTransfer> {
+    const { covenantId, config, chosen, ownerInputStart, ownerPks, borrowLeader, recipients, changeIndex, from, keys, sign } = params;
+    const leader = chosen[0]!.h;
+    const programKey = (p: Kcc20Program) => `${p.compileRecord.contentHash}:${p.contract}`;
+    for (const c of chosen) {
+      if (programKey(c.h.program) !== programKey(leader.program)) throw kcc20Error("KCC20_INPUT_NOT_HELD", `${c.h.outpoint} is held by another program than the leader's ${leader.outpoint}`);
+    }
+    const program: Kcc20Program = { ...leader.program, config };
+    const fees = kcc20TransferFeeSource({ recipients, changeIndex, funder: params.funder, from });
+    const kasIn = chosen.reduce((n, c) => n + c.h.kasSompi, 0n);
+    const explicit = recipients.reduce((n, r) => n + (r.kasSompi ?? 0n), 0n);
+    const free = recipients.filter((r) => r.kasSompi === undefined).length;
+    const share = free > 0 && kasIn > explicit ? (kasIn - explicit) / BigInt(free) : 0n;
+    const restAt = fees.restAt;
+    const funder = fees.funder;
+    const amounts = recipients.map((r, k) => (k === restAt ? ("rest" as const) : (r.kasSompi ?? share)));
+    const nextStates = recipients.map((r) => r.state);
+
+    const witnessOf = (k: number, signature: string): Uint8Array => {
+      if (k === 0 && borrowLeader) {
+        let auth: Kcc20BorrowAuth;
+        if (borrowLeader.scheme === 0x01) auth = { scheme: 0x01 };
+        else if (borrowLeader.scheme === 0x02) auth = { scheme: 0x02, signature };
+        else auth = { scheme: 0x03, revealedGuard: borrowLeader.revealedGuard, oneTimePublicKey: borrowLeader.pk, signature };
+        return kcc20BorrowWitness(auth);
+      }
+      const pk = ownerPks[k - ownerInputStart]!;
+      const scheme = chosen[k]!.h.state.ownerScheme;
+      const auth: Kcc20OwnerAuth =
+        scheme === 0x00 ? { scheme: 0x00, signature } : scheme === 0x01 ? { scheme: 0x01, publicKey: pk, signature } : { scheme: 0x02, publicKey: pk, signature };
+      return k === 0 ? kcc20TransferWitness(auth) : kcc20DelegatorWitness(auth);
+    };
+
+    const placeholder = "00".repeat(65);
+    const expectedSigKeyAt = (inputIdx: number): string | undefined => {
+      if (inputIdx === 0 && borrowLeader) {
+        return borrowLeader.scheme === 0x01 ? undefined : borrowLeader.pk.toLowerCase();
+      }
+      return ownerPks[inputIdx - ownerInputStart]?.toLowerCase();
+    };
+    const verdictOf = (signatures: readonly string[], signatureValid: (c: { familyInput: number; publicKey: string; signature: string }) => boolean) =>
+      kcc20CheckTransfer({
+        config,
+        inputs: chosen.map((c, k) => ({ state: c.h.state, kasValueSompi: c.h.kasSompi, witness: kccHex(witnessOf(k, signatures[k]!)) })),
+        nextStates,
+        outputs: recipients.map((r, k) => ({ state: r.state, kasValueSompi: typeof amounts[k] === "bigint" ? (amounts[k] as bigint) : share })),
+        signatureValid
+      });
+    const refuse = (v: Kcc20Verdict, when: string) =>
+      kcc20Error("KCC20_TRANSFER_REJECTED", `${v.rule}: ${v.reason} (KCC-20 rules, ${when}; nothing was signed or sent)`, { rule: v.rule, ...(v.path ? { path: v.path } : {}) });
+
+    // 1. Check KCC-20 rules before reading any private key
+    const before = verdictOf(chosen.map(() => placeholder), (c) => c.publicKey.toLowerCase() === expectedSigKeyAt(c.familyInput));
+    if (!before.accepted) throw refuse(before, "checked before any key was asked for");
+
+    const facts = this.facts(config, sign);
+    const base = await facts.contract(this.refOf(program) as any);
+    const own = this.programOwnFields(base, leader.programState);
+    const optionsOf = (signatures: readonly string[], budgets?: readonly number[], feeSompi?: bigint) => ({
+      covenantId,
+      inputs: chosen.map((c, k) => ({
+        outpoint: parseOutpoint(c.h.outpoint),
+        contract: {
+          ...this.refOf(program),
+          entry: k === 0 ? config.transferEntrypoint : config.delegatorEntrypoint,
+          policy: config.transferEntrypoint,
+          args: k === 0 ? [{ kind: "array", value: nextStates.map(structOf) } as V1ArgValue, bytesArg(witnessOf(0, signatures[0]!))] : [bytesArg(witnessOf(k, signatures[k]!))],
+          state: c.h.programState
+        },
+        computeBudget: budgets?.[k] ?? params.computeBudget ?? ("estimate" as const)
+      })),
+      continuations: recipients.map((r, k) => ({ amountSompi: amounts[k]!, state: this.programState(base, own, r.state) })),
+      ...(funder !== undefined ? { funder } : {}),
+      ...(feeSompi !== undefined ? { feeSompi } : params.feeSompi !== undefined ? { feeSompi: params.feeSompi } : {}),
+      ...(params.maxFeeSompi !== undefined ? { maxFeeSompi: params.maxFeeSompi } : {})
+    });
+    const engine = { ...sign, facts, keys };
+    let draft: any;
+    try {
+      draft = await this.sdk.covenants.planTransition(optionsOf(chosen.map(() => placeholder)) as any, engine);
+    } catch (e: any) {
+      if (fees.source.kind === "sender-coins" && e?.code === "V1_FEE_INPUTS_INSUFFICIENT") {
+        throw kcc20Error(
+          "KCC20_FEE_SOURCE_REQUIRED",
+          `the transfer leaves '${fees.source.account}' no token change to pay the fee from, and its own coins cannot pay it (${String(e?.message ?? e).replace(/^[A-Z0-9_]+: /, "")}). ` +
+            "A recipient's output is never charged: name a funder (an account whose coins pay the fee; it may be the sender once it holds KAS). Nothing was signed or sent.",
+          { feeSource: "sender-coins", account: fees.source.account }
+        );
+      }
+      throw e;
+    }
+    const budgets = (draft.inputs as any[]).slice(0, chosen.length).map((i) => Number(i.computeBudget));
+    const k = loadManagedKaspaWasmSync() as any;
+    const unsigned = buildV1WasmTransaction(k, draft);
+    const sighashView = kaspaSighashInputsFromWasm(unsigned.serializeToObject());
+    const privateKeys = new Map<string, string>();
+    const made = new Map<string, string>();
+    const signatures: string[] = [];
+
+    const signInput = async (i: number, signer: string, expectedPk: string, ecdsa: boolean): Promise<string> => {
+      if (!privateKeys.has(signer)) privateKeys.set(signer, await keys.privateKeyOf(signer));
+      const priv = privateKeys.get(signer)!;
+      if (ecdsa) {
+        const comp = ecdsaCompressedPublicKey(priv).toLowerCase();
+        if (comp !== expectedPk) throw kcc20Error("KCC20_SIGNER_NOT_OWNER", `input ${i}: the ECDSA key of '${signer}' is not ${expectedPk}`, { input: i });
+        const draftIn = draft.inputs[i];
+        const utxo = sighashView.utxos[i] ?? {
+          amount: BigInt(draftIn.amountSompi),
+          scriptPublicKey: { version: parseInt(String(draftIn.scriptPublicKey).slice(0, 4), 16), script: String(draftIn.scriptPublicKey).slice(4) }
+        };
+        return signKaspaInputEcdsa({ tx: sighashView.tx, inputIndex: i, utxo, privateKey: priv }).toLowerCase();
+      }
+      const pk = String(new k.PrivateKey(priv).toPublicKey().toXOnlyPublicKey().toString()).toLowerCase();
+      if (pk !== expectedPk) throw kcc20Error("KCC20_SIGNER_NOT_OWNER", `input ${i}: the key of '${signer}' is not the public key its account names`, { input: i });
+      return kccHex(silverSigFromInputSignature(String(k.createInputSignature(unsigned, i, new k.PrivateKey(priv), k.SighashType.All))));
+    };
+
+    for (const [i, c] of chosen.entries()) {
+      if (i === 0 && borrowLeader) {
+        if (borrowLeader.scheme === 0x01) {
+          signatures.push(placeholder);
+        } else {
+          const sig = await signInput(0, borrowLeader.signer, borrowLeader.pk, false);
+          made.set(`0:${sig.toLowerCase()}`, borrowLeader.pk.toLowerCase());
+          signatures.push(sig);
+        }
+        continue;
+      }
+      const expectedPk = ownerPks[i - ownerInputStart]!;
+      const sig = await signInput(i, c.signer, expectedPk, c.h.state.ownerScheme === 0x02);
+      made.set(`${i}:${sig.toLowerCase()}`, expectedPk.toLowerCase());
+      signatures.push(sig);
+    }
+
+    const plan = await this.sdk.covenants.planTransition(optionsOf(signatures, budgets, BigInt(draft.estimatedFeeSompi)) as any, engine);
+    const txId = String(buildV1WasmTransaction(k, plan).id).toLowerCase();
+    if (txId !== String(unsigned.id).toLowerCase()) {
+      throw kcc20Error("KCC20_PLAN_UNSTABLE", `the plan with the signatures is transaction ${txId}, the signatures were made for ${String(unsigned.id).toLowerCase()} (the node's inputs or fee changed in between); nothing was signed by the engine or sent: plan it again`);
+    }
+    const after = verdictOf(signatures, (c) => made.get(`${c.familyInput}:${c.signature.toLowerCase()}`) === c.publicKey.toLowerCase());
+    if (!after.accepted) throw refuse(after, "with the signatures made");
+    return {
+      plan,
+      txId,
+      covenantId,
+      verdict: after,
+      inputs: chosen.map((c, i) => ({ outpoint: c.h.outpoint, role: i === 0 ? ("leader" as const) : ("delegator" as const), signer: c.signer, state: c.h.state, kasSompi: c.h.kasSompi })),
+      outputs: recipients.map((r, i) => ({ index: i, address: String(plan.outputs[i].address), kasSompi: BigInt(plan.outputs[i].amountSompi), state: r.state })),
+      program,
+      feeSource: fees.source
+    };
   }
 
   private async live(covenantId: string, options: Pick<CovenantSignOptions, "facts" | "compileRecords">): Promise<{ covenantId: string; holdings: LiveHolding[]; findings: string[] }> {
@@ -641,10 +979,11 @@ export class HardkasKcc20 {
     return Object.fromEntries(contract.runtime_state.fields.map((field) => [field.name, kcc[field.name] ?? own[field.name]!]));
   }
 
-  /** An owner as a 32-byte x-only public key: given as such, a P2PK (Schnorr) address, or an account of this workspace. */
-  private publicKeyOfOwner(owner: string): string {
+  /** An owner as a 32-byte x-only Schnorr key or 33-byte compressed ECDSA key (hex, P2PK address, or workspace account). */
+  private publicKeyOfOwner(owner: string, scheme?: 0x00 | 0x01 | 0x02): string {
     const o = String(owner ?? "").trim();
-    if (/^[0-9a-fA-F]{64}$/.test(o)) return o.toLowerCase();
+    if (scheme !== 0x02 && /^[0-9a-fA-F]{64}$/.test(o)) return o.toLowerCase();
+    if ((scheme === undefined || scheme === 0x02) && /^(02|03)[0-9a-fA-F]{64}$/.test(o)) return o.toLowerCase();
     let address = o;
     if (!/^[a-z]+:[a-z0-9]+$/.test(o)) {
       let account: any;
@@ -653,11 +992,14 @@ export class HardkasKcc20 {
       } catch {
         account = undefined;
       }
-      if (typeof account?.address !== "string") throw kcc20Error("KCC20_HOLDER_INVALID", `'${o}' is neither an account of this workspace, a P2PK address nor a 32-byte x-only public key (hex)`);
+      if (typeof account?.address !== "string") {
+        throw kcc20Error("KCC20_HOLDER_INVALID", `'${o}' is neither an account of this workspace, a P2PK address nor a public key (hex)`);
+      }
       address = account.address;
     }
     const d = decodeKaspaAddress(address);
-    if (!d || d.version !== 0 || d.payload.length !== 32) throw kcc20Error("KCC20_HOLDER_INVALID", `${address} is not a P2PK (Schnorr) address: a KCC-20 owner here is an x-only public key`);
-    return Buffer.from(d.payload).toString("hex");
+    if (scheme !== 0x02 && d && d.version === 0 && d.payload.length === 32) return Buffer.from(d.payload).toString("hex");
+    if ((scheme === undefined || scheme === 0x02) && d && d.version === 1 && d.payload.length === 33) return Buffer.from(d.payload).toString("hex");
+    throw kcc20Error("KCC20_HOLDER_INVALID", `${address} is not a matching P2PK address for KCC-20 owner scheme ${scheme !== undefined ? `0x${scheme.toString(16).padStart(2, "0")}` : "schnorr/ecdsa"}`);
   }
 }

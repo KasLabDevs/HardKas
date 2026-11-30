@@ -112,6 +112,54 @@ export const SILVERC_REFERENCES: Readonly<Record<string, ManagedToolchainReferen
     files: {
       silverc: { sha256: "4d205f9bb095ae6c9027cebdcf748f7ea472f8785b054e94d8124ee7bafb84cc", size: 8707424 }
     }
+  },
+  // 2026-11-29: the same release's macOS and Linux arm64 assets (archive digests equal to the ones GitHub publishes for
+  // them; one `silverc` each: Mach-O arm64 with a code signature, Mach-O x86_64, ELF AArch64). Before, a Mac had no
+  // compiler at all (SILVERC_PLATFORM_UNSUPPORTED).
+  "darwin-arm64": {
+    id: "silverc",
+    version: "1.0.0",
+    releaseTag: SILVERSCRIPT_RELEASE.releaseTag,
+    assetName: "silverc-darwin-arm64.tar.gz",
+    url: `${SILVERC_DOWNLOAD}silverc-darwin-arm64.tar.gz`,
+    assetSha256: "49e699f7df23805b3948b487fb9688f3ab4022fdc467fbb12c80850359f7eaa8",
+    archive: "tar.gz",
+    assetSubdir: "",
+    entry: "silverc",
+    executables: ["silverc"],
+    files: {
+      silverc: { sha256: "7c2de56032076a8ee9af883c9df12a7703bf1c3daf3e6904b6eb8e48071126a5", size: 7491088 }
+    }
+  },
+  "darwin-x64": {
+    id: "silverc",
+    version: "1.0.0",
+    releaseTag: SILVERSCRIPT_RELEASE.releaseTag,
+    assetName: "silverc-darwin-x86_64.tar.gz",
+    url: `${SILVERC_DOWNLOAD}silverc-darwin-x86_64.tar.gz`,
+    assetSha256: "c6e19c016070f65aa9a028d516ec1784695e9e3794c0a40f7d3d10d691aa419b",
+    archive: "tar.gz",
+    assetSubdir: "",
+    entry: "silverc",
+    executables: ["silverc"],
+    files: {
+      silverc: { sha256: "1aba34bf4fcc3c03817cf902582cd3e00856821a327f472cfaf2f9253d04a441", size: 7868216 }
+    }
+  },
+  "linux-arm64": {
+    id: "silverc",
+    version: "1.0.0",
+    releaseTag: SILVERSCRIPT_RELEASE.releaseTag,
+    assetName: "silverc-linux-arm64.tar.gz",
+    url: `${SILVERC_DOWNLOAD}silverc-linux-arm64.tar.gz`,
+    assetSha256: "6f8cf9a1eaf2904fa75c1b1ff85a1803a4d4939325de00431b6b05e20854083f",
+    archive: "tar.gz",
+    assetSubdir: "",
+    entry: "silverc",
+    executables: ["silverc"],
+    files: {
+      silverc: { sha256: "4924a6a5fdb6ee1d41048ed092b5d6a751213f64e8034bb431a333760179b867", size: 8111664 }
+    }
   }
 };
 

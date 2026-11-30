@@ -116,6 +116,7 @@ description: "Reference for the hardkas tx commands (profile, batch, plan, sign,
 - `--target &lt;name&gt;`: Named execution target from hardkas.config.ts
 - `--password-env &lt;env&gt;`: Read the encrypted account's keystore password from this environment variable
 - `--password-stdin` (Default: `false`): Read the encrypted account's keystore password from stdin
+- `--foreign-plan` (Default: `false`): Sign a node-network plan not made by this user here (another machine or person, or edited after planning); read the outputs the refusal lists first
 - `--wait-lock` (Default: `false`): No effect, kept for compatibility: the command takes no lock of its own, and each store write waits for the store (up to 30 s)
 - `--lock-timeout &lt;ms&gt;` (Default: `30000`): No effect, kept for compatibility (see --wait-lock)
 - `--json` (Default: `false`): Output as JSON

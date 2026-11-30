@@ -303,4 +303,13 @@ describe("phase 3 · sdk.covenants plans, signs and sends v1 covenant transactio
       sdk.covenants.planContractDeploy({ contract: ref, amountSompi: 300_000_000n, funder: FIXTURE, state: { value: { kind: "int", value: "1" } } }, { compileRecords: [record] })
     ).rejects.toMatchObject({ code: "V1_PLAN_INVALID" });
   });
+
+  it("CV-9 planGenesis refuses contracts with zero #[covenant] declarations (COVENANT_POLICY_NOT_FOUND) before trapping coins", async () => {
+    const sdk = await openSdk();
+    const { facts, record, ctor } = twoOfTwoFacts();
+    const contract = { compileRecord: record, contract: "TwoOfTwo", constructorArgs: ctor } as any;
+    await expect(
+      sdk.covenants.planGenesis({ contract, outputs: [{ amountSompi: 500_000_000n }], funder: FIXTURE }, { facts })
+    ).rejects.toMatchObject({ code: "COVENANT_POLICY_NOT_FOUND" });
+  });
 });

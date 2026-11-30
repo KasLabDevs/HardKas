@@ -1,4 +1,4 @@
-# HardKAS 1.0.0 — Builder Labs Mode
+# HardKAS 1.0.1 — Builder Labs Mode
 
 ## Context
 HardKAS has reached 1.0.0.

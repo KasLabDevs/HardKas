@@ -1,4 +1,12 @@
-import { HardkasError, assertMainnetTransactionsDisabled, loadManagedKaspaWasmSync } from "@hardkas/core";
+import {
+  HardkasError,
+  assertMainnetTransactionsDisabled,
+  base64ToBytes,
+  bytesToHex,
+  bytesToUtf8,
+  hexToBytes,
+  schnorrXOnlyPublicKey
+} from "@hardkas/core/portable";
 
 /*
  * HK-13 · what HardKAS checks BEFORE the native PSKT signer (`@hardkas/pskt-native`, in hold, untouched) is called.
@@ -28,11 +36,11 @@ export function decodeNativePsktBundle(payloadBase64: string): any[] {
   }
   let bundle: unknown;
   try {
-    const text = Buffer.from(payloadBase64, "base64").toString("utf8");
+    const text = bytesToUtf8(base64ToBytes(payloadBase64));
     if (!text.startsWith("PSKB")) throw new Error("missing PSKB prefix");
     const hexBody = text.slice(4);
     if (!/^(?:[0-9a-fA-F]{2})*$/.test(hexBody)) throw new Error("PSKB body is not hex");
-    bundle = JSON.parse(Buffer.from(hexBody, "hex").toString("utf8"));
+    bundle = JSON.parse(bytesToUtf8(hexToBytes(hexBody, "PSKB body")));
   } catch (e: any) {
     throw refuse("PSKT_PAYLOAD_MALFORMED", `The PSKT payload is not a PSKB bundle (${e?.message ?? e}).`);
   }
@@ -47,11 +55,8 @@ function ownP2pkScriptHex(privateKey: Uint8Array): string {
   if (!(privateKey instanceof Uint8Array) || privateKey.length !== 32) {
     throw refuse("PSKT_SIGNING_KEY_INVALID", "The signing key must be 32 bytes.");
   }
-  const k: any = loadManagedKaspaWasmSync();
-  const key = new k.PrivateKey(Buffer.from(privateKey).toString("hex"));
-  // the script of a P2PK address does not depend on the network prefix
-  const spk = k.payToAddressScript(key.toPublicKey().toAddress("testnet-10"));
-  return (Number(spk.version).toString(16).padStart(4, "0") + String(spk.script)).toLowerCase();
+  // Schnorr P2PK scriptPublicKey does not depend on the network prefix: version 0 + OP_DATA_32 + xonly + OP_CHECKSIG
+  return `000020${schnorrXOnlyPublicKey(bytesToHex(privateKey)).toLowerCase()}ac`;
 }
 
 export interface NativePsktSignPreflightInput {

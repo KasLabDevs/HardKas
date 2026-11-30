@@ -6,7 +6,7 @@ import { systemRuntimeContext, asNetworkId } from "@hardkas/core";
 import { createTxPlanArtifact, expectedScriptPublicKeyHex, parseSignedTransactionPayload } from "@hardkas/artifacts";
 import { TxPlanService } from "@hardkas/tx-builder";
 import { getOrCreateDevAccount } from "@hardkas/accounts";
-import { Hardkas, createHardkasCapabilities } from "../src/index.js";
+import { Hardkas, createHardkasCapabilities, recordAuthoredPlan } from "../src/index.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
@@ -122,6 +122,7 @@ describe("SURFACE-TRUTH-1B · contract · SDK capabilities and v1 signing", () =
       plan: planned.plan
     } as any);
     expect((plan as any).txVersion).toBe(1);
+    recordAuthoredPlan(plan); // PLAN-AUTHORSHIP-1: this test is the planner of the plan it signs
     vi.spyOn(sdk.rpc as any, "getUtxosByAddress").mockResolvedValue([{ outpoint: utxo.outpoint, address: alice.address, amountSompi: utxo.amountSompi }]);
 
     let signed: any;

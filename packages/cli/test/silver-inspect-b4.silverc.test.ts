@@ -36,7 +36,9 @@ function run(name: string, args: string[]) {
 
 beforeAll(() => {
   assertHermeticPreloadActive();
-  ws = fs.mkdtempSync(path.join(os.tmpdir(), "hk-b4-silver-inspect-"));
+  // By its real path: on macOS os.tmpdir() is under /var, a link to /private/var, and the CLI names its files from where it
+  // really runs (/private/var/…); a path relative to the other spelling does not resolve from the CLI's directory
+  ws = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "hk-b4-silver-inspect-")));
   made.push(ws);
   fs.mkdirSync(path.join(ws, ".hardkas"));
   const cfg = { execution: { default: "localnet", targets: { localnet: { mode: "localnet", domain: "kaspa-l1", network: "simnet" } } } };

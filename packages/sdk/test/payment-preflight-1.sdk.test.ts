@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,7 +11,7 @@ import { calculateContentHash, CURRENT_HASH_VERSION } from "@hardkas/artifacts";
 import { officialTxIdOf } from "@hardkas/kaspa-rpc";
 import { withClientUrl } from "./helpers/rpc-instance.js";
 import { FakeNode } from "./helpers/fake-v1-node.js";
-import { COUNTER_ADDR, engineSigned, fundingUtxo, genesisBody, sealV1Plan, transitionUtxo, v1CorpusFacts } from "./helpers/v1-corpus.js";
+import { CORPUS_CLOCK_NOW, COUNTER_ADDR, engineSigned, fundingUtxo, genesisBody, sealV1Plan, transitionUtxo, v1CorpusFacts } from "./helpers/v1-corpus.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
@@ -331,7 +331,12 @@ describe("PAYMENT-PREFLIGHT-1 · sdk.tx.send with and without the payment prefli
 });
 
 describe("PAYMENT-PREFLIGHT-1 · a v1 engine transaction keeps its own check", () => {
-  afterEach(() => vi.restoreAllMocks());
+  // LEAD-01: the corpus plan is dated; this suite runs on a controlled clock the day after (CORPUS_CLOCK_NOW)
+  beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: CORPUS_CLOCK_NOW, shouldAdvanceTime: true }));
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   it("PP-S6 preflight on a v1 engine transaction: SEND_PREFLIGHT_NOT_APPLICABLE before anything is sent; without it, its own check (F1.6) runs as before", async () => {
     const ws = fs.mkdtempSync(path.join(os.tmpdir(), "hk-pp1-v1-"));

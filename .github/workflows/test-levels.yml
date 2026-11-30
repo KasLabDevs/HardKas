@@ -28,13 +28,37 @@ env:
   # kaspanet/silverscript v1.0.0: the commit of the pinned silverc (fixtures/toccata-v2/silver/*/case.json)
   SILVERSCRIPT_COMMIT: 3ed973335b59269293564805cc2c58a14595ec03
 
+# MAC-INSTALL-1 (2026-11-29): the silverc and SilverScript runner levels run on the three runner OSes, since HardKAS has
+# to work on each (they ran on Linux only, and silverc had never compiled anything on macOS). Each Ubuntu check keeps
+# its old name (a branch rule may require it). Every step runs in bash (Git Bash on Windows). On Windows:
+#   - TEMP is moved off its 8.3 short name, as in ci.yml;
+#   - the third-party checkouts are made with core.autocrlf=false, so their bytes match the pinned digests (the KCC-20
+#     suites check them; HardKAS itself is checked out as a Windows developer has it, with the runner's default);
+#   - a failed turbo build is tried once more (CI-WIN-TURBO, as in ci.yml).
+# The simnet level stays on Linux: GitHub's macOS runners have no Docker, and its Windows runners run Windows containers
+# only, so neither can start the node's Linux images.
+
 jobs:
   silverc-level:
-    name: silverc level (pnpm test:silverc)
-    runs-on: ubuntu-latest
+    name: ${{ matrix.os == 'ubuntu-latest' && 'silverc level (pnpm test:silverc)' || format('silverc level (pnpm test:silverc, {0})', matrix.os) }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0 (node24; resolved with git ls-remote on 2026-11-09)
+
+      - name: Long-name temp directory, LF checkouts of the references (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          git config --global core.autocrlf false
 
       - name: Check out the KCC-20 reference implementation (pinned commit)
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0 (node24; resolved with git ls-remote on 2026-11-09)
@@ -59,7 +83,11 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build packages
-        run: pnpm build
+        run: |
+          if pnpm build; then exit 0; fi
+          if [ "$RUNNER_OS" != "Windows" ]; then exit 1; fi
+          echo "::warning::turbo build failed on the Windows runner; trying once more (CI-WIN-TURBO)"
+          pnpm build
 
       # RC1 · R3: cached per pin set, every file verified against the pin, only a failed download retried
       # (.github/actions/hardkas-toolchains, scripts/ci-toolchain-install.mjs)
@@ -74,11 +102,25 @@ jobs:
         run: pnpm test:silverc
 
   silver-runner-level:
-    name: SilverScript runner level (pnpm test:silver-runner)
-    runs-on: ubuntu-latest
+    name: ${{ matrix.os == 'ubuntu-latest' && 'SilverScript runner level (pnpm test:silver-runner)' || format('SilverScript runner level (pnpm test:silver-runner, {0})', matrix.os) }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0 (node24; resolved with git ls-remote on 2026-11-09)
+
+      - name: Long-name temp directory, LF checkouts of the references (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          git config --global core.autocrlf false
 
       - name: Check out the KCC-20 reference implementation (pinned commit)
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0 (node24; resolved with git ls-remote on 2026-11-09)
@@ -108,7 +150,8 @@ jobs:
         id: runner-cache
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0 (node24; resolved with git ls-remote on 2026-11-09)
         with:
-          path: .silverscript/target/release/cli-debugger
+          # cargo names the binary cli-debugger.exe on Windows
+          path: .silverscript/target/release/cli-debugger${{ runner.os == 'Windows' && '.exe' || '' }}
           key: cli-debugger-${{ runner.os }}-${{ env.SILVERSCRIPT_COMMIT }}-${{ hashFiles('.silverscript/Cargo.lock', '.silverscript/rust-toolchain.toml', '.silverscript/rust-toolchain') }}
 
       - name: Build cli-debugger with cargo (cache miss only)
@@ -121,12 +164,16 @@ jobs:
       # The runner is identified, never trusted: HardKAS has no trusted digest for any runner (R-04), so the level opts in
       # with HARDKAS_SILVER_RUNNER_TRUST=allow-unverified (vitest.silver-runner.config.ts) and labels every verdict
       # UNVERIFIED. The digest is printed so a run can be compared with another one.
+      # On Windows the binary is cli-debugger.exe; macOS has shasum, not sha256sum. bash runs with pipefail here, so the
+      # --help pipe is kept from failing the step, as it never did before (it only prints the first lines).
       - name: Identify the runner
+        env:
+          EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
         run: |
-          runner="$GITHUB_WORKSPACE/.silverscript/target/release/cli-debugger"
+          runner="$GITHUB_WORKSPACE/.silverscript/target/release/cli-debugger$EXE"
           test -x "$runner" || { echo "::error::no cli-debugger at $runner"; exit 1; }
-          sha256sum "$runner"
-          "$runner" --help | head -n 3
+          if command -v sha256sum >/dev/null 2>&1; then sha256sum "$runner"; else shasum -a 256 "$runner"; fi
+          { "$runner" --help || true; } | head -n 3
           echo "HARDKAS_SILVER_RUNNER=$runner" >> "$GITHUB_ENV"
 
       - name: Install Node.js
@@ -144,7 +191,11 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build packages
-        run: pnpm build
+        run: |
+          if pnpm build; then exit 0; fi
+          if [ "$RUNNER_OS" != "Windows" ]; then exit 1; fi
+          echo "::warning::turbo build failed on the Windows runner; trying once more (CI-WIN-TURBO)"
+          pnpm build
 
       # RC1 · R3: cached per pin set, every file verified against the pin, only a failed download retried
       # (.github/actions/hardkas-toolchains, scripts/ci-toolchain-install.mjs)

@@ -19,7 +19,7 @@ export interface WaitOptions {
  */
 export function isWaitDecisiveError(e: unknown): boolean {
   const code = String((e as { code?: unknown } | null | undefined)?.code ?? "");
-  return /^MAINNET_(CONNECTION|SIGNING|BROADCAST)_DISABLED$/.test(code) || code === "RPC_RESPONSE_TOO_LARGE";
+  return /^MAINNET_(CONNECTION|SIGNING|BROADCAST)_DISABLED$/.test(code) || code === "RPC_RESPONSE_TOO_LARGE" || code === "TX_REJECTED";
 }
 
 /** The code and text of a failure as a poll reports its last one ("[CODE] text"). */

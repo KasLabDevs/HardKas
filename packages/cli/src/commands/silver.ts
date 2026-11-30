@@ -1876,20 +1876,48 @@ export function registerSilverCommand(program: Command) {
     .command("inspect <covenant>")
     .description("A covenant's lineage and state (its id, or one of its covenant records): genesis anchored by its recomputed id, transitions linked by outpoints, the tip checked at the node")
     .option("--network <network>", "Network (default: the workspace's)")
+    .option("--url <url>", "Node wRPC endpoint URL (default: the workspace's endpoint for the network)")
+    .option("--compile-record <file>", "A compile record file for verifying declared tip states (repeatable)", collectOption, [])
     .option("--no-node", "Do not ask the node for the tip (records only)")
     .option("--no-states", "Do not check the declared states against the addresses")
     .option("--json", "Output as JSON", false)
     .action(async (target: string, opts: any) => {
+      await refuseSilverMainnetFirst(opts.network);
+      let inspectNetwork: string | undefined = opts.network;
+      if (opts.url !== undefined) {
+        inspectNetwork = await compileNetwork(opts.network);
+        const { assertValidNodeEndpoint } = await import("@hardkas/core");
+        try {
+          assertValidNodeEndpoint(String(opts.url), "--url");
+        } catch (e: unknown) {
+          const err = e as { code?: unknown; message?: unknown } | null | undefined;
+          fail(String(err?.code ?? "NETWORK_ENDPOINT_INVALID"), String(err?.message ?? e), HardkasExitCode.USAGE_ERROR);
+        }
+      }
+      const S = await schemas();
       let covenantId = String(target).toLowerCase();
       if (!/^[0-9a-f]{64}$/.test(covenantId)) {
         // a covenant record names its covenant (its identity verified)
-        const S = await schemas();
         covenantId = String((await readRecord(target, S.SilverCovenantV1)).covenantId);
+      }
+      const compileRecords: Record<string, any>[] = [];
+      for (const file of (opts.compileRecord ?? []) as string[]) {
+        compileRecords.push(await readRecord(file, S.SilverCompileV1));
       }
       const { withSdk } = await import("../runners/with-sdk.js");
       const { invocationWorkspaceRoot } = await import("../workspace-root.js");
-      const l = await withSdk({ cwd: invocationWorkspaceRoot(), ...(opts.network ? { network: opts.network } : {}) }, (sdk) =>
-        sdk.covenants.lineage(covenantId, { node: opts.node !== false, states: opts.states !== false })
+      const l = await withSdk(
+        {
+          cwd: invocationWorkspaceRoot(),
+          ...(inspectNetwork ? { network: inspectNetwork } : {}),
+          ...(opts.url !== undefined ? { rpcUrl: String(opts.url) } : {})
+        },
+        (sdk) =>
+          sdk.covenants.lineage(covenantId, {
+            node: opts.node !== false,
+            states: opts.states !== false,
+            ...(compileRecords.length ? { compileRecords } : {})
+          })
       );
       const live = l.tip.filter((t) => t.node === "unspent");
       const report = {
@@ -2284,7 +2312,7 @@ export function registerSilverCommand(program: Command) {
 
   engine
     .command("plan <operation> <spec>")
-    .description("Plan a v1 transaction (genesis, transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings")
+    .description("Plan a v1 transaction (genesis, transition, multi-transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings")
     .option("--network <network>", "Network (default: the workspace's)")
     .option("--json", "Output as JSON", false)
     .action(async (operation: string, specFile: string, opts: any) => {

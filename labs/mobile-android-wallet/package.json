@@ -1,0 +1,21 @@
+{
+  "name": "@hardkas/example-mobile-android-wallet",
+  "version": "1.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-web.mjs",
+    "build:web": "node scripts/build-web.mjs",
+    "build:apk": "node scripts/build-web.mjs && node scripts/build-apk.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint web test",
+    "test": "vitest run --no-coverage test/android-wallet.test.ts"
+  },
+  "dependencies": {
+    "@hardkas/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^2.1.9"
+  }
+}

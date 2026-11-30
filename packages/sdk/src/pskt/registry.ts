@@ -1,8 +1,8 @@
-import { 
+import {
   PsktRuntimeAdapter,
   PsktRuntimeBindingNotFoundError,
   PsktAdapterAlreadyRegisteredError
-} from "@hardkas/core";
+} from "@hardkas/core/portable";
 
 export interface PsktAdapterRegistry {
   register(adapter: PsktRuntimeAdapter): void;
