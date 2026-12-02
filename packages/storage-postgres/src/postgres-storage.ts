@@ -65,6 +65,19 @@ export class PostgresStorage {
                 await sql`INSERT INTO schema_migrations (version) VALUES ('002_initial_invoices')`;
             });
         }
+
+        // External finding #1 (2-dic): the store wrote the WHOLE-KAS amount into 002's amount_sompi, and none of what
+        // PaymentToolkit adds once an invoice is paid. The old column is renamed to what it holds; amount_sompi is new and
+        // NULL for the rows written before (their exact amount is unknown), and so are payment_details and updated_at.
+        if (!appliedSet.has('003_invoice_amount_sompi_payment_details')) {
+            await this.sql.begin(async (sql: postgres.TransactionSql<any>) => {
+                await sql`ALTER TABLE invoices RENAME COLUMN amount_sompi TO amount_kas`;
+                await sql`ALTER TABLE invoices ADD COLUMN amount_sompi TEXT`;
+                await sql`ALTER TABLE invoices ADD COLUMN payment_details JSONB`;
+                await sql`ALTER TABLE invoices ADD COLUMN updated_at TEXT`;
+                await sql`INSERT INTO schema_migrations (version) VALUES ('003_invoice_amount_sompi_payment_details')`;
+            });
+        }
     }
 
     public async close(): Promise<void> {

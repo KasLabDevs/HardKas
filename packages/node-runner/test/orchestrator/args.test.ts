@@ -29,10 +29,19 @@ describe("node-orchestrator args", () => {
     expect(args).toContain("--netsuffix=12");
   });
 
-  it("should not add --testnet or --devnet for mainnet", () => {
+  // MAINNET-PATH-AUDIT MB-01: kaspad without a network flag runs mainnet. This case used to pin exactly that (no flag
+  // for mainnet); a mainnet node is now refused before any argument is built, and simnet names its own flag.
+  it("refuses mainnet (MAINNET_CONNECTION_DISABLED) instead of building flagless (= mainnet) arguments", () => {
     const config: KaspaNodeConfig = { network: "mainnet" };
     const runtime = resolveRuntimeConfig(config);
+    expect(() => buildKaspadArgs(config, runtime)).toThrow(expect.objectContaining({ code: "MAINNET_CONNECTION_DISABLED" }));
+  });
+
+  it("should add --simnet for simnet", () => {
+    const config: KaspaNodeConfig = { network: "simnet" };
+    const runtime = resolveRuntimeConfig(config);
     const args = buildKaspadArgs(config, runtime);
+    expect(args).toContain("--simnet");
     expect(args).not.toContain("--testnet");
     expect(args).not.toContain("--devnet");
   });

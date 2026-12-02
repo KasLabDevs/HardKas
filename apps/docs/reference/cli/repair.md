@@ -10,12 +10,12 @@ description: "Reference for the hardkas repair command, with its arguments, opti
 
 ### Synopsis (Generated)
 
-**Purpose:** Report an outdated workspace, lock files in .hardkas/, torn JSONL tails and a corrupt query store; --force repairs them beta
+**Purpose:** Report an outdated workspace, stale lock files (.hardkas/locks and .hardkas), torn JSONL tails and a corrupt query store; --force repairs them beta
 
 #### Options
 
 - `--json` (Default: `false`): Output results as stable JSON schema
-- `--force` (Default: `false`): Apply the repairs (without it, repair only reports). Removes lock files without checking whether their process is alive
+- `--force` (Default: `false`): Apply the repairs (without it, repair only reports). A lock file is removed only when its process is gone on this host; a held, remote or unreadable lock is reported and left
 
 ---
 

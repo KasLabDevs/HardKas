@@ -25,7 +25,7 @@ All commands below are checked against the Commander CLI inventory (`apps/docs/d
 
 ```bash
 export HARDKAS_PASSWORD='choose-a-simnet-password'
-hardkas accounts real import --name payer --address <kaspasim:sender> --network simnet --private-key-env PK --password-env HARDKAS_PASSWORD
+hardkas accounts real import --name payer --address <kaspasim:sender> --network simnet --private-key-env PK --password-env HARDKAS_PASSWORD --acknowledge-key-reuse
 hardkas tx send --from payer --to <kaspasim:recipient> --amount 10 --network simnet --url ws://<host>:18210 --password-env HARDKAS_PASSWORD --yes --wait --json
 ```
 

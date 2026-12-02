@@ -543,16 +543,20 @@ function commandsForKind(kind: ProgrammabilityKind): string[] {
   ];
 }
 
+/**
+ * External finding #12 (2-dic): these surfaces moved under `hardkas.experimental`, and the plan still named them at the
+ * top level (`hardkas.programmability.*`, `hardkas.zk.*`, `hardkas.vprogs.*`), where calling them throws a TypeError.
+ */
 function sdkSurfacesForKind(kind: ProgrammabilityKind): string[] {
   const common = [
-    "hardkas.programmability.capabilities()",
-    "hardkas.programmability.corpus.verify()"
+    "hardkas.experimental.programmability.capabilities()",
+    "hardkas.experimental.programmability.corpus.verify()"
   ];
   if (kind === "silver") return [...common, "hardkas.experimental.silver.*"];
   if (kind === "zk")
-    return [...common, "hardkas.zk.proof.*", "hardkas.zk.corpus.verify()"];
-  if (kind === "vprog") return [...common, "hardkas.vprogs.inspect()"];
-  return [...common, "hardkas.experimental.silver.*", "hardkas.zk.*", "hardkas.vprogs.*"];
+    return [...common, "hardkas.experimental.zk.proof.*", "hardkas.experimental.zk.corpus.verify()"];
+  if (kind === "vprog") return [...common, "hardkas.experimental.vprogs.inspect()"];
+  return [...common, "hardkas.experimental.silver.*", "hardkas.experimental.zk.*", "hardkas.experimental.vprogs.*"];
 }
 
 function nonClaims(): string[] {

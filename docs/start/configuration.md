@@ -11,6 +11,18 @@ global `--workspace <path>` option starts that search somewhere else. The fields
 a config leaves out are filled from HardKAS's built-in defaults, and its
 `networks` are merged over the built-in ones.
 
+A config is code that runs with your rights, so the search has limits:
+
+- It stops at the repository root (a folder with `.git`) or at your home folder,
+  and it never reads a config from a drive or filesystem root (`D:\`, `/`) unless
+  the command starts there.
+- On macOS and Linux a config that another account could have written (owned by
+  someone other than you or root, or writable by others) is refused with
+  `CONFIG_UNTRUSTED`.
+- Help, `--version` and `hardkas security audit` never run the config.
+- When the CLI uses a config from a folder above the current one, it says so on
+  stderr (`Using HardKAS config …`); a config that fails to load is reported.
+
 ## What `hardkas init` writes
 
 This is the file `hardkas init` writes (its version comment left out):

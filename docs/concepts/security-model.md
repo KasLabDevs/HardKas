@@ -84,6 +84,13 @@ and configuration commands (`hardkas config show --json`, `hardkas kaspa wallet 
 **Recovery phrases.** `hardkas wallet hd` keeps BIP39 recovery phrases encrypted in `.hardkas/wallets/`
 (experimental). `accounts real import` takes a private key, never a phrase.
 
+**Imported keys and mainnet.** A Kaspa signature does not name its network, and HardKAS derives keys as rusty-kaspa does
+(coin type 111111 on every network). A key or phrase you import for a test network therefore also controls its mainnet
+addresses, and a transaction signed with it can be valid on mainnet. The network label guard holds, but it cannot tell a
+reused key. `accounts real import` and `wallet hd import` say so and require `--acknowledge-key-reuse` before the key or
+phrase is read (`KEY_REUSE_ACK_REQUIRED`). Import only keys that hold no mainnet funds; for testing, make fresh ones
+(`accounts real generate`, `wallet hd create`).
+
 ### The WASM key boundary
 
 The Kaspa WebAssembly module makes `PrivateKey` objects that point into process-local memory (`__wbg_ptr`). HardKAS never

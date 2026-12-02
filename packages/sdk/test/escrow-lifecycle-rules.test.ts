@@ -161,6 +161,23 @@ describe("ESCROW-LIFECYCLE-1 · the shared rules", () => {
     expect(checkEscrowRelease(seed({ state: "PARTIALLY_SIGNED" }), "x")).toMatchObject({ ok: false, status: 400, error: "Not ready" });
   });
 
+  // FINDINGS-CHECK 2026-12-02 (P0): prepare and sign answered a released escrow, or one whose release was sent and is
+  // not reconciled, as any other: preparing dropped the in-flight draft and let a second spend of the funding be signed
+  it("R-6b prepare and sign: a released escrow and a release in flight are refused (409) as release refuses them; a failed release is not in flight", () => {
+    const preparedRelease = { branch: "mutualRelease", draft: {}, args: [], expectedOutputsHash: "", policyHash: "" } as any;
+    const inFlight = { transactionId: H("r"), fundingOutpoint: "", expectedOutputsHash: "", actualOutputsHash: "" };
+    const released = funded("200000000", { state: "RELEASED", preparedRelease, release: { ...inFlight, status: "confirmed" } } as any);
+    expect(prepareEscrowRelease(released, { branch: "mutualRelease" })).toMatchObject({ ok: false, status: 409, code: "ESCROW_ALREADY_RELEASED" });
+    expect(escrowSignCheck(released, "buyer")).toMatchObject({ ok: false, status: 409, code: "ESCROW_ALREADY_RELEASED" });
+    for (const status of ["broadcast", "verification_timeout", "submitted"]) {
+      const pending = funded("200000000", { state: "READY_TO_RELEASE", preparedRelease, release: { ...inFlight, status } } as any);
+      expect(prepareEscrowRelease(pending, { branch: "refundBuyer" }), status).toMatchObject({ ok: false, status: 409, code: "ESCROW_RELEASE_PENDING" });
+      expect(escrowSignCheck(pending, "buyer"), status).toMatchObject({ ok: false, status: 409, code: "ESCROW_RELEASE_PENDING" });
+    }
+    const failed = funded("200000000", { state: "READY_TO_RELEASE", preparedRelease, release: { ...inFlight, status: "failed" } } as any);
+    expect(escrowSignCheck(failed, "buyer")).toMatchObject({ ok: true });
+  });
+
   it("R-7 what a look moves a record to: mempool → broadcast (an unknown outcome only), chain → confirmed; never back", () => {
     const r = seed({ funding: { status: "verification_timeout", transactionId: H("f") } });
     applyEscrowFundingFinding(r, "mempool_entry");

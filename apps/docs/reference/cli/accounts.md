@@ -54,6 +54,7 @@ description: "Reference for the hardkas accounts commands (list, real init, real
 - `--unsafe-plaintext` (Default: `false`): Store private key in plaintext (legacy/discouraged)
 - `--fixture &lt;name&gt;`: Import deterministic fixture test account
 - `--ecdsa` (Default: `false`): The key is imported as an ECDSA account: --address must be its ECDSA P2PK address (an ECDSA address without this flag is refused: ACCOUNT_KEY_SCHEME_MISMATCH). Default: Schnorr
+- `--acknowledge-key-reuse` (Default: `false`): Confirm that what you import holds no mainnet funds: the same key controls its mainnet address, and a Kaspa signature does not name its network (required; nothing is read without it). Not needed with --fixture
 - `--yes` (Default: `false`): Skip confirmation for unsafe operations
 - `--wait-lock` (Default: `false`): Wait for workspace lock if held
 - `--lock-timeout &lt;ms&gt;` (Default: `30000`): Lock wait timeout in ms

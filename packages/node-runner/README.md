@@ -24,7 +24,12 @@ npm install @hardkas/node-runner
   system confirms the pid is the recorded process (creation instant and executable, `readProcessIdentity`). The
   unpublished l2 extension runs its Anvil node on it. The kaspad helpers next to it
   (`startKaspaNode`, `stopKaspaNode`, `getNodeStatus`, `doctorKaspaNode`) are called by no HardKAS command: the CLI's
-  node is the Docker one above.
+  node is the Docker one above. `startKaspaNode` and `buildKaspadArgs` name the network flag explicitly (`simnet` →
+  `--simnet`, `devnet` → `--devnet`, `testnet-<n>` → `--testnet --netsuffix=<n>`), refuse every mainnet spelling with
+  `MAINNET_CONNECTION_DISABLED` and any other name with `NODE_NETWORK_UNSUPPORTED`, before anything is created or
+  started: a kaspad without a network flag would run mainnet. `stopKaspaNode` stops the pid only while it is still the
+  process `startKaspaNode` started (its recorded creation instant and executable); a live pid it cannot identify is
+  refused with `NODE_PROCESS_UNVERIFIED`.
 
 Its default image is the pinned rusty-kaspad reference image, by digest (`HARDKAS_KASPAD_IMAGE` overrides it). It needs a Docker engine on the machine.
 

@@ -56,11 +56,23 @@ export interface ArtifactVerifyOptions {
   lookback?: string | undefined;
 }
 
-function realpathOr(p: string): string {
-  try {
-    return fs.realpathSync(p);
-  } catch {
-    return p;
+/**
+ * The real path of `p`: its nearest existing ancestor resolved (links followed), the rest appended as written. A path
+ * that does not exist is placed where it would be, so it compares with the real root on the same footing (macOS: a
+ * temp workspace under /var is really under /private/var).
+ */
+function realpathOfNearest(p: string): string {
+  const rest: string[] = [];
+  let head = path.resolve(p);
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync.native(head), ...rest);
+    } catch {
+      const parent = path.dirname(head);
+      if (parent === head) return path.resolve(p);
+      rest.unshift(path.basename(head));
+      head = parent;
+    }
   }
 }
 
@@ -77,9 +89,11 @@ export async function runArtifactVerify(options: ArtifactVerifyOptions) {
   const strict = options.strict ?? false;
 
   if (options.containedInWorkspace) {
-    const root = path.resolve(options.workspaceRoot);
-    const real = realpathOr(absolutePath);
-    if (!isWithin(root, absolutePath) && !isWithin(realpathOr(root), real)) {
+    // FINDINGS-CHECK 2026-12-02: decided on real paths only. A target was refused only when its lexical path AND its
+    // real path were both outside, so a link inside the workspace that points outside passed. Now the target's real
+    // path must lie inside the workspace's real root, whatever the path says.
+    const realRoot = realpathOfNearest(options.workspaceRoot);
+    if (!isWithin(realRoot, realpathOfNearest(absolutePath))) {
       const { HardkasCliError } = await import("../cli-errors.js");
       throw new HardkasCliError(
         "ARTIFACT_PATH_OUTSIDE_WORKSPACE",
@@ -294,7 +308,18 @@ function readArtifactJson(file: string): { ok: true; value: any } | { ok: false;
 }
 
 async function runRecursiveVerify(dir: string, options: ArtifactVerifyOptions & { strict: boolean; command: string }) {
-  const files = getAllJsonFiles(dir);
+  // FINDINGS-CHECK 2026-12-02: under `hardkas verify` an entry of the directory whose real path leaves the workspace
+  // (a link pointing outside) is refused like a target outside it, before anything is read
+  const outside: string[] = [];
+  const files = getAllJsonFiles(dir, [], options.containedInWorkspace ? { root: realpathOfNearest(options.workspaceRoot), outside } : undefined);
+  if (outside.length > 0) {
+    const { HardkasCliError } = await import("../cli-errors.js");
+    throw new HardkasCliError(
+      "ARTIFACT_PATH_OUTSIDE_WORKSPACE",
+      `Verification target ${options.path} links outside the workspace: ${outside.map((p) => path.relative(dir, p)).join(", ")} (D-Q20: hardkas verify accepts workspace-contained paths only). Nothing was verified.`,
+      { exitCode: 1 }
+    );
+  }
   if (!options.json) {
     UI.header(`Recursive Verification: ${path.basename(dir)}`);
     console.log(`Auditing ${files.length} artifact(s)...\n`);
@@ -445,13 +470,32 @@ async function runRecursiveVerify(dir: string, options: ArtifactVerifyOptions & 
   }
 }
 
-function getAllJsonFiles(dirPath: string, arrayOfFiles: string[] = []): string[] {
+/**
+ * The .json files under `dirPath`. FINDINGS-CHECK 2026-12-02: each real directory is walked once (a link back up used
+ * to recurse until the stack overflowed), a dangling link is skipped, and with `within` an entry whose real path is
+ * outside `within.root` is listed in `within.outside` instead of being walked or read.
+ */
+function getAllJsonFiles(
+  dirPath: string,
+  arrayOfFiles: string[] = [],
+  within?: { root: string; outside: string[] },
+  seen: Set<string> = new Set()
+): string[] {
+  const realDir = realpathOfNearest(dirPath);
+  if (seen.has(realDir)) return arrayOfFiles;
+  seen.add(realDir);
   const files = fs.readdirSync(dirPath);
 
   files.forEach((file) => {
     const fullPath = path.join(dirPath, file);
-    if (fs.statSync(fullPath).isDirectory()) {
-      arrayOfFiles = getAllJsonFiles(fullPath, arrayOfFiles);
+    if (within && !isWithin(within.root, realpathOfNearest(fullPath))) {
+      within.outside.push(fullPath);
+      return;
+    }
+    const stat = fs.statSync(fullPath, { throwIfNoEntry: false });
+    if (!stat) return;
+    if (stat.isDirectory()) {
+      arrayOfFiles = getAllJsonFiles(fullPath, arrayOfFiles, within, seen);
     } else if (file.endsWith(".json")) {
       arrayOfFiles.push(fullPath);
     }

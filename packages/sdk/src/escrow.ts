@@ -371,6 +371,8 @@ export function prepareEscrowRelease(
 ): EscrowRefusal | EscrowPreparedRelease {
   const branch = request.branch as EscrowBranch;
   const mutualSplit = request.mutualSplit;
+  const closed = record ? escrowReleaseClosed(record, "prepared") : undefined;
+  if (closed) return closed;
   if (!record || !["FUNDED", "PARTIALLY_SIGNED", "READY_TO_RELEASE"].includes(record.state)) return refuse(400, "ESCROW_NOT_FUNDED", "Not funded");
 
   const fundingUtxo = record.funding.utxoEntry;
@@ -493,6 +495,31 @@ export function applyEscrowPreparedRelease(record: EscrowRecord, prepared: Escro
 }
 
 /**
+ * FINDINGS-CHECK 2026-12-02 (P0): a released escrow, or one whose release was sent and is not reconciled yet
+ * (ESCROW-SAFETY-2), is never prepared or signed again. Preparing dropped the in-flight release's draft and signatures
+ * and let the signers sign a second spend of the same funding (another branch or split) while the first could still be
+ * accepted; only `release` refused it. ESCROW_ALREADY_RELEASED / ESCROW_RELEASE_PENDING (409), as `release` answers.
+ */
+function escrowReleaseClosed(record: EscrowRecord, action: "prepared" | "signed" | "added"): EscrowRefusal | undefined {
+  if (record.state === "RELEASED") {
+    return refuse(
+      409,
+      "ESCROW_ALREADY_RELEASED",
+      `ESCROW_ALREADY_RELEASED: escrow ${record.id} is already released (txid: ${record.release?.transactionId ?? "unknown"}). Nothing was ${action}.`
+    );
+  }
+  if (record.release && record.release.status !== "failed") {
+    return refuse(
+      409,
+      "ESCROW_RELEASE_PENDING",
+      `ESCROW_RELEASE_PENDING: release ${record.release.transactionId} was already sent (${record.release.status}); reconcile it ` +
+        `before anything else. Nothing was ${action}.`
+    );
+  }
+  return undefined;
+}
+
+/**
  * Whether `role` may sign the prepared release of `record`: a release is prepared, the branch requires the role, and
  * the funding UTXO the draft spends is recorded. Returns the branch's policy and the key the escrow names for the role.
  */
@@ -501,6 +528,8 @@ export function escrowSignCheck(
   role: string
 ): EscrowRefusal | { ok: true; policy: { requiredSigners: readonly string[] }; publicKeyHex: string } {
   if (!record || !record.preparedRelease) return refuse(400, "ESCROW_NOT_PREPARED", "Not prepared");
+  const closed = escrowReleaseClosed(record, "signed");
+  if (closed) return closed;
   const policy = escrowPolicyOf(record, record.preparedRelease.branch);
   if (!policy.requiredSigners.includes(role)) {
     return refuse(400, "ESCROW_ROLE_NOT_REQUIRED", `Role ${role} is not required for branch ${record.preparedRelease.branch}`);
@@ -1002,11 +1031,10 @@ export class HardkasEscrow {
     return this.requestOf(record);
   }
 
-  private requestOf(record: EscrowRecord): EscrowReleaseRequest {
-    const prepared = record.preparedRelease!;
+  /** What a release draft pays, as a release request shows it: each output's address (when it has one), amount and script. */
+  private releaseOutputsOf(draft: any, network: string): EscrowReleaseRequest["outputs"] {
     const k: any = loadManagedKaspaWasmSync();
-    const network = record.networkId ?? this.networkId;
-    const outputs = (prepared.draft.outputs as any[]).map((o) => {
+    return (Array.isArray(draft?.outputs) ? (draft.outputs as any[]) : []).map((o) => {
       let address: string | undefined;
       try {
         address = String(k.addressFromScriptPublicKey(new k.ScriptPublicKey(Number(o.scriptPublicKey.version), String(o.scriptPublicKey.script)), network));
@@ -1015,6 +1043,12 @@ export class HardkasEscrow {
       }
       return { ...(address ? { address } : {}), amountSompi: String(o.valueSompi), scriptPublicKey: String(o.scriptPublicKey.script) };
     });
+  }
+
+  private requestOf(record: EscrowRecord): EscrowReleaseRequest {
+    const prepared = record.preparedRelease!;
+    const network = record.networkId ?? this.networkId;
+    const outputs = this.releaseOutputsOf(prepared.draft, network);
     return plain({
       schema: HardkasSchemas.EscrowReleaseRequestV1,
       hardkasVersion: HARDKAS_VERSION,
@@ -1139,8 +1173,18 @@ export class HardkasEscrow {
     if (p.policyHash !== request.policyHash || p.expectedOutputsHash !== request.expectedOutputsHash) throw mismatch("its policy or outputs hash is not the draft's");
     const requiredSigners = escrowPolicyOf(record, request.branch).requiredSigners;
     if (JSON.stringify(requiredSigners) !== JSON.stringify(request.requiredSigners)) throw mismatch(`the ${request.branch} branch is signed by ${requiredSigners.join(" and ")}, not ${String(request.requiredSigners)}`);
+    // FINDINGS-CHECK 2026-12-02 (P0): what the request SHOWS (`outputs`, `feeSompi`: what `escrow sign` prints and a
+    // signer reads) must be what the verified draft pays: the request's own `outputs` were returned unchecked, so a
+    // request could show the signer paid while its draft paid someone else. What is returned is the draft's.
+    const outputs = this.releaseOutputsOf(p.draft, this.networkId);
+    if (JSON.stringify(plain(outputs)) !== JSON.stringify(plain(request.outputs ?? null))) {
+      const shown = (Array.isArray(request.outputs) ? request.outputs : []).map((o: any) => `${String(o?.address ?? o?.scriptPublicKey)} ${String(o?.amountSompi)}`).join(", ") || "nothing";
+      const paid = outputs.map((o) => `${o.address ?? o.scriptPublicKey} ${o.amountSompi}`).join(", ");
+      throw mismatch(`it shows outputs (${shown}) that are not what its draft pays (${paid})`);
+    }
+    if (String(request.feeSompi) !== String(p.draft.feeSompi)) throw mismatch(`it shows a fee of ${String(request.feeSompi)} sompi; its draft pays ${String(p.draft.feeSompi)}`);
     applyEscrowPreparedRelease(record, p);
-    return { requiredSigners, outputs: request.outputs, feeSompi: String(p.draft.feeSompi), record };
+    return { requiredSigners, outputs, feeSompi: String(p.draft.feeSompi), record };
   }
 
   /**
@@ -1170,6 +1214,8 @@ export class HardkasEscrow {
       const record = this.load(id);
       this.assertRecordNetwork(record, "addSignatures");
       if (!record.preparedRelease) throw escrowRefusalError(refuse(400, "ESCROW_NOT_PREPARED", "Not prepared"));
+      const closed = escrowReleaseClosed(record, "added");
+      if (closed) throw escrowRefusalError(closed);
       if (request?.schema !== HardkasSchemas.EscrowReleaseRequestV1 || request.escrowId !== id) {
         throw new HardkasError("ESCROW_REQUEST_MISMATCH", `the release request is not one of escrow ${id}. Nothing was added.`);
       }

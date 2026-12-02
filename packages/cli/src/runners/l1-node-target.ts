@@ -34,11 +34,15 @@ export async function resolveL1NodeTarget(network: string, url: string | undefin
     });
   if (isMainnetNetworkId(network)) throw mainnetRefusal();
   const { config } = await loadHardkasConfig({ workspaceRoot: process.cwd() });
-  if (isMainnetNetworkId(declaredNetworkIdOf(config, network))) throw mainnetRefusal();
-  if (isPublicKaspaNetwork(network) && !((config as any).network?.allowPublic === true && (config as any).experimental === true)) {
+  const declared = declaredNetworkIdOf(config, network) ?? network;
+  if (isMainnetNetworkId(declared)) throw mainnetRefusal();
+  // FOLLOWUP-CHECK 2026-12-02 (2): the public opt-in is decided on the network the name declares, like mainnet above.
+  // An alias of testnet-10 skipped it and was stopped only later, by the node's identity (expected the alias, the node
+  // said testnet-10): the right refusal now, before anything is contacted.
+  if (isPublicKaspaNetwork(declared) && !((config as any).network?.allowPublic === true && (config as any).experimental === true)) {
     throw new HardkasCliError(
       "PUBLIC_NETWORK_BLOCKED",
-      `${network} needs the same opt-in as payments there: experimental: true and network.allowPublic: true in hardkas.config.ts. Nothing was done.`,
+      `${network}${declared !== network ? ` (${declared})` : ""} needs the same opt-in as payments there: experimental: true and network.allowPublic: true in hardkas.config.ts. Nothing was done.`,
       { exitCode: HardkasExitCode.POLICY_DENIED }
     );
   }

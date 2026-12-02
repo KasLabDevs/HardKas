@@ -164,6 +164,25 @@ describe("L1-CORE-1 B3 · Silver and the escrow rescue on a node that is not the
     expect(r.dialled.filter((d) => d.startsWith("LOOPBACK_CONNECT") || d.startsWith("REFUSED")), r.brief).toEqual([]);
   });
 
+  it("B3-3b FOLLOWUP-CHECK 2026-12-02 (2) · an alias of testnet-10 needs the same opt-in: PUBLIC_NETWORK_BLOCKED, nothing contacted", async () => {
+    // the alias points at a node that would answer: before, the opt-in was decided on the name and the command reached
+    // the node, to be stopped only by its identity (it expected `my-tn10`, the node said otherwise)
+    const dir = path.join(parent, "tn10-alias");
+    fs.mkdirSync(path.join(dir, ".hardkas"), { recursive: true });
+    const config = { networks: { "my-tn10": { kind: "kaspa-rpc", network: "testnet-10", rpcUrl: synced.url } } };
+    fs.writeFileSync(path.join(dir, "hardkas.config.ts"), `export default ${JSON.stringify(config, null, 2)};\n`);
+    const before = synced.methods.length;
+    const r = await run(
+      "rescue-tn10-alias",
+      ["escrow", "rescue-v1", "prepare", "--address", ADDRESS, "--outpoint", `${"a".repeat(64)}:0`, "--to", ADDRESS, "--network", "my-tn10", "--json"],
+      dir
+    );
+    expect(r.code, r.brief).toBe("PUBLIC_NETWORK_BLOCKED");
+    expect(r.all, r.brief).toMatch(/my-tn10 \(testnet-10\)/);
+    expect(synced.methods.length, r.brief).toBe(before);
+    expect(r.dialled.filter((d) => d.startsWith("LOOPBACK_CONNECT") || d.startsWith("REFUSED")), r.brief).toEqual([]);
+  });
+
   it("B3-4 `--network mainnet` is refused, nothing contacted", async () => {
     for (const [label, args] of [
       ["deploy-mainnet", ["silver", "deploy", FIXTURE, "--from", "funder", "--password-env", "HK_B3_PW", "--amount", "1", "--network", "mainnet", "--json"]],

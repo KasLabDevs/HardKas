@@ -123,6 +123,8 @@ export async function runAccountsKeystoreImport(options: {
   workspaceRoot: string;
   /** ECDSA spends · `--ecdsa`: the address is the key's ECDSA P2PK address; the account records keyScheme "ecdsa". */
   ecdsa?: boolean;
+  /** MA-01 · `--acknowledge-key-reuse`: the key holds no mainnet funds (required before the key is read, except for a fixture). */
+  acknowledgeKeyReuse?: boolean;
 }) {
   // ESCALÓN 4 · P36 · MAINNET TOTAL LOCKDOWN: no mainnet key enters the store while mainnet is locked down (Kaspa's
   // sighash does not commit to the network, so it could sign a manipulated plan). Refused with the signing code first,
@@ -228,6 +230,12 @@ export async function runAccountsKeystoreImport(options: {
         "Fixture 'hardkas-local-docker-test-only' is strictly blocked on mainnet. (TEST_ONLY_DO_NOT_USE_FOR_FUNDS)"
       );
     }
+  }
+
+  // MA-01: the key also controls its mainnet address; acknowledged before it is read (a fixture key is HardKAS's own)
+  if (!options.fixture) {
+    const { requireKeyReuseAcknowledgement } = await import("../key-reuse.js");
+    requireKeyReuseAcknowledgement(options.acknowledgeKeyReuse, "private key");
   }
 
   // Acquire Private Key

@@ -41,6 +41,7 @@ function fakeNode(o: Node) {
       return { transactionId: "e".repeat(64) }; // the transaction that was signed
     }
   };
+  rpc.getBalanceByAddress = async () => ({ balanceSompi: 30_000_000n });
   if (o.server) rpc.getServerInfo = async () => { log.push("server"); return pick(o.server!, s++); };
   if (o.dag) rpc.getBlockDagInfo = async () => { log.push("dag"); return { virtualDaaScore: 1000n, ...(await pick(o.dag!, d++)) }; };
   return { rpc, log };
@@ -278,7 +279,7 @@ describe("P0-TX-SAFETY-1B · one attempt, and an honest outcome after the submit
 describe("P0-TX-SAFETY-1B · read-only queries stay available", () => {
   it("balance and estimateFee work without a declared network (they sign and send nothing)", async () => {
     const ctx = wallet({}, { server: ok("simnet"), dag: ok("simnet") });
-    await expect(ctx.w.balance()).resolves.toBeDefined();
+    await expect(ctx.w.balance()).resolves.toBe(30_000_000n);
     await expect(ctx.w.estimateFee({ to: "kaspasim:qdest", amount: 1_000n, feeRate: 1n })).resolves.toBeDefined();
     expect(ctx.signer.signs).toBe(0);
     expect(ctx.rpc.submits).toBe(0);

@@ -262,9 +262,23 @@ export class WalletToolkit {
         return "simnet";
     }
 
+    /**
+     * The wallet's balance in sompi, as a bigint (its receive address, read through `options.provider` or `options.rpc`).
+     * It used to return WalletQuery's whole result object, which compares as no number and prints `[object Object]`. A
+     * provider or node that fails is WALLET_QUERY_PROVIDER_UNAVAILABLE, never that object. A wallet opened with neither
+     * `provider` nor `rpc` has no data source and reads 0n.
+     */
     public async balance(): Promise<bigint> {
         const addr = await this.receive();
-        return (await this.walletQuery.getBalance([addr])) as any;
+        const result = await this.walletQuery.getBalance([addr]);
+        if (!result.ok) {
+            throw new HardkasError(
+                result.code,
+                `WalletToolkit.balance(): the query provider (${result.source}) failed: ${result.error ?? "no detail"}. No balance was read.`,
+                { metadata: { address: addr, source: result.source } }
+            );
+        }
+        return result.balanceSompi;
     }
 
     public get utxos(): WalletUtxoApi {
@@ -784,7 +798,7 @@ export class WalletToolkit {
         this.declaredSpendNetwork("sweep");
         const addr = await this.receive();
         const verifiedNetwork = await this.verifySpendNetwork("sweep");
-        let availableUtxos = await this.utxos.list();
+        const availableUtxos = await this.utxos.list();
         if (availableUtxos.length === 0) throw new Error("No UTXOs to sweep");
 
         let finalFeeRate = opts.feeRate;
@@ -792,31 +806,13 @@ export class WalletToolkit {
             finalFeeRate = (await this.feeRateFor(opts.priority)).feeRate;
         }
 
-        // Filter immature coinbase UTXOs (the network is the verified one, never this read's)
+        // The network is the verified one, never this read's.
+        // FOLLOWUP-CHECK 2026-12-02 (3): the coinbase maturity rule is the planner's alone (planSweep →
+        // planConsolidation, HK-10): the network's own maturity plus a 10-DAA margin, every coinbase left out when the
+        // virtual DAA score is unknown, CONSOLIDATION_IMMATURE_ONLY when nothing is left. A filter here used to raise
+        // COINBASE_MATURITY_UNRESOLVED without an explicit coinbaseMaturity and then swallow it (with any other error of
+        // that read), going on as if it had filtered.
         const networkId: string = verifiedNetwork;
-        if (this.options.rpc?.getBlockDagInfo) {
-            try {
-                const dagInfo = await this.options.rpc.getBlockDagInfo();
-                const virtualDaaScore = dagInfo.virtualDaaScore;
-                if (virtualDaaScore !== undefined) {
-                    if (this.options.coinbaseMaturity === undefined) {
-                        throw new Error("COINBASE_MATURITY_UNRESOLVED: WalletToolkit requires coinbaseMaturity to be explicitly provided");
-                    }
-                    const COINBASE_MATURITY = this.options.coinbaseMaturity;
-                    availableUtxos = availableUtxos.filter((u: any) => {
-                        if (u.isCoinbase && u.blockDaaScore !== undefined &&
-                            (virtualDaaScore - BigInt(u.blockDaaScore)) < COINBASE_MATURITY) {
-                            return false;
-                        }
-                        return true;
-                    });
-                    if (availableUtxos.length === 0) throw new Error("No mature UTXOs to sweep");
-                }
-            } catch (e: any) {
-                if (e.message?.includes("No mature UTXOs")) throw e;
-                // If DAG info unavailable, proceed without maturity filtering
-            }
-        }
 
         // The Generator spends every UTXO into one output (a sweep) and prices it.
         const plan = await this.planSweep({

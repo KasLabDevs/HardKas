@@ -19,6 +19,23 @@ export function broadcastConfirmationExempt(network: string | undefined): boolea
   return network === "simulated" || network === "simnet";
 }
 
+/**
+ * FINDINGS-CHECK 2026-12-02 · `tx send`'s exemption, decided as every other broadcasting command's is
+ * (requireBroadcastConfirmation): by what each name DECLARES in the config, never by the name alone, and over every
+ * network the invocation names (a --target's network included). Exempt only when at least one is named and each one
+ * declares the simulator or a local simnet. A config entry called "simnet" that declares testnet-10 is testnet-10: `tx
+ * send` used to exempt it from --yes by its name.
+ */
+export function sendConfirmationExempt(config: Record<string, any> | undefined, names: ReadonlyArray<unknown>): boolean {
+  const given = names.filter((n): n is string => typeof n === "string" && n.trim() !== "");
+  return given.length > 0 && given.every((n) => broadcastConfirmationExempt(declaredNetworkIdOf(config as any, n) ?? n));
+}
+
+/** The network a name declares in the config (the name itself when it declares none): what a refusal shows. */
+export function declaredNetworkName(config: Record<string, any> | undefined, name: string): string {
+  return declaredNetworkIdOf(config as any, name) ?? name;
+}
+
 /** The `--yes` help of a broadcasting command: what is refused without it. */
 export function broadcastYesHelp(what: string): string {
   return `Confirm the broadcast. Required unless the network is simulated or simnet: without it ${what} is refused (NOT EXECUTED, exit 3, TX_SEND_CONFIRMATION_REQUIRED) and nothing is sent or written`;

@@ -160,7 +160,10 @@ export async function runAccountsRealGenerate(
     generatedAccounts.push(store.accounts[store.accounts.length - 1]!);
   }
 
-  await saveRealAccountStore(store);
+  // FINDINGS-CHECK 2026-12-02: saved where it was read (`cwd`, the invocation's workspace). It was saved under
+  // process.cwd(): run from a subdirectory of the workspace, the new accounts went to a stray store there while the
+  // workspace's store (and its keystore directory) never listed them.
+  await saveRealAccountStore(store, { cwd });
 
   const lines = [
     `Generated ${count} real dev account(s)`,

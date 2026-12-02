@@ -26,7 +26,7 @@ The primary diagnostic tool is the `doctor` command, which scans the workspace f
 hardkas doctor
 ```
 
-The CLI works on one workspace root: the nearest directory, at or above the current one, that holds a `hardkas.config.*`, else the current directory itself (`--workspace <path>` names another). The SDK refuses a workspace that has no `.hardkas/` folder with `NOT_INITIALIZED`: run `hardkas init` there first, or open it with `autoBootstrap: true`.
+The CLI works on one workspace root: the nearest directory, at or above the current one, that holds a `hardkas.config.*`, else the current directory itself (`--workspace <path>` names another). The search stops at the repository root (`.git`) or your home folder and never reads a config from a drive root ([Configuration](../start/configuration.md)). The SDK refuses a workspace that has no `.hardkas/` folder with `NOT_INITIALIZED`: run `hardkas init` there first, or open it with `autoBootstrap: true`.
 
 ## Find the boundary first
 
@@ -171,9 +171,12 @@ workspace, then run `hardkas dev recover-lock --pid <pid>` with the pid the refu
 4. **An account's keys** (you lost or damaged `.hardkas/accounts.real.json` or `.hardkas/wallets/`):
 
    ```bash
-   hardkas wallet hd import --name <name> --network <network> --mnemonic-env <VAR> --password-env <VAR>
-   hardkas accounts real import --name <name> --address <address> --private-key-env <VAR> --password-env <VAR>
+   hardkas wallet hd import --name <name> --network <network> --mnemonic-env <VAR> --password-env <VAR> --acknowledge-key-reuse
+   hardkas accounts real import --name <name> --address <address> --private-key-env <VAR> --password-env <VAR> --acknowledge-key-reuse
    ```
+
+   `--acknowledge-key-reuse` confirms that the phrase or key holds no mainnet funds: the same keys control mainnet
+   addresses, and a signature does not name its network (`KEY_REUSE_ACK_REQUIRED` without it).
 
    - An HD wallet whose recovery phrase you backed up: recover it with `hardkas wallet hd import` (phrases belong to
      `hardkas wallet hd`).

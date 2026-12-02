@@ -78,6 +78,28 @@ function keystoreAad(k: { type: string; version: string; kdf: { algorithm: strin
 const networkKindOf = (n: unknown) => networkTypeOf(n) ?? (isSimnetNetworkId(n) ? "simnet" : typeof n === "string" ? n : undefined);
 
 /**
+ * FOLLOWUP-CHECK 2026-12-02 (4a): the AES key comes back as bytes, copied into a Buffer the callers zero, and the KDF's
+ * own output is zeroed here (as hd-keystore's deriveKey). It came back as a hex string: an immutable copy of the key
+ * nobody could wipe. The same 32 bytes either way: existing keystores open unchanged.
+ */
+async function deriveKeystoreKey(password: string, salt: Buffer, params: { parallelism: number; iterations: number; memory: number }): Promise<Buffer> {
+  const raw = await argon2id({
+    password,
+    salt,
+    parallelism: params.parallelism,
+    iterations: params.iterations,
+    memorySize: params.memory,
+    hashLength: 32, // 256 bits for AES-256
+    outputType: "binary"
+  });
+  const key = Buffer.from(raw);
+  raw.fill(0);
+  return key;
+}
+
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/**
  * HardKAS Keystore V2 Implementation
  *
  * Uses Argon2id for KDF and AES-256-GCM for encryption.
@@ -128,29 +150,23 @@ export class KeystoreManager {
     const metadata = { label: options.label, network: options.network, address: payload.address, ...(payload.keyScheme === "ecdsa" ? { keyScheme: "ecdsa" as const } : {}) };
 
     // Derive key using Argon2id
-    const derivedKeyHex = await argon2id({
-      password,
-      salt,
-      parallelism,
-      iterations,
-      memorySize: memory,
-      hashLength: 32, // 256 bits for AES-256
-      outputType: "hex"
-    });
-    const derivedKey = Buffer.from(derivedKeyHex, "hex");
+    const derivedKey = await deriveKeystoreKey(password, salt, { parallelism, iterations, memory });
 
     // Encrypt payload using AES-256-GCM
-    const cipher = crypto.createCipheriv("aes-256-gcm", derivedKey, nonce);
-    // TX-07: the metadata that decides where the key may be used is authenticated with the ciphertext
-    cipher.setAAD(keystoreAad({ type: this.KEYSTORE_FORMAT_TYPE, version: this.KEYSTORE_FORMAT_VERSION, kdf, metadata }));
-    const encryptedPayload = Buffer.concat([
-      cipher.update(JSON.stringify(payload), "utf8"),
-      cipher.final()
-    ]);
-    const tag = cipher.getAuthTag();
-
-    // Memory zeroization (best-effort)
-    derivedKey.fill(0);
+    let encryptedPayload: Buffer;
+    let tag: Buffer;
+    const plaintext = Buffer.from(JSON.stringify(payload), "utf8");
+    try {
+      const cipher = crypto.createCipheriv("aes-256-gcm", derivedKey, nonce);
+      // TX-07: the metadata that decides where the key may be used is authenticated with the ciphertext
+      cipher.setAAD(keystoreAad({ type: this.KEYSTORE_FORMAT_TYPE, version: this.KEYSTORE_FORMAT_VERSION, kdf, metadata }));
+      encryptedPayload = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+      tag = cipher.getAuthTag();
+    } finally {
+      // Memory zeroization (best-effort), on failure too
+      derivedKey.fill(0);
+      plaintext.fill(0);
+    }
 
     return {
       version: this.KEYSTORE_FORMAT_VERSION,
@@ -202,31 +218,29 @@ export class KeystoreManager {
       if (nonce.length !== 12 || tag.length !== 16) throw new Error("nonce/tag length");
 
       // Derive key
-      const derivedKeyHex = await argon2id({
-        password,
-        salt,
-        parallelism: keystore.kdf.parallelism,
-        iterations: keystore.kdf.iterations,
-        memorySize: keystore.kdf.memory,
-        hashLength: 32,
-        outputType: "hex"
-      });
-      const derivedKey = Buffer.from(derivedKeyHex, "hex");
+      const derivedKey = await deriveKeystoreKey(password, salt, keystore.kdf);
 
       // Decrypt
-      const decipher = crypto.createDecipheriv("aes-256-gcm", derivedKey, nonce);
-      if (!legacy) decipher.setAAD(keystoreAad(keystore as any));
-      decipher.setAuthTag(tag);
-
-      let decrypted: Buffer;
+      let head: Buffer | undefined;
+      let tail: Buffer | undefined;
+      let decrypted: Buffer | undefined;
       try {
-        decrypted = Buffer.concat([decipher.update(encryptedData), decipher.final()]);
+        const decipher = crypto.createDecipheriv("aes-256-gcm", derivedKey, nonce);
+        if (!legacy) decipher.setAAD(keystoreAad(keystore as any));
+        decipher.setAuthTag(tag);
+        head = decipher.update(encryptedData);
+        tail = decipher.final();
+        decrypted = Buffer.concat([head, tail]);
+        payload = JSON.parse(decrypted.toString("utf8")) as KeystorePayload;
       } finally {
-        // Memory zeroization
+        // Memory zeroization: the key and, FOLLOWUP-CHECK 2026-12-02 (4a), every Buffer that held the plaintext (the
+        // private key's JSON) once read — update()'s output too: it is unauthenticated until final() checks the tag, and
+        // with edited metadata and the right password it IS the real key while final() throws
         derivedKey.fill(0);
+        head?.fill(0);
+        tail?.fill(0);
+        decrypted?.fill(0);
       }
-
-      payload = JSON.parse(decrypted.toString("utf8")) as KeystorePayload;
     } catch (e) {
       // a 2.1.0 file whose metadata was edited fails here like a wrong password: GCM cannot tell which; the message says both
       return legacy
@@ -307,7 +321,7 @@ export class KeystoreManager {
       return keystore as EncryptedKeystoreV2;
     } catch (e) {
       throw new Error(
-        `Failed to load keystore at ${filePath}: ${e instanceof Error ? ((e instanceof Error) ? ((e instanceof Error) ? e.message : String(e)) : String(e)) : String(e)}`
+        `Failed to load keystore at ${filePath}: ${errorText(e)}`
       );
     }
   }
@@ -331,7 +345,7 @@ export class KeystoreManager {
       });
     } catch (e) {
       throw new Error(
-        `Failed to save keystore at ${filePath}: ${e instanceof Error ? ((e instanceof Error) ? ((e instanceof Error) ? e.message : String(e)) : String(e)) : String(e)}`
+        `Failed to save keystore at ${filePath}: ${errorText(e)}`
       );
     }
   }

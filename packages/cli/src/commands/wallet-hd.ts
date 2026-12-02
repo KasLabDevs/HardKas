@@ -3,6 +3,7 @@ import { UI } from "../ui.js";
 import { getOutput } from "../output.js";
 import { HardkasCliError, HardkasExitCode } from "../cli-errors.js";
 import { broadcastYesHelp, requireBroadcastConfirmation } from "../broadcast-confirmation.js";
+import { KEY_REUSE_ACK_HELP, requireKeyReuseAcknowledgement } from "../key-reuse.js";
 
 /*
  * WALLET-HD-1 · `hardkas wallet hd …`: recoverable BIP39/BIP32 Kaspa HD wallets kept in the workspace
@@ -153,8 +154,9 @@ export function registerWalletHdCommands(program: Command) {
     .option("--password-env <env>", PASSWORD_ENV)
     .option("--password-stdin", PASSWORD_STDIN, false)
     .option("--passphrase-env <env>", PASSPHRASE_ENV)
+    .option("--acknowledge-key-reuse", KEY_REUSE_ACK_HELP, false)
     .option("--json", JSON_OPT, false)
-    .action(async (o: SecretOptions & { name: string; network?: string; mnemonicEnv?: string; mnemonicStdin?: boolean }) => {
+    .action(async (o: SecretOptions & { name: string; network?: string; mnemonicEnv?: string; mnemonicStdin?: boolean; acknowledgeKeyReuse?: boolean }) => {
       const { root, config } = await workspace();
       const { refuseMainnetSigning } = await import("../mainnet-guard.js");
       refuseMainnetSigning(config, [o.network ?? (await walletNetworkFor(config, undefined)).name], "wallet hd import: no mainnet key is made while mainnet is locked down");
@@ -162,6 +164,8 @@ export function registerWalletHdCommands(program: Command) {
       if (o.mnemonicStdin && o.passwordStdin) {
         throw usage("HD_WALLET_STDIN_CONFLICT", "Only one secret can come from stdin: pass the phrase or the password through an environment variable.");
       }
+      // MA-01: the phrase derives the same keys on mainnet; acknowledged before it is read
+      requireKeyReuseAcknowledgement(o.acknowledgeKeyReuse, "recovery phrase");
       let phrase: string | undefined;
       if (o.mnemonicEnv) phrase = process.env[o.mnemonicEnv] || undefined;
       else if (o.mnemonicStdin) phrase = (await readStdin()) || undefined;

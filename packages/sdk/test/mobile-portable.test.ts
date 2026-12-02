@@ -237,6 +237,9 @@ describe("@hardkas/sdk/mobile · portable React Native / Expo / WebView runtime"
 
     const signed = mobile.signMobileTransaction({
       plan,
+      // MA-01: the caller's own network and what its node lists at the signing address
+      networkId: "simnet",
+      nodeUtxos: [{ outpoint: { transactionId: OUTPOINT_0, index: 0 }, amountSompi: 200_000_000n }],
       privateKeyHex: ALICE_KEY,
       scheme: "schnorr"
     });
@@ -291,6 +294,8 @@ describe("@hardkas/sdk/mobile · portable React Native / Expo / WebView runtime"
     });
     const signedEcdsa = mobile.signMobileTransaction({
       plan: ecdsaPlan,
+      networkId: "simnet",
+      nodeUtxos: [{ outpoint: { transactionId: OUTPOINT_0, index: 0 }, amountSompi: 100_000_000n }],
       privateKeyHex: ALICE_KEY,
       scheme: "ecdsa"
     });
@@ -491,8 +496,12 @@ describe("FORENSIC TX-09 · signMobileTransaction signs only what the plan shows
       utxos: [{ outpoint: { transactionId: OUTPOINT_0, index: 0 }, amountSompi: 200_000_000n }],
       ...extra
     });
+  // MA-01: the caller's own network and what its node lists at the signing address (the plan's one input)
+  const NODE = [{ outpoint: { transactionId: OUTPOINT_0, index: 0 }, amountSompi: 200_000_000n }];
   const signCode = (p: any, extra: Record<string, unknown> = {}) =>
-    codeOfSync(() => mobile.signMobileTransaction({ plan: p, privateKeyHex: ALICE_KEY, scheme: "schnorr", ...extra }));
+    codeOfSync(() =>
+      mobile.signMobileTransaction({ plan: p, networkId: "simnet", nodeUtxos: NODE, privateKeyHex: ALICE_KEY, scheme: "schnorr", ...extra })
+    );
 
   it("M9-1 the default fee limit is the main path's (DEFAULT_MAX_FEE_SOMPI of @hardkas/tx-builder, 0.1 KAS)", () => {
     expect(mobile.MOBILE_DEFAULT_MAX_FEE_SOMPI).toBe(DEFAULT_MAX_FEE_SOMPI);
@@ -558,6 +567,85 @@ describe("FORENSIC TX-09 · signMobileTransaction signs only what the plan shows
 });
 
 // -----------------------------------------------------------------------------
+// MAINNET-PATH-AUDIT MA-01 (2026-12-02): the mobile signer took the plan's network label as the truth. A key is the same
+// key on every network (coin type 111111), so a plan labelled testnet whose input is a mainnet UTXO of the same key was
+// signed, and that signature was valid on mainnet. The caller now states its own network and passes what its own node
+// lists at the signing address; every input must be there (the A1 contract of the PSKT signer).
+// -----------------------------------------------------------------------------
+describe("MAINNET-PATH MA-01 · signMobileTransaction signs only inputs the caller's own node lists", () => {
+  const account = (key: string, networkId = "simnet") => mobile.createMobileAccount({ privateKeyHex: key, networkId });
+  const NODE = [{ outpoint: { transactionId: OUTPOINT_0, index: 0 }, amountSompi: 200_000_000n }];
+  const plan = (networkId = "simnet"): any =>
+    mobile.planSimpleMobilePayment({
+      networkId,
+      fromAddress: account(ALICE_KEY, networkId).address,
+      toAddress: account(BOB_KEY, networkId).address,
+      amountSompi: 120_000_000n,
+      feeSompi: 50_000n,
+      utxos: NODE
+    });
+  const signCode = (extra: Record<string, unknown>, p: any = plan()) =>
+    codeOfSync(() => mobile.signMobileTransaction({ plan: p, privateKeyHex: ALICE_KEY, scheme: "schnorr", ...extra }));
+
+  it("MA01-1 control: the caller's network and its node's list sign; the node's RPC shape (utxoEntry, script string, upper-case id) too", () => {
+    expect(signCode({ networkId: "simnet", nodeUtxos: NODE })).toBeUndefined();
+    const spk = account(ALICE_KEY).scriptPublicKey as any;
+    const rpcShape = [
+      {
+        outpoint: { transactionId: OUTPOINT_0.toUpperCase(), index: 0 },
+        utxoEntry: { amount: "200000000", scriptPublicKey: `0000${spk.script}` }
+      }
+    ];
+    expect(signCode({ networkId: " simnet ", nodeUtxos: rpcShape })).toBeUndefined();
+  });
+
+  it("MA01-2 no network of the caller's own: MOBILE_SIGNER_NETWORK_REQUIRED, before the key is read", () => {
+    expect(signCode({ nodeUtxos: NODE })).toBe("MOBILE_SIGNER_NETWORK_REQUIRED");
+    expect(signCode({ networkId: "  ", nodeUtxos: NODE })).toBe("MOBILE_SIGNER_NETWORK_REQUIRED");
+    expect(codeOfSync(() => mobile.signMobileTransaction({ plan: plan(), privateKeyHex: "zz", nodeUtxos: NODE } as any))).toBe(
+      "MOBILE_SIGNER_NETWORK_REQUIRED"
+    );
+  });
+
+  it("MA01-3 a plan for another network than the caller's: MOBILE_NETWORK_MISMATCH; mainnet on either side: MAINNET_SIGNING_DISABLED", () => {
+    expect(signCode({ networkId: "testnet-10", nodeUtxos: NODE })).toBe("MOBILE_NETWORK_MISMATCH");
+    expect(signCode({ networkId: "mainnet", nodeUtxos: NODE })).toBe("MAINNET_SIGNING_DISABLED");
+    expect(signCode({ networkId: "simnet", nodeUtxos: NODE }, { ...plan(), networkId: "mainnet" })).toBe("MAINNET_SIGNING_DISABLED");
+  });
+
+  it("MA01-4 no list from the caller's node: MOBILE_INPUTS_UNVERIFIED (fail closed)", () => {
+    expect(signCode({ networkId: "simnet" })).toBe("MOBILE_INPUTS_UNVERIFIED");
+    expect(signCode({ networkId: "simnet", nodeUtxos: { entries: NODE } })).toBe("MOBILE_INPUTS_UNVERIFIED");
+  });
+
+  it("MA01-5 the attack: a testnet plan whose input the caller's testnet node does not list (a mainnet UTXO of the same key) is refused", () => {
+    const tn = plan("testnet-10");
+    const otherOutputs = [{ outpoint: { transactionId: OUTPOINT_1, index: 0 }, amountSompi: 200_000_000n }];
+    expect(signCode({ networkId: "testnet-10", nodeUtxos: otherOutputs }, tn)).toBe("MOBILE_INPUT_NOT_ON_NETWORK");
+    expect(signCode({ networkId: "testnet-10", nodeUtxos: [] }, tn)).toBe("MOBILE_INPUT_NOT_ON_NETWORK");
+    const otherIndex = [{ outpoint: { transactionId: OUTPOINT_0, index: 1 }, amountSompi: 200_000_000n }];
+    expect(signCode({ networkId: "testnet-10", nodeUtxos: otherIndex }, tn)).toBe("MOBILE_INPUT_NOT_ON_NETWORK");
+    // control: the same plan signs when the caller's testnet node lists its input
+    expect(signCode({ networkId: "testnet-10", nodeUtxos: NODE }, tn)).toBeUndefined();
+  });
+
+  it("MA01-6 the node lists the outpoint with another amount, no amount or another script: MOBILE_INPUT_NOT_ON_NETWORK", () => {
+    expect(signCode({ networkId: "simnet", nodeUtxos: [{ ...NODE[0], amountSompi: 300_000_000n }] })).toBe("MOBILE_INPUT_NOT_ON_NETWORK");
+    expect(signCode({ networkId: "simnet", nodeUtxos: [{ outpoint: NODE[0]!.outpoint }] })).toBe("MOBILE_INPUT_NOT_ON_NETWORK");
+    const eve = account(EVE_KEY);
+    expect(signCode({ networkId: "simnet", nodeUtxos: [{ ...NODE[0], scriptPublicKey: eve.scriptPublicKey }] })).toBe(
+      "MOBILE_INPUT_NOT_ON_NETWORK"
+    );
+  });
+
+  it("MA01-7 the node lists the input as a covenant's UTXO: COVENANT_UTXO_NOT_PAYMENT_INPUT", () => {
+    expect(signCode({ networkId: "simnet", nodeUtxos: [{ ...NODE[0], utxoEntry: { covenantId: "cd".repeat(32) } }] })).toBe(
+      "COVENANT_UTXO_NOT_PAYMENT_INPUT"
+    );
+  });
+});
+
+// -----------------------------------------------------------------------------
 // FORENSIC 2026-11-27 · TX-10: the mobile RPC client broadcast with fail-open node checks and took an answer without a
 // transaction id as success. It now follows the main send path: what was not sent is SUBMIT_NOT_SENT, what may have been
 // is TX_SUBMISSION_OUTCOME_UNKNOWN, the node's refusal is TX_REJECTED, and success names the transaction computed here.
@@ -576,7 +664,13 @@ describe("FORENSIC TX-10 · MobileKaspaRpcClient.submitTransaction follows the m
       feeSompi: 50_000n,
       utxos: [{ outpoint: { transactionId: OUTPOINT_0, index: 0 }, amountSompi: 200_000_000n }]
     });
-    return mobile.signMobileTransaction({ plan: p, privateKeyHex: ALICE_KEY, scheme: "schnorr" });
+    return mobile.signMobileTransaction({
+      plan: p,
+      networkId: "simnet",
+      nodeUtxos: [{ outpoint: { transactionId: OUTPOINT_0, index: 0 }, amountSompi: 200_000_000n }],
+      privateKeyHex: ALICE_KEY,
+      scheme: "schnorr"
+    });
   };
   async function submitOn(node: ScriptedNode, tx: any, options: Record<string, unknown> = {}, requestTimeoutMs = 5_000) {
     const rpc = new mobile.MobileKaspaRpcClient(node.url, { expectedNetworkId: "simnet", WebSocketImpl: WebSocket as any, requestTimeoutMs });

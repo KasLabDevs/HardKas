@@ -2042,6 +2042,10 @@ hardkas chaos replay --run-seed 42">
 <td>Read the key from stdin (<code>--private-key &lt;hex&gt;</code> still works but is deprecated)</td>
 </tr>
 <tr>
+<td><code>--acknowledge-key-reuse</code></td>
+<td>Required (except with <code>--fixture</code>): confirms the key holds no mainnet funds. A key controls its mainnet address too, and a Kaspa signature names no network (<code>KEY_REUSE_ACK_REQUIRED</code>)</td>
+</tr>
+<tr>
 <td><code>--fixture &lt;name&gt;</code></td>
 <td>Import a built-in test key: default, alice, bob, carol, dave or erin (stored unencrypted)</td>
 </tr>

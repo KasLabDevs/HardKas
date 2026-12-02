@@ -7,6 +7,7 @@ import { aliasSimulatedNetwork, knownNetworks, resolveNewIntentTarget } from "./
 import { validateHardkasConfig } from "./schema.js";
 import type { LoadedHardkasConfig, HardkasConfig } from "./types.js";
 import { findHardkasConfigFile } from "./workspace-root.js";
+import { assertTrustedConfigFile } from "./trust.js";
 
 export interface LoadHardkasConfigOptions {
   cwd?: string;
@@ -28,6 +29,8 @@ export async function loadHardkasConfig(
     if (!fs.existsSync(absolutePath)) {
       throw new Error(`HardKAS config file not found at ${absolutePath}`);
     }
+    // MA-03: a named config is code too; the walk below checks the config it finds itself
+    assertTrustedConfigFile(absolutePath);
     return loadConfigFile(absolutePath, cwd);
   }
 

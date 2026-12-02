@@ -6,8 +6,8 @@ description: doctor, repair, inspect, rebuild, rotate and verify, the commands t
 # Operator Commands
 
 HardKAS fails loudly and recovers explicitly. The operator commands exist so that you never repair runtime state by
-hand. Each one acts on the invocation's workspace (the nearest `hardkas.config.*` at or above the current directory, or
-`--workspace <path>`), and each takes `--json`.
+hand. Each one acts on the invocation's workspace (the nearest `hardkas.config.*` at or above the current directory, up
+to the repository root or your home folder, or `--workspace <path>`), and each takes `--json`.
 
 ```bash
 hardkas doctor

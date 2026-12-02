@@ -5,6 +5,7 @@ import {
   assertMainnetTransactionsDisabled,
   buildP2pkSignatureScriptHex,
   computeKaspaTransactionIdV0,
+  covenantIdOfUtxo,
   decodeKaspaAddress,
   ecdsaCompressedPublicKey,
   isValidSecp256k1PrivateKeyHex,
@@ -196,10 +197,8 @@ function assertAddressMatchesNetwork(address: string, expectedNetworkId: string,
   }
 }
 
-function normalizeScriptPublicKey(
-  rawSpk: unknown,
-  fallbackAddress: string
-): { readonly version: number; readonly script: string } {
+/** A UTXO entry's script, as `{ version, script }` or the node's "<2-byte version hex><script hex>"; undefined if unreadable. */
+function parseScriptPublicKey(rawSpk: unknown): { readonly version: number; readonly script: string } | undefined {
   if (rawSpk && typeof rawSpk === "object") {
     const obj = rawSpk as { version?: unknown; script?: unknown; scriptPublicKey?: unknown };
     const hex = String(obj.script ?? obj.scriptPublicKey ?? "").toLowerCase();
@@ -210,7 +209,14 @@ function normalizeScriptPublicKey(
   if (typeof rawSpk === "string" && /^[0-9a-f]{8,}$/i.test(rawSpk)) {
     return { version: parseInt(rawSpk.slice(0, 4), 16), script: rawSpk.slice(4).toLowerCase() };
   }
-  return addressToScriptPublicKey(fallbackAddress);
+  return undefined;
+}
+
+function normalizeScriptPublicKey(
+  rawSpk: unknown,
+  fallbackAddress: string
+): { readonly version: number; readonly script: string } {
+  return parseScriptPublicKey(rawSpk) ?? addressToScriptPublicKey(fallbackAddress);
 }
 
 /**
@@ -491,6 +497,116 @@ function assertMobilePlanSignable(
   return { inputAmounts, outputs: signed };
 }
 
+/*
+ * MAINNET-PATH-AUDIT MA-01 (2026-12-02) · the A1 contract of the PSKT signer (audit 2026-11-13), on the mobile signer. A
+ * Kaspa signature does not commit to a network, and a key is the same key on every network (an HD phrase derives the same
+ * keys on all of them, coin type 111111): a plan is data anyone can edit, and one labelled "testnet-10" whose input is a
+ * mainnet UTXO of the signer's key passed every check, and the signature it produced was valid on mainnet. So, before
+ * anything is signed:
+ *  - the caller states ITS OWN network, never read from the plan (MOBILE_SIGNER_NETWORK_REQUIRED), and it must be the
+ *    plan's (MOBILE_NETWORK_MISMATCH); neither is mainnet;
+ *  - the caller passes what its node for that network lists at the signing address (`nodeUtxos`, e.g. the answer of
+ *    `MobileKaspaRpcClient.getUtxosByAddress`), and every input must be there with the plan's amount and script
+ *    (MOBILE_INPUT_NOT_ON_NETWORK), not as a covenant's UTXO (COVENANT_UTXO_NOT_PAYMENT_INPUT); no list leaves the inputs
+ *    unverified and nothing is signed (MOBILE_INPUTS_UNVERIFIED, fail closed).
+ */
+
+/** The caller's own network: required, the plan's, never mainnet. Pure: reads no key. */
+function assertMobileSignerNetwork(planNetworkId: unknown, callerNetworkId: unknown): string {
+  assertMainnetTransactionsDisabled("sign", [callerNetworkId], "mobile.signMobileTransaction (the caller's network)");
+  if (typeof callerNetworkId !== "string" || callerNetworkId.trim() === "") {
+    throw new HardkasError(
+      "MOBILE_SIGNER_NETWORK_REQUIRED",
+      "Refusing to sign: pass networkId, the network you sign for (your node's), never read from the plan. A signature " +
+        "does not commit to a network, and a plan is data anyone can edit. Nothing was signed."
+    );
+  }
+  const caller = callerNetworkId.trim();
+  if (typeof planNetworkId !== "string" || normalizeNet(planNetworkId) !== normalizeNet(caller)) {
+    throw new HardkasError(
+      "MOBILE_NETWORK_MISMATCH",
+      `Refusing to sign: this plan declares network '${String(planNetworkId)}', but the signer's network is '${caller}'. ` +
+        `Nothing was signed.`,
+      { metadata: { planNetworkId: String(planNetworkId), signerNetworkId: caller } }
+    );
+  }
+  return caller;
+}
+
+/** Every input of the plan, as the caller's node lists it at the signing address: unspent, same amount and script, no covenant. */
+function assertMobileInputsOnSignerNetwork(
+  plan: MobilePaymentPlan,
+  inputAmounts: readonly bigint[],
+  networkId: string,
+  nodeUtxos: unknown
+): void {
+  if (!Array.isArray(nodeUtxos)) {
+    throw new HardkasError(
+      "MOBILE_INPUTS_UNVERIFIED",
+      `Refusing to sign: pass nodeUtxos, what your node of ${networkId} lists at the signing address (getUtxosByAddress). ` +
+        `A payment is signed only when the signer's own node lists every input it spends: a signature does not commit to ` +
+        `a network, so an input of another network, mainnet included, would be signed for that network. Nothing was signed.`,
+      { metadata: { networkId } }
+    );
+  }
+  const listed = new Map<string, any>();
+  for (const entry of nodeUtxos as ReadonlyArray<any>) {
+    const outpoint = entry?.outpoint ?? entry?.previousOutpoint;
+    const index = Number(outpoint?.index);
+    if (typeof outpoint?.transactionId === "string" && Number.isSafeInteger(index)) {
+      listed.set(`${outpoint.transactionId.toLowerCase()}:${index}`, entry);
+    }
+  }
+  const missing: string[] = [];
+  const differs: string[] = [];
+  const covenant: string[] = [];
+  plan.inputs.forEach((inp, i) => {
+    const key = `${String(inp?.outpoint?.transactionId).toLowerCase()}:${Number(inp?.outpoint?.index)}`;
+    const label = `input ${i} (${key})`;
+    const found = listed.get(key);
+    if (found === undefined) {
+      missing.push(label);
+      return;
+    }
+    if (covenantIdOfUtxo(found) !== undefined) {
+      covenant.push(label);
+      return;
+    }
+    const rawAmount = found.amountSompi ?? found.amount ?? found.utxoEntry?.amount;
+    const nodeAmount = typeof rawAmount === "bigint" || /^\d+$/.test(String(rawAmount ?? "")) ? BigInt(String(rawAmount)) : undefined;
+    if (nodeAmount !== inputAmounts[i]) {
+      differs.push(`${label}: the node lists ${nodeAmount ?? "no amount"} sompi, the plan ${inputAmounts[i]}`);
+      return;
+    }
+    const nodeScript = parseScriptPublicKey(found.scriptPublicKey ?? found.utxoEntry?.scriptPublicKey);
+    const planScript = parseScriptPublicKey(inp?.scriptPublicKey);
+    if (nodeScript !== undefined && (planScript === undefined || nodeScript.version !== planScript.version || nodeScript.script !== planScript.script)) {
+      differs.push(`${label}: the node lists another script`);
+    }
+  });
+  if (covenant.length > 0) {
+    throw new HardkasError(
+      "COVENANT_UTXO_NOT_PAYMENT_INPUT",
+      `Refusing to sign: the node of ${networkId} lists ${covenant.join(", ")} as a covenant's UTXO; the mobile signer ` +
+        `signs payments only. Nothing was signed.`,
+      { metadata: { networkId, inputs: covenant } }
+    );
+  }
+  if (missing.length > 0 || differs.length > 0) {
+    const parts = [
+      ...(missing.length > 0 ? [`it does not list ${missing.join(", ")} as unspent`] : []),
+      ...differs
+    ];
+    throw new HardkasError(
+      "MOBILE_INPUT_NOT_ON_NETWORK",
+      `Refusing to sign: the node of ${networkId} does not back this plan's inputs (${parts.join("; ")}). An input may be ` +
+        `spent, not accepted yet, or an output of another network (mainnet included); a signature would be valid wherever ` +
+        `it exists. Nothing was signed.`,
+      { metadata: { networkId, missing, differs } }
+    );
+  }
+}
+
 /**
  * Pure-JS v0 transaction signer (Schnorr or ECDSA) producing the signed transaction and its exact `tx.id`.
  * Never requires WASM and blocks mainnet with `MAINNET_SIGNING_DISABLED`.
@@ -498,9 +614,17 @@ function assertMobilePlanSignable(
  * FORENSIC 2026-11-27 · TX-09: the plan is checked first (`assertMobilePlanSignable`), and the signature is SIGHASH_ALL
  * only: NONE, SINGLE and ANYONECANPAY let someone else change the outputs or add inputs after the signature, so any
  * other `hashType` is refused (MOBILE_SIGHASH_TYPE_UNSUPPORTED).
+ *
+ * MAINNET-PATH-AUDIT MA-01 (2026-12-02), a breaking change: `networkId` (the caller's own network, the plan's) and
+ * `nodeUtxos` (what the caller's node of that network lists at the signing address) are required, and every input must
+ * be listed there; see the contract above `assertMobileSignerNetwork`.
  */
 export function signMobileTransaction(input: {
   readonly plan: MobilePaymentPlan;
+  /** The network you sign for, your node's; never read from the plan, and it must be the plan's. Required. */
+  readonly networkId?: string;
+  /** What your node of `networkId` lists at the signing address (`getUtxosByAddress`). Every input must be there. Required. */
+  readonly nodeUtxos?: ReadonlyArray<unknown>;
   readonly privateKeyHex?: string;
   readonly privateKeyBytes?: Uint8Array;
   readonly scheme?: MobileSignatureScheme;
@@ -522,6 +646,8 @@ export function signMobileTransaction(input: {
     );
   }
   const hashType = SIGHASH_ALL;
+  // MA-01: the caller's own network, before the key is read
+  const signerNetwork = assertMobileSignerNetwork(plan?.networkId, input.networkId);
 
   const scheme: MobileSignatureScheme = input.scheme ?? "schnorr";
   const privHex =
@@ -544,6 +670,8 @@ export function signMobileTransaction(input: {
     maxFeeSompi: input.maxFeeSompi,
     expectedChangeAddress: input.expectedChangeAddress
   });
+  // MA-01: every input as the caller's node lists it, before anything is signed
+  assertMobileInputsOnSignerNetwork(plan, checked.inputAmounts, signerNetwork, input.nodeUtxos);
   const outputs = checked.outputs.map((o) => ({ value: o.value, scriptPublicKey: { ...o.scriptPublicKey } }));
 
   const sighashTx: KaspaSighashTransaction = {

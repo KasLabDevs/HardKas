@@ -13,7 +13,7 @@ import { runTxFlow } from "../runners/tx-flow.js";
 import { runTxReceipt } from "../runners/tx-receipt-runner.js";
 import { HardkasSchemas } from "@hardkas/artifacts";
 import { invocationWorkspace, invocationWorkspaceRoot } from "../workspace-root.js";
-import { TX_SEND_CONFIRMATION_REQUIRED, broadcastYesHelp, declineUnconfirmedBroadcast } from "../broadcast-confirmation.js";
+import { TX_SEND_CONFIRMATION_REQUIRED, broadcastYesHelp, declaredNetworkName, declineUnconfirmedBroadcast, sendConfirmationExempt } from "../broadcast-confirmation.js";
 
 /**
  * Wave 2(e) · AUX-11 — `tx send` ends in exactly one of three unambiguous outcomes:
@@ -909,11 +909,9 @@ export function registerTxCommands(program: Command) {
               "tx send"
             );
 
-            if (
-              !options.yes &&
-              signedArtifact.networkId !== "simulated" &&
-              signedArtifact.networkId !== "simnet"
-            ) {
+            // FINDINGS-CHECK 2026-12-02: exempt from --yes by what the artifact's network (and a --network given) DECLARES
+            // in the config, as every other broadcasting command decides it; it was the artifact's name alone
+            if (!options.yes && !sendConfirmationExempt(loaded.config, [signedArtifact.networkId, options.network])) {
               await declineUnconfirmedSend({
                 json: options.json,
                 network: String(signedArtifact.networkId),
@@ -1152,21 +1150,30 @@ export function registerTxCommands(program: Command) {
             // the simulator or a local simnet. Once it is satisfied the flow is told so
             // (`yes`); otherwise the flow's own guard blocks its send step and this command
             // would have nothing to report as a broadcast.
-            const confirmationExempt =
-              options.network === "simulated" || options.network === "simnet";
-            const effectiveNet = options.network ?? loaded.config.defaultNetwork;
+            // FINDINGS-CHECK 2026-12-02: the networks this send names are resolved as the flow resolves them — --network,
+            // the network of --target, else the workspace's own — and each as its config entry DECLARES it (an alias is the
+            // network it declares). The mainnet checks and the confirmation used to look at --network (else
+            // defaultNetwork) by name only: `--network simnet` skipped --yes even when the config's "simnet" entry declares
+            // testnet-10, or when --target names a public network. Exempt still needs --network (shortcut mode, as before).
+            const { namedNetworks, targetNetworkOf, workspaceNetworkOf } = await import("../mainnet-guard.js");
+            const targetNet = targetNetworkOf(loaded.config, options.target);
+            const identities = namedNetworks(loaded.config, [options.network, targetNet], true);
+            const confirmationExempt = options.network !== undefined && sendConfirmationExempt(loaded.config, [options.network, targetNet]);
             const { assertMainnetTransactionsDisabled, assertMainnetInteractiveConfirmation } = await import("@hardkas/core");
-            assertMainnetTransactionsDisabled("broadcast", [effectiveNet], "tx send");
+            assertMainnetTransactionsDisabled("broadcast", identities, "tx send");
             assertMainnetInteractiveConfirmation(
-              [effectiveNet],
+              identities,
               { yes: options.yes, isTTY: Boolean(process.stdin.isTTY) },
               "tx send"
             );
             if (!options.yes && !confirmationExempt) {
+              const shown = options.network ?? targetNet ?? workspaceNetworkOf(loaded.config);
               await declineUnconfirmedSend({
                 json: options.json,
-                network: String(options.network ?? loaded.config.defaultNetwork ?? "unknown"),
-                retry: `hardkas tx send --from ${options.from} --to ${options.to} --amount ${options.amount}${options.network ? ` --network ${options.network}` : ""} --yes`
+                network: shown !== undefined ? declaredNetworkName(loaded.config, shown) : "unknown",
+                retry:
+                  `hardkas tx send --from ${options.from} --to ${options.to} --amount ${options.amount}` +
+                  `${options.network ? ` --network ${options.network}` : ""}${options.target ? ` --target ${options.target}` : ""} --yes`
               });
             }
 

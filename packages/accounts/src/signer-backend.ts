@@ -1,7 +1,7 @@
 import path from "node:path";
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
-import { loadManagedKaspaWasmSync } from "@hardkas/core";
+import { getPortableKaspaWasm, loadManagedKaspaWasmSync } from "@hardkas/core";
 
 export interface KaspaSigningBackendStatus {
   available: boolean;
@@ -11,6 +11,16 @@ export interface KaspaSigningBackendStatus {
   capabilities: {
     transactionV1Signing: boolean;
   };
+  /**
+   * Present when a kaspa-wasm was registered in this process through `registerPortableKaspaWasm()` (the browser/mobile
+   * hook). It is not verified against the pin and, in Node, HardKAS never plans or signs with it: the fields above
+   * describe the pinned SDK (MAINNET-PATH-AUDIT 2026-12-02 MA-02).
+   */
+  registeredKaspaWasm?: { status: "registered, unverified"; usedForSigning: false };
+}
+
+function registeredKaspaWasmStatus(): Pick<KaspaSigningBackendStatus, "registeredKaspaWasm"> {
+  return getPortableKaspaWasm() ? { registeredKaspaWasm: { status: "registered, unverified", usedForSigning: false } } : {};
 }
 
 export interface WasmProviderConfig {
@@ -102,7 +112,8 @@ export async function getKaspaSigningBackendStatus(config?: WasmProviderConfig):
       available: true,
       name: "Kaspa WASM SDK",
       version: typeof sdk.version === "function" ? String(sdk.version()) : "unknown",
-      capabilities: detectCapabilities(sdk)
+      capabilities: detectCapabilities(sdk),
+      ...registeredKaspaWasmStatus()
     };
   } catch (error: any) {
     if (error.code === "WASM_RELEASE_ASSET_NOT_FOUND" || error.code === "WASM_TOOLCHAIN_INTEGRITY_FAILED") {
@@ -112,7 +123,8 @@ export async function getKaspaSigningBackendStatus(config?: WasmProviderConfig):
       available: false,
       name: "None",
       error: error instanceof Error ? error.message : String(error),
-      capabilities: { transactionV1Signing: false }
+      capabilities: { transactionV1Signing: false },
+      ...registeredKaspaWasmStatus()
     };
   }
 }

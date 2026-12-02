@@ -333,7 +333,7 @@ const llmsTxt = `# HardKAS
 - Omit \`--url\` if using the default HardKAS localnet (\`ws://127.0.0.1:18210\`). \`--wait\` waits until \`CONFIRMED\` on the same node (default \`--wait-timeout 60\`; on timeout it exits \`1\` with \`code: TX_SEND_WAIT_FAILED\` and \`outcome: submitted\`).
 \`\`\`bash
 export HARDKAS_PASSWORD='choose-a-simnet-password'
-hardkas accounts real import --name payer --address <kaspasim:sender> --network simnet --private-key-env PK --password-env HARDKAS_PASSWORD && \\
+hardkas accounts real import --name payer --address <kaspasim:sender> --network simnet --private-key-env PK --password-env HARDKAS_PASSWORD --acknowledge-key-reuse && \\
 hardkas tx send --from payer --to <kaspasim:recipient> --amount 10 --network simnet --url ws://<host>:18210 --password-env HARDKAS_PASSWORD --yes --wait --json
 \`\`\`
 

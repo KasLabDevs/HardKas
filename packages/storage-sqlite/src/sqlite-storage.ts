@@ -69,6 +69,17 @@ export class SqliteStorage {
                 this.db.prepare(`INSERT INTO schema_migrations (version, name) VALUES (?, ?)`).run(2, '002_initial_invoices');
             });
         }
+
+        // External finding #1 (2-dic): 002 kept only the whole-KAS amount (it truncates) and none of what PaymentToolkit
+        // adds once an invoice is paid. Rows written before have NULL in both: their exact amount is unknown.
+        const row3 = this.db.prepare(`SELECT version FROM schema_migrations WHERE version = 3`).get();
+        if (!row3) {
+            this.transaction(() => {
+                this.db.exec(`ALTER TABLE invoices ADD COLUMN amount_sompi TEXT`);
+                this.db.exec(`ALTER TABLE invoices ADD COLUMN payment_details TEXT`);
+                this.db.prepare(`INSERT INTO schema_migrations (version, name) VALUES (?, ?)`).run(3, '003_invoice_amount_sompi_payment_details');
+            });
+        }
     }
 
     public transaction<T>(fn: () => T): T {

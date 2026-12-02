@@ -123,13 +123,13 @@ describe("ECDSA spends · accounts real generate|import --ecdsa", () => {
   it("import --ecdsa: the key's ECDSA address is imported; its Schnorr address with --ecdsa, or its ECDSA address without, is ACCOUNT_KEY_SCHEME_MISMATCH", () => {
     const key = "7a".repeat(32);
     const env = { HK_CLI_KEY: key, HK_CLI_PW: PW };
-    const bad1 = hk("imp-ecdsa-on-schnorr", ["accounts", "real", "import", "--name", "s1", "--address", addr(key), "--ecdsa", "--private-key-env", "HK_CLI_KEY", "--password-env", "HK_CLI_PW", "--json"], env);
+    const bad1 = hk("imp-ecdsa-on-schnorr", ["accounts", "real", "import", "--name", "s1", "--address", addr(key), "--ecdsa", "--private-key-env", "HK_CLI_KEY", "--password-env", "HK_CLI_PW", "--acknowledge-key-reuse", "--json"], env);
     expect(bad1.status, bad1.brief).not.toBe(0);
     expect(bad1.out, bad1.brief).toMatch(/ACCOUNT_KEY_SCHEME_MISMATCH/);
-    const bad2 = hk("imp-ecdsa-no-flag", ["accounts", "real", "import", "--name", "e0", "--address", addr(key, true), "--private-key-env", "HK_CLI_KEY", "--password-env", "HK_CLI_PW", "--json"], env);
+    const bad2 = hk("imp-ecdsa-no-flag", ["accounts", "real", "import", "--name", "e0", "--address", addr(key, true), "--private-key-env", "HK_CLI_KEY", "--password-env", "HK_CLI_PW", "--acknowledge-key-reuse", "--json"], env);
     expect(bad2.status, bad2.brief).not.toBe(0);
     expect(bad2.out, bad2.brief).toMatch(/ACCOUNT_KEY_SCHEME_MISMATCH/);
-    const ok = hk("imp-ecdsa", ["accounts", "real", "import", "--name", "e1", "--address", addr(key, true), "--ecdsa", "--private-key-env", "HK_CLI_KEY", "--password-env", "HK_CLI_PW", "--json"], env);
+    const ok = hk("imp-ecdsa", ["accounts", "real", "import", "--name", "e1", "--address", addr(key, true), "--ecdsa", "--private-key-env", "HK_CLI_KEY", "--password-env", "HK_CLI_PW", "--acknowledge-key-reuse", "--json"], env);
     expect(ok.status, ok.brief).toBe(0);
     const store = JSON.parse(fs.readFileSync(path.join(ws, ".hardkas", "accounts.real.json"), "utf8"));
     expect(store.accounts.find((a: any) => a.name === "e1")).toMatchObject({ address: addr(key, true), keyScheme: "ecdsa" });

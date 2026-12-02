@@ -5,6 +5,7 @@ import { runAccountsRealInit } from "../runners/accounts-real-init-runner.js";
 import { runAccountsRealGenerate } from "../runners/accounts-real-generate-runner.js";
 import { runAccountsBalance } from "../runners/accounts-balance-runner.js";
 import { runAccountsFund, parseFundAmount } from "../runners/accounts-fund-runner.js";
+import { KEY_REUSE_ACK_HELP } from "../key-reuse.js";
 
 /** ECDSA spends · the key-scheme options of `accounts real generate|import`. */
 export const ACCOUNT_ECDSA_GENERATE_HELP =
@@ -130,6 +131,7 @@ export function registerAccountsCommands(program: Command) {
     )
     .option("--fixture <name>", "Import deterministic fixture test account")
     .option("--ecdsa", ACCOUNT_ECDSA_IMPORT_HELP, false)
+    .option("--acknowledge-key-reuse", `${KEY_REUSE_ACK_HELP}. Not needed with --fixture`, false)
     .option("--yes", "Skip confirmation for unsafe operations", false)
     .option("--wait-lock", "Wait for workspace lock if held", false)
     .option("--lock-timeout <ms>", "Lock wait timeout in ms", "30000")

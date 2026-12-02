@@ -7,7 +7,7 @@ import { calculateContentHash, CURRENT_HASH_VERSION, expectedScriptPublicKeyHex,
 import { loadManagedKaspaWasmSync } from "@hardkas/core";
 import { Hardkas } from "../src/index.js";
 import { authoredPlansDir, isAuthoredPlan } from "../src/plan-authorship.js";
-import { refusePlanForeignChange, refusePlanHeaderMismatch } from "../src/tx.js";
+import { refuseForeignPlan, refusePlanForeignChange, refusePlanHeaderMismatch } from "../src/tx.js";
 import { withClientUrl } from "./helpers/rpc-instance.js";
 
 // FORENSIC 2026-11-27 · TX-01 / TX-02 / SEC-01. A plan's contentHash is unkeyed: a plan edited and re-sealed verifies.
@@ -114,6 +114,31 @@ describe("FORENSIC-PLAN-TAMPER-1 · simulator", () => {
     }
     expect(() => refusePlanHeaderMismatch(plan)).not.toThrow();
   });
+
+  // FINDINGS-CHECK 2026-12-02 (P0): `networkProfile` was both the plan's network and an artifact reference
+  it("FPT-14 networkProfile is an artifact reference only: the plan stays on this instance's network and records the profile", async () => {
+    const profile: any = {
+      schema: "hardkas.networkProfile.v1",
+      hardkasVersion: "1.0.1",
+      version: "1.0.0-alpha",
+      hashVersion: CURRENT_HASH_VERSION,
+      networkId: "simnet",
+      mode: "simulator",
+      createdAt: new Date().toISOString(),
+      networkProfileId: "fpt14-profile",
+      layer: "L1",
+      capabilities: { utxo: true }
+    };
+    profile.contentHash = calculateContentHash(profile, CURRENT_HASH_VERSION);
+    const { contentHash } = await hk.artifacts.write(profile);
+    const withProfile: any = await hk.tx.plan({ from: "alice", to: "bob", amount: 5, networkProfile: contentHash });
+    expect(withProfile.networkId).toBe(plan.networkId);
+    expect(withProfile.mode).toBe("simulator");
+    expect(withProfile.networkProfileRef).toBe(contentHash);
+    // a network name is not a reference (it planned for that network before): refused, nothing planned for testnet-10
+    const named = await codeOf(hk.tx.plan({ from: "alice", to: "bob", amount: 5, networkProfile: "testnet-10" }));
+    expect(named).not.toBe("OK");
+  });
 });
 
 describe("FORENSIC-PLAN-TAMPER-1 · real signing path (kaspa-wasm, simnet, stand-in node)", () => {
@@ -213,5 +238,36 @@ describe("FORENSIC-PLAN-TAMPER-1 · real signing path (kaspa-wasm, simnet, stand
     // a plan object with no identity at all (TX-03) cannot be one this user made either
     const { contentHash: _c, ...unidentified } = plan;
     expect(await codeOf(sdk.tx.sign(unidentified, payer))).toBe("TX_PLAN_NOT_AUTHORED");
+  });
+
+  // FINDINGS-CHECK 2026-12-02 (P0): `mode: "simulator"` written into a node plan and re-sealed skipped the change,
+  // authorship and covenant checks, also before an external signer that signs for real.
+  it("FPT-11 a node plan re-sealed as the simulator's is refused (TX_PLAN_MODE_MISMATCH), and an external signer is never asked", async () => {
+    const evil = reseal({ ...plan, mode: "simulator", change: { ...plan.change, address: ATTACKER } });
+    expect(await codeOf(sdk.tx.sign(evil, payer))).toBe("TX_PLAN_MODE_MISMATCH");
+    let asked = 0;
+    (sdk as any).signer = { signTransaction: async () => { asked++; throw new Error("the external signer was asked"); } };
+    expect(await codeOf(sdk.tx.sign(evil))).toBe("TX_PLAN_MODE_MISMATCH");
+    expect(await codeOf(sdk.tx.sign(reseal({ ...plan, mode: "simulator" })))).toBe("TX_PLAN_MODE_MISMATCH");
+    expect(asked).toBe(0);
+  });
+
+  it("FPT-12 the change and authorship rules take the signing instance's mode, never the plan's", async () => {
+    const toAttacker = { ...plan, mode: "simulator", from: { ...plan.from, address: ATTACKER }, change: { ...plan.change, address: ATTACKER } };
+    // on a node instance (simulated = false) the simulator's from-is-payer exception does not apply
+    await expect(refusePlanForeignChange(toAttacker, undefined, undefined, false)).rejects.toMatchObject({ code: "TX_CHANGE_NOT_PAYER" });
+    await expect(refusePlanForeignChange(toAttacker, undefined, undefined)).rejects.toMatchObject({ code: "TX_CHANGE_NOT_PAYER" });
+    expect(() => refuseForeignPlan(reseal({ ...plan, mode: "simulator" }), undefined)).toThrow(expect.objectContaining({ code: "TX_PLAN_NOT_AUTHORED" }));
+    expect(() => refuseForeignPlan(reseal({ ...plan, mode: "simulator" }), undefined, true)).not.toThrow();
+  });
+
+  // FINDINGS-CHECK 2026-12-02 (P0): `{ threshold }`, `{ append, plan }` and `{}` were taken as the signing ACCOUNT
+  it("FPT-13 options without an account ({}, { threshold }, { append: false }) are options: the same outcome as no options at all", async () => {
+    const outcome = (p: Promise<unknown>) => p.then(() => "OK", (e: any) => `${e?.code ?? ""}:${String(e?.message ?? e)}`);
+    const none = await outcome(sdk.tx.sign(plan));
+    for (const options of [{}, { threshold: 1 }, { append: false }]) {
+      expect(await outcome(sdk.tx.sign(plan, options as any)), JSON.stringify(options)).toBe(none);
+    }
+    expect(await codeOf(sdk.tx.sign(plan, { threshold: 1, account: payer } as any))).toBe("OK");
   });
 });

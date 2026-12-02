@@ -7,7 +7,7 @@ import { handleError, UI } from "../ui.js";
 import { loadHardkasConfig } from "@hardkas/config";
 import { execa } from "execa";
 import { HARDKAS_VERSION } from "@hardkas/artifacts";
-import { HardkasSchemas, eventLedgerPath, legacyEventLedgerPath } from "@hardkas/core";
+import { HardkasSchemas, eventLedgerPath, legacyEventLedgerPath, workspaceLockFiles } from "@hardkas/core";
 import readline from "node:readline";
 import fsSync from "node:fs";
 import { invocationWorkspaceRoot } from "../workspace-root.js";
@@ -307,10 +307,10 @@ export async function runDoctorChecks(
       });
     }
 
-    // Locks
+    // Locks · FOLLOWUP-CHECK 2026-12-02 (4f): the workspace locks are in .hardkas/locks (this looked at .hardkas/*.lock
+    // only, where just the keystore and query-store rebuild locks live), each judged by its process
     try {
-      const files = await fs.readdir(hardkasDir);
-      const locks = files.filter((f) => f.endsWith(".lock"));
+      const locks = workspaceLockFiles(root);
       if (locks.length === 0) {
         addCheck({
           name: "Workspace locks",
@@ -325,8 +325,12 @@ export async function runDoctorChecks(
           category: "persistence",
           code: "LOCKS_FOUND",
           status: "warn",
-          message: `${locks.length} lock(s) found`,
-          suggestion: "Use 'hardkas lock doctor' to diagnose if they are stale."
+          message: `${locks.length} lock(s) found: ${(["held", "stale", "remote", "unreadable"] as const)
+            .map((s) => [s, locks.filter((l) => l.state === s).length] as const)
+            .filter(([, n]) => n > 0)
+            .map(([s, n]) => `${n} ${s === "held" ? "held by a running process" : s === "remote" ? "from another host" : s}`)
+            .join(", ")}`,
+          suggestion: "Use 'hardkas lock doctor' to diagnose them; 'hardkas repair --force' clears only the stale ones (their process gone on this host)."
         });
       }
     } catch {

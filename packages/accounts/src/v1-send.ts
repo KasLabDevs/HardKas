@@ -77,11 +77,68 @@ const num = (v: unknown, fallback = 0): bigint => {
 
 export type SignedV1PlanCheck = { ok: true; signatureScripts: string[] } | { ok: false; code: "SIGNED_PLAN_MISMATCH"; reason: string };
 
+/** "<2-byte big-endian version><script>" hex, the node's JSON form of a script public key (kaspa-rpc `scriptPublicKeyToHex`). */
+function scriptPublicKeyHexOf(spk: unknown): string {
+  if (typeof spk === "string") return spk;
+  if (!spk || typeof spk !== "object") return "";
+  const s = spk as { version?: unknown; script?: unknown; scriptPublicKey?: unknown };
+  return Number(s.version ?? 0).toString(16).padStart(4, "0") + String(s.script ?? s.scriptPublicKey ?? "");
+}
+
 /**
- * Is the signed transaction the v1 transaction the plan describes? Field by field first (each difference named), then
- * as a whole: the plan's transaction, built as the engine builds it, must have `signedTxId` (the official id of the
- * signed payload). Neither the id nor the v1 sighash covers the compute budgets or the storage mass, which are compared
- * here one by one.
+ * FINDINGS-CHECK 2026-12-02 (P0) · the official id of the signed payload ITSELF: the conversion every HardKAS client
+ * applies before sending (kaspa-rpc `toOfficialTransaction`, mirrored here because @hardkas/accounts does not depend on
+ * kaspa-rpc), then kaspa-wasm's own `Transaction.id`. Throws when it cannot be computed, and on a payload carrying two
+ * different storage mass commitments (the node refuses one).
+ */
+function payloadTxIdOf(k: any, tx: any): string {
+  const current = tx.storageMass ?? tx.storage_mass;
+  const legacy = tx.mass;
+  if (current !== undefined && legacy !== undefined && BigInt(current) !== BigInt(legacy)) {
+    throw new Error(`it carries storageMass ${String(current)} and legacy mass ${String(legacy)}`);
+  }
+  const storageMass = current ?? legacy;
+  if (storageMass === undefined || storageMass === null) throw new Error("it carries no storage mass commitment");
+  const version = Number(tx.version ?? 0);
+  const official = {
+    version,
+    inputs: (tx.inputs as any[]).map((i) => {
+      const po = i.previousOutpoint ?? i.previous_outpoint ?? {};
+      const computeBudget = i.computeBudget ?? i.compute_budget;
+      return {
+        previousOutpoint: { transactionId: String(po.transactionId ?? po.transaction_id), index: Number(po.index) },
+        signatureScript: String(i.signatureScript ?? i.signature_script ?? ""),
+        sequence: BigInt(i.sequence ?? 0),
+        sigOpCount: Number(i.sigOpCount ?? i.sig_op_count ?? (version >= 1 ? 0 : 1)),
+        ...(computeBudget !== undefined ? { computeBudget: Number(computeBudget) } : {})
+      };
+    }),
+    outputs: (tx.outputs as any[]).map((o) => ({
+      value: BigInt(o.value ?? o.amount),
+      scriptPublicKey: scriptPublicKeyHexOf(o.scriptPublicKey ?? o.script_public_key),
+      ...(o.covenant
+        ? { covenant: { authorizingInput: Number(o.covenant.authorizingInput ?? o.covenant.authorizing_input), covenantId: String(o.covenant.covenantId ?? o.covenant.covenant_id) } }
+        : {})
+    })),
+    lockTime: BigInt(tx.lockTime ?? tx.lock_time ?? 0),
+    subnetworkId: String(tx.subnetworkId ?? tx.subnetwork_id ?? SUBNETWORK_NATIVE),
+    gas: BigInt(tx.gas ?? 0),
+    payload: String(tx.payload ?? ""),
+    storageMass: BigInt(storageMass)
+  };
+  const id = String(new k.Transaction(official).id).toLowerCase();
+  if (!HEX64.test(id)) throw new Error("kaspa-wasm returned no transaction id");
+  return id;
+}
+
+/**
+ * Is the signed transaction the v1 transaction the plan describes? Field by field first (each difference named): the
+ * inputs, the outputs (amount, script and binding of each), the storage mass and the rest. Then as a whole
+ * (FINDINGS-CHECK 2026-12-02 · P0): the id of the signed payload, recomputed here from the payload itself, must be the id
+ * of the plan's transaction (built as the engine builds it), and `signedTxId` (the id the signed artifact declares) must
+ * be that id. The check used to trust `signedTxId` as the payload's id and compared no output amount or script itself,
+ * so a caller handing in the plan's id passed a payload paying anything. Neither the id nor the v1 sighash covers the
+ * storage mass, which is compared on its own.
  */
 export function checkSignedV1AgainstPlan(rawTransaction: unknown, plan: Record<string, any>, signedTxId: string): SignedV1PlanCheck {
   const mismatch = (reason: string): SignedV1PlanCheck => ({ ok: false, code: "SIGNED_PLAN_MISMATCH", reason });
@@ -109,6 +166,31 @@ export function checkSignedV1AgainstPlan(rawTransaction: unknown, plan: Record<s
     signatureScripts.push(script);
   }
   if (tx.outputs.length !== outputs.length) return mismatch(`the signed transaction has ${tx.outputs.length} output(s), the plan ${outputs.length}`);
+  let k: any;
+  try {
+    k = loadManagedKaspaWasmSync();
+  } catch (e) {
+    return mismatch(`the transaction the plan describes cannot be built (${e instanceof Error ? e.message : String(e)})`);
+  }
+  // FINDINGS-CHECK 2026-12-02 (P0) · each output's amount and script, compared here (they were left to the id alone)
+  for (const [oi, o] of outputs.entries()) {
+    const s = tx.outputs[oi] ?? {};
+    let amount: bigint;
+    try {
+      amount = BigInt(s.value ?? s.amount);
+    } catch {
+      return mismatch(`output ${oi} of the signed transaction carries no integer amount`);
+    }
+    if (amount !== BigInt(o.amountSompi)) return mismatch(`output ${oi} pays ${amount} sompi in the signed transaction, ${o.amountSompi} in the plan`);
+    let plannedScript: string;
+    try {
+      plannedScript = scriptPublicKeyHexOf(k.payToAddressScript(new k.Address(String(o.address)))).toLowerCase();
+    } catch (e) {
+      return mismatch(`output ${oi}: the plan's address ${String(o.address)} has no script (${e instanceof Error ? e.message : String(e)})`);
+    }
+    const script = scriptPublicKeyHexOf(s.scriptPublicKey ?? s.script_public_key).toLowerCase();
+    if (script !== plannedScript) return mismatch(`output ${oi} pays script ${script || "(none)"} in the signed transaction; the plan pays ${String(o.address)} (${plannedScript})`);
+  }
   const groupOf = new Map<number, any>();
   for (const g of (plan.genesisCovenantGroups ?? []) as any[]) for (const oi of g.outputs as number[]) groupOf.set(oi, g);
   for (const [oi, o] of outputs.entries()) {
@@ -147,12 +229,21 @@ export function checkSignedV1AgainstPlan(rawTransaction: unknown, plan: Record<s
   if (subnetwork !== SUBNETWORK_NATIVE) return mismatch(`the signed transaction is for subnetwork ${subnetwork}; the plan's transactions are native`);
   let plannedId: string;
   try {
-    plannedId = String(buildV1WasmTransaction(loadManagedKaspaWasmSync(), plan).id).toLowerCase();
+    plannedId = String(buildV1WasmTransaction(k, plan).id).toLowerCase();
   } catch (e) {
     return mismatch(`the transaction the plan describes cannot be built (${e instanceof Error ? e.message : String(e)})`);
   }
+  let payloadId: string;
+  try {
+    payloadId = payloadTxIdOf(k, tx);
+  } catch (e) {
+    return mismatch(`the id of the signed payload cannot be computed (${e instanceof Error ? e.message : String(e)})`);
+  }
+  if (payloadId !== plannedId) {
+    return mismatch(`the plan describes transaction ${plannedId}, the signed payload is transaction ${payloadId} (an amount, a script or a genesis covenant id differs)`);
+  }
   if (!HEX64.test(String(signedTxId)) || plannedId !== String(signedTxId).toLowerCase()) {
-    return mismatch(`the plan describes transaction ${plannedId}, the signed payload is transaction ${String(signedTxId)} (an amount, a script or a genesis covenant id differs)`);
+    return mismatch(`the plan describes transaction ${plannedId}, and so does the signed payload; the signed artifact declares transaction ${String(signedTxId)}`);
   }
   return { ok: true, signatureScripts };
 }

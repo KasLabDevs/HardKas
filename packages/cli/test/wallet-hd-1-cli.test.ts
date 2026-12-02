@@ -151,13 +151,18 @@ describe("WALLET-HD-1 · CLI · create, list, address, reveal, import, change-pa
     const ws2 = workspace("b");
     const conflict = await cli(["wallet", "hd", "import", "--name", "r", "--mnemonic-stdin", "--password-stdin", "--json"], ws2, {}, "x\n");
     expect(failCode(conflict), brief(conflict)).toBe("HD_WALLET_STDIN_CONFLICT");
-    const missing = await cli(["wallet", "hd", "import", "--name", "r", "--password-env", "HK_HD_PW", "--json"], ws2);
+    // MA-01 (2026-12-02): the phrase derives the same keys on mainnet; without the acknowledgement nothing is read or written
+    const noAck = await cli(["wallet", "hd", "import", "--name", "r", "--mnemonic-env", "HK_HD_PHRASE", "--password-env", "HK_HD_PW", "--json"], ws2, { HK_HD_PHRASE: phrase });
+    expect(failCode(noAck), brief(noAck)).toBe("KEY_REUSE_ACK_REQUIRED");
+    expect(noAck.exit).toBe(2);
+    expect(walletFiles(ws2)).toEqual([]);
+    const missing = await cli(["wallet", "hd", "import", "--name", "r", "--password-env", "HK_HD_PW", "--acknowledge-key-reuse", "--json"], ws2);
     expect(failCode(missing), brief(missing)).toBe("HD_WALLET_MNEMONIC_REQUIRED");
-    const imp = await cli(["wallet", "hd", "import", "--name", "recovered", "--mnemonic-env", "HK_HD_PHRASE", "--password-env", "HK_HD_PW", "--json"], ws2, { HK_HD_PHRASE: phrase });
+    const imp = await cli(["wallet", "hd", "import", "--name", "recovered", "--mnemonic-env", "HK_HD_PHRASE", "--password-env", "HK_HD_PW", "--acknowledge-key-reuse", "--json"], ws2, { HK_HD_PHRASE: phrase });
     expect(imp.exit, "import exit").toBe(0);
     expect(ok(imp).firstReceiveAddress === w.firstReceiveAddress).toBe(true);
     expect(ok(imp).accounts[0].xpub === w.accounts[0].xpub).toBe(true);
-    const bad = await cli(["wallet", "hd", "import", "--name", "bad", "--mnemonic-env", "HK_HD_PHRASE", "--password-env", "HK_HD_PW", "--json"], ws2, { HK_HD_PHRASE: "zoo zoo zoo" });
+    const bad = await cli(["wallet", "hd", "import", "--name", "bad", "--mnemonic-env", "HK_HD_PHRASE", "--password-env", "HK_HD_PW", "--acknowledge-key-reuse", "--json"], ws2, { HK_HD_PHRASE: "zoo zoo zoo" });
     expect(failCode(bad), brief(bad)).toBe("HD_WALLET_MNEMONIC_INVALID");
     expect(PHRASE_SHAPE.test(bad.stdout + bad.stderr)).toBe(false);
   });

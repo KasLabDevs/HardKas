@@ -39,9 +39,33 @@ export interface BroadcastIdentityAnswers {
   readonly endpoint: string;
 }
 
-/** Throws the typed refusal for a broadcast the node's identity does not allow; returns the node's network otherwise. */
+/** MAINNET_BROADCAST_DISABLED, naming what said mainnet: the network the caller uses the node as, or one of its answers. */
+function mainnetBroadcastRefusal(a: BroadcastIdentityAnswers, expected: string): NodeNetworkIdentityError {
+  const observed = [a.server, a.dag].find((n) => isMainnetNetworkId(n)) ?? a.server ?? a.dag;
+  const said =
+    a.server !== undefined && a.dag !== undefined && canonical(a.server) !== canonical(a.dag)
+      ? ` names two networks (getServerInfo: ${a.server}, getBlockDagInfo: ${a.dag})`
+      : observed !== undefined
+        ? ` serves ${observed}`
+        : "";
+  return new NodeNetworkIdentityError(
+    "MAINNET_BROADCAST_DISABLED",
+    `Mainnet broadcast is disabled in HardKAS: the node at ${a.endpoint}${said}` +
+      `${a.expected !== undefined ? ` (used as ${a.expected})` : ""}. No flag, option or configuration enables it. Nothing was sent.`,
+    { expected, ...(observed !== undefined ? { observed } : {}), endpoint: a.endpoint }
+  );
+}
+
+/**
+ * Throws the typed refusal for a broadcast the node's identity does not allow; returns the node's network otherwise.
+ * FINDINGS-CHECK 2026-12-02: the mainnet decision comes FIRST, as everywhere in the lockdown. A caller using the node as
+ * mainnet, or a node naming mainnet in EITHER answer, is MAINNET_BROADCAST_DISABLED before its identity is judged unknown
+ * or incoherent. With one answer missing, or two answers that disagree, it used to be NODE_NETWORK_UNKNOWN /
+ * NODE_NETWORK_MISMATCH (nothing was sent either way).
+ */
 export function decideBroadcastIdentity(a: BroadcastIdentityAnswers): string {
   const expected = a.expected ?? "a non-mainnet network";
+  if (isMainnetNetworkId(a.expected) || isMainnetNetworkId(a.server) || isMainnetNetworkId(a.dag)) throw mainnetBroadcastRefusal(a, expected);
   if (a.server === undefined || a.dag === undefined) {
     throw new NodeNetworkIdentityError(
       "NODE_NETWORK_UNKNOWN",
@@ -56,14 +80,6 @@ export function decideBroadcastIdentity(a: BroadcastIdentityAnswers): string {
       `The node at ${a.endpoint} names two networks (getServerInfo: ${a.server}, getBlockDagInfo: ${a.dag}): HardKAS sends nothing ` +
         `to a node whose identity is incoherent. Nothing was sent.`,
       { expected, observed: `${a.server} / ${a.dag}`, endpoint: a.endpoint }
-    );
-  }
-  if (isMainnetNetworkId(a.server) || isMainnetNetworkId(a.expected)) {
-    throw new NodeNetworkIdentityError(
-      "MAINNET_BROADCAST_DISABLED",
-      `Mainnet broadcast is disabled in HardKAS: the node at ${a.endpoint} serves ${a.server}` +
-        `${a.expected !== undefined ? ` (used as ${a.expected})` : ""}. No flag, option or configuration enables it. Nothing was sent.`,
-      { expected, observed: a.server, endpoint: a.endpoint }
     );
   }
   if (a.expected !== undefined && canonical(a.server) !== canonical(a.expected)) {
@@ -146,6 +162,8 @@ export interface BroadcastIdentitySource {
  * they are; any other failure of a read says nothing (NODE_NETWORK_UNKNOWN). Neither is ever a reason to send.
  */
 export async function assertBroadcastNodeIdentity(rpc: BroadcastIdentitySource, expected: string | undefined, endpoint: string): Promise<string> {
+  // FINDINGS-CHECK 2026-12-02: a node used as mainnet is refused before it is asked anything
+  if (isMainnetNetworkId(expected)) return decideBroadcastIdentity({ server: undefined, dag: undefined, expected, endpoint });
   const read = async <T>(f: () => Promise<T>): Promise<T | undefined> => {
     try {
       return await f();

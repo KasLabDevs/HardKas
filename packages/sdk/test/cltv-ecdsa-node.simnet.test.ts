@@ -191,7 +191,7 @@ beforeAll(async () => {
     ["carol", CAROL_ECDSA, CAROL_KEY, ["--ecdsa"]]
   ];
   for (const [name, address, key, extra] of imports) {
-    const imp = spawnSync(process.execPath, [cliDist, "accounts", "real", "import", "--name", name, "--address", address, ...extra, "--private-key-env", "HK_CLTV_ECDSA_KEY", "--password-env", PW_ENV, "--json"], {
+    const imp = spawnSync(process.execPath, [cliDist, "accounts", "real", "import", "--name", name, "--address", address, ...extra, "--private-key-env", "HK_CLTV_ECDSA_KEY", "--password-env", PW_ENV, "--acknowledge-key-reuse", "--json"], {
       cwd: ws,
       encoding: "utf8",
       env: { ...process.env, HK_CLTV_ECDSA_KEY: key, [PW_ENV]: PASSWORD },

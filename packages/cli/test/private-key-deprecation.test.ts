@@ -40,7 +40,7 @@ describe("Private Key Deprecation", () => {
   it("should print a loud warning when using --private-key as an argument", () => {
     const uniqueName = `test-dep-${Date.now()}`;
     const output = runCommand(
-      `accounts real import --name ${uniqueName} --address kaspa:sim_test --private-key 0000000000000000000000000000000000000000000000000000000000000001 --unsafe-plaintext --yes`
+      `accounts real import --name ${uniqueName} --address kaspa:sim_test --private-key 0000000000000000000000000000000000000000000000000000000000000001 --unsafe-plaintext --yes --acknowledge-key-reuse`
     );
 
     console.error("DEBUG STDOUT:", output.stdout);
@@ -52,7 +52,7 @@ describe("Private Key Deprecation", () => {
   it("should include machine-readable warning in JSON output", () => {
     const uniqueName = `test-json-${Date.now()}`;
     const output = runCommand(
-      `accounts real import --name ${uniqueName} --address kaspa:sim_test --private-key 0000000000000000000000000000000000000000000000000000000000000001 --json --yes --unsafe-plaintext`
+      `accounts real import --name ${uniqueName} --address kaspa:sim_test --private-key 0000000000000000000000000000000000000000000000000000000000000001 --json --yes --unsafe-plaintext --acknowledge-key-reuse`
     );
 
     const jsonStr = output.stdout;
@@ -76,7 +76,7 @@ describe("Private Key Deprecation", () => {
   it("should NOT show warning when using interactive input (simulated via empty call failing)", () => {
     const uniqueName = `test-int-${Date.now()}`;
     const output = runCommand(
-      `accounts real import --name ${uniqueName} --address kaspa:sim_test`
+      `accounts real import --name ${uniqueName} --address kaspa:sim_test --acknowledge-key-reuse`
     );
     expect(output.combined).not.toContain("PRIVATE_KEY_ARG_DEPRECATED");
   });

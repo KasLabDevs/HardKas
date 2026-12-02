@@ -19,6 +19,7 @@ import { observabilityRoutes } from "./routes/observability.js";
 import { dappTxRoutes } from "./routes/dapp-tx.js";
 import { devStatusRoutes } from "./routes/dev-status.js";
 import { streamRoutes } from "./routes/stream.js";
+import { streamRoutes as devEventStreamRoutes } from "./stream.js";
 import { devAccountsRoutes } from "./routes/dev-accounts.js";
 import { escrowRoutes } from "./routes/escrow.js";
 import { simnetRoutes } from "./routes/simnet.js";
@@ -286,6 +287,9 @@ export function createDevServer(config: DevServerConfig) {
   app.route("/api/events", eventsRoutes);
   app.route("/api/accounts", accountsRoutes);
   app.route("/api/transactions", transactionsRoutes);
+  // FOLLOWUP-CHECK 2026-12-02 (4g): the dev-server's own events (sandbox sessions, projection sync), advertised here
+  // and never mounted (404); the artifact stream is /api/artifacts/stream (next line)
+  app.route("/api/stream", devEventStreamRoutes);
   app.route("/api", streamRoutes);
   app.route("/api/artifacts", artifactsRoutes);
   app.route("/api/overview", overviewRoutes);
@@ -310,6 +314,7 @@ export function createDevServer(config: DevServerConfig) {
         overview: "/api/overview",
         query: "/api/query",
         stream: "/api/stream",
+        artifactStream: "/api/artifacts/stream",
         health: "/api/dashboard-health",
         // R3-C · the browser wallet probe page (loopback only; its API is /api/wallet-probe/*)
         walletProbe: "/wallet-probe"
@@ -335,7 +340,7 @@ export function createDevServer(config: DevServerConfig) {
       console.log(
         `\n🚀 HardKas Dev Server running at http://${config.host}:${config.port}`
       );
-      console.log(`📡 SSE Stream: http://${config.host}:${config.port}/api/stream\n`);
+      console.log(`📡 SSE Streams: http://${config.host}:${config.port}/api/stream (dev-server events), http://${config.host}:${config.port}/api/artifacts/stream (artifacts)\n`);
       if (config.unsafeExternal) {
         console.log("⚠️  WARNING: External access enabled via --unsafe-external\n");
       }

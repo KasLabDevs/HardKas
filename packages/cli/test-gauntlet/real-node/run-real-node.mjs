@@ -297,7 +297,7 @@ async function runRealNodeCert() {
   console.log("\n[2] Importing Fixture Account...");
   const fixtureKey = "b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef";
   const fixtureAddress = "kaspasim:qr0lr4ml9fn3chekrqmjdkergxl93l4wrk3dankcgvjq776s9wn9jeadh9sjw";
-  run(`accounts real import --name fixture --private-key ${fixtureKey} --address ${fixtureAddress} --unsafe-plaintext --yes`);
+  run(`accounts real import --name fixture --private-key ${fixtureKey} --address ${fixtureAddress} --unsafe-plaintext --yes --acknowledge-key-reuse`);
 
   // Check fixture balance
   const balanceOut = run("accounts balance fixture --provider rpc");

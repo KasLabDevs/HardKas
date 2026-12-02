@@ -240,7 +240,16 @@ async function addressScriptKey(address: string): Promise<string | undefined> {
  * the signatures commit to: an input edited in the plan does not verify on a node). The simulator has no scripts; there
  * the plan's `from` is the payer, because it authorizes a plan only by the account that owns it.
  */
-export async function refusePlanForeignChange(plan: any, signerAddress: string | undefined, expected: string | undefined): Promise<void> {
+export async function refusePlanForeignChange(
+  plan: any,
+  signerAddress: string | undefined,
+  expected: string | undefined,
+  /**
+   * FINDINGS-CHECK 2026-12-02 (P0): whether the SIGNING INSTANCE is the simulator (`sdk.execution.mode`), never the
+   * plan's own `mode`: a plan is data anyone can edit, and "simulator" there skipped the node-network rule below.
+   */
+  simulated = false
+): Promise<void> {
   const schema = plan?.schema;
   if (schema !== HardkasSchemas.TxPlan && schema !== HardkasSchemas.TxPlanV1) return;
   const change = plan.change;
@@ -251,8 +260,8 @@ export async function refusePlanForeignChange(plan: any, signerAddress: string |
   // The simulator authorizes a plan only by the account that owns its `from` (IC-6′.2, SIGNER_MISMATCH otherwise), so
   // there its from IS the payer (a multisig's first signer may be another of its signers). A node network binds no
   // signer to `from`: there it names nothing.
-  if (address !== "" && plan.mode === "simulator" && address === plan.from?.address) return;
-  if (address !== "" && plan.mode !== "simulator") {
+  if (address !== "" && simulated && address === plan.from?.address) return;
+  if (address !== "" && !simulated) {
     // EVERY input: a plan that also spends an input of someone else's (signed by them afterwards) must not pay them the change
     const inputs: any[] = Array.isArray(plan.inputs) ? plan.inputs : [];
     const own = inputs.length > 0 ? await addressScriptKey(address) : undefined;
@@ -274,10 +283,15 @@ export async function refusePlanForeignChange(plan: any, signerAddress: string |
  * the checks above cannot see: an output ADDED to a re-sealed plan (its header still names the first payment, its change
  * still goes back to the payer).
  */
-export function refuseForeignPlan(plan: any, allowForeignPlan: boolean | undefined): void {
+export function refuseForeignPlan(
+  plan: any,
+  allowForeignPlan: boolean | undefined,
+  /** FINDINGS-CHECK 2026-12-02 (P0): the signing instance's mode (`sdk.execution.mode === "simulator"`), never the plan's. */
+  simulated = false
+): void {
   const schema = plan?.schema;
   if (schema !== HardkasSchemas.TxPlan && schema !== HardkasSchemas.TxPlanV1) return;
-  if (plan.mode === "simulator" || allowForeignPlan === true || isAuthoredPlan(plan)) return;
+  if (simulated || allowForeignPlan === true || isAuthoredPlan(plan)) return;
   const outputs: any[] = Array.isArray(plan.outputs) ? plan.outputs : [];
   const inputs: any[] = Array.isArray(plan.inputs) ? plan.inputs : [];
   const sompi = (v: unknown): bigint => canonicalSompiOf(v) ?? 0n;
@@ -687,17 +701,30 @@ export interface LegacySignTxOptions {
   allowForeignPlan?: boolean;
 }
 
+/** Every key of SignTxOptions: an object with any of them is the options form of `sign(plan, options)`. */
+const SIGN_TX_OPTION_KEYS: ReadonlyArray<keyof SignTxOptions> = [
+  "account",
+  "authorizers",
+  "append",
+  "threshold",
+  "requiredSigners",
+  "plan",
+  "keystorePassword",
+  "expectedChangeAddress",
+  "allowForeignPlan"
+];
+
+/**
+ * FINDINGS-CHECK 2026-12-02 (P0): `{ threshold }`, `{ append, plan }` (no account) and `{}` were not recognised as
+ * options, so the object itself was taken as the signing account. The options form is any plain object that is not a
+ * direct authorizer (an `authorize` function) and either has no key at all or has an option key; an account object
+ * (name, address, …) carries none of them.
+ */
 function isSignTxOptions(value: unknown): value is SignTxOptions {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    ("authorizers" in value ||
-      "account" in value ||
-      "requiredSigners" in value ||
-      "keystorePassword" in value ||
-      "expectedChangeAddress" in value ||
-      "allowForeignPlan" in value)
-  );
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  if (typeof (value as { authorize?: unknown }).authorize === "function") return false;
+  const keys = Object.keys(value);
+  return keys.length === 0 || SIGN_TX_OPTION_KEYS.some((k) => k in value);
 }
 
 /**
@@ -1032,6 +1059,10 @@ export class HardkasTx {
     maxFeeSompi?: bigint | number | string;
     workflowId?: string;
     policy?: string;
+    /**
+     * A reference to a `hardkas.networkProfile.v1` artifact (a contained path or its 64-hex artifactId), recorded as the
+     * plan's `networkProfileRef`. Not a network: a plan is always for this instance's network.
+     */
     networkProfile?: string;
     assumption?: string;
     /** AUD-28: explicit change destination; default = the sender's address. Validated, then forwarded to the planner. */
@@ -1092,7 +1123,11 @@ export class HardkasTx {
     }
     // the (first) recipient's address, checked just above
     const toAddress = toAccount.address as string;
-    const activeNetwork = options.networkProfile || (this.sdk.network as string);
+    // FINDINGS-CHECK 2026-12-02 (P0): the plan is for THIS instance's network. `networkProfile` is a reference to a
+    // hardkas.networkProfile.v1 artifact (a contained path or its 64-hex artifactId, recorded below as
+    // networkProfileRef), never a network: it was also taken as the plan's network, so a reference planned for a network
+    // named after it and a network name failed the reference lookup after the plan was built.
+    const activeNetwork = this.sdk.network as string;
     // the world of this plan: the resolved execution target's mode when planning on this instance's network (the
     // authority; a `{ mode: "simulator", network: "simnet" }` target is the simulator whatever the label says), else
     // what the explicit network's declaration implies
@@ -1469,6 +1504,15 @@ export class HardkasTx {
     assertAccountCompatible(resolvedAccount, world);
     const destinationAccount = await this.sdk.accounts.resolve(options.destination, world);
     assertAccountCompatible(destinationAccount, world);
+    // FOLLOWUP-CHECK 2026-12-02 (4c): the destination is the resolved account's address (as tx.plan's), never the
+    // input as given: an account name went to the planner and into the plan's `to.address` unresolved
+    const destinationAddress = destinationAccount?.address;
+    if (typeof destinationAddress !== "string" || destinationAddress === "") {
+      throw new HardkasError(
+        "DESTINATION_ADDRESS_UNRESOLVED",
+        `Destination '${options.destination}' resolves to no address. Nothing was planned.`
+      );
+    }
     const selected = Array.isArray(options.selectedUtxos) ? options.selectedUtxos : [];
     const foreign = selected.filter((u: any) => u?.address !== resolvedAccount.address);
     if (foreign.length > 0) {
@@ -1502,7 +1546,7 @@ export class HardkasTx {
     const result = await planService.planConsolidation({
       fromAddress: resolvedAccount?.address as string,
       selectedUtxos: options.selectedUtxos,
-      toAddress: options.destination,
+      toAddress: destinationAddress,
       networkId: activeNetwork,
       simulated: isSimulated,
       ...(options.feeRate !== undefined ? { feeRate: options.feeRate } : {})
@@ -1534,7 +1578,7 @@ export class HardkasTx {
       },
       to: {
         input: options.destination,
-        address: options.destination
+        address: destinationAddress
       },
       amountSompi: outputAmount,
       plan: builderPlan,
@@ -1614,6 +1658,21 @@ export class HardkasTx {
       [(plan as any).networkId, (plan as any).execution?.network, this.sdk.network, declaredNetworkIdOf(this.sdk.config.config, this.sdk.network)],
       "tx.sign"
     );
+
+    // FINDINGS-CHECK 2026-12-02 (P0): a plan's `mode` is data anyone can edit (its contentHash is unkeyed, so an edited
+    // plan re-seals cleanly), and "simulator" there skipped the change, authorship and covenant checks below, also
+    // before an external signer that signs for real. Whether this is the simulator is this instance's to say
+    // (`sdk.execution.mode`): a plan that calls itself the simulator's on an instance of a node network is refused first.
+    const simulated = this.sdk.execution.mode === "simulator";
+    if ((plan as any).mode === "simulator" && !simulated) {
+      throw new HardkasError(
+        "TX_PLAN_MODE_MISMATCH",
+        `Refusing to sign: this artifact says it is the simulator's, but this instance runs ${String(this.sdk.network)} ` +
+          `(${String(this.sdk.execution.mode)}). A plan's mode is data anyone can edit: plan it again on this network, or ` +
+          `open the SDK on the simulator to sign a simulator plan. Nothing was signed.`,
+        { metadata: { artifactMode: "simulator", instanceMode: String(this.sdk.execution.mode), network: String(this.sdk.network) } }
+      );
+    }
 
     // RC1-R2: a tampered plan (its content no longer hashes to the contentHash it carries) is refused first, typed
     // ARTIFACT_HASH_MISMATCH: the fee and covenant checks below would otherwise judge the edited body and answer with
@@ -1799,10 +1858,10 @@ export class HardkasTx {
       const own = (resolvedAccount as any)?.address;
       const signerAddress =
         typeof own === "string" && own !== "" && (actualOptions.account !== undefined || !this.sdk.signer) ? own : undefined;
-      await refusePlanForeignChange(plan, signerAddress, actualOptions.expectedChangeAddress);
+      await refusePlanForeignChange(plan, signerAddress, actualOptions.expectedChangeAddress, simulated);
     }
     // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: last, so every check above keeps its own code
-    refuseForeignPlan(plan, actualOptions.allowForeignPlan);
+    refuseForeignPlan(plan, actualOptions.allowForeignPlan, simulated);
 
     if (this.sdk.signer && plan.schema === HardkasSchemas.TxPlan) {
       const produced = await this.sdk.signer.signTransaction(
@@ -2135,7 +2194,9 @@ export class HardkasTx {
           `(hardkas silver covenant). Nothing was signed.`
       );
     }
-    if (plan.mode === "simulator") return;
+    // FINDINGS-CHECK 2026-12-02 (P0): skipped only when this instance IS the simulator and the plan says so too; a plan's
+    // own `mode` alone is data anyone can edit
+    if (plan.mode === "simulator" && this.sdk.execution.mode === "simulator") return;
     // Only the plan's own node can say what its inputs are: an instance of another network (or the simulator) is never
     // asked in its place.
     if (String(plan.networkId) !== String(this.sdk.network) || this.sdk.execution.mode === "simulator") {

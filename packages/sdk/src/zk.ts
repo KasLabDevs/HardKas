@@ -980,7 +980,16 @@ export async function verifyZkCorpus(
         );
         // A fixture that claims any cryptographic verification is held to it (M-02): the corpus
         // entry must declare the expected math status and the pairing is actually run.
-        const fixtureManifest = readJson(fixturePath, []);
+        // FOLLOWUP-CHECK 2026-12-02 (4b): the fixture's manifest is read as inspect and verify read it (a directory
+        // path → its manifest.json). It was read from the fixture path as given, into a throwaway issue list: a
+        // directory path failed (EISDIR) without a word and its claim was never held to M-02. A read issue is the
+        // corpus's, kept once (inspect and verify may have reported the same file already).
+        const manifestIssues: ZkIssue[] = [];
+        const fixtureManifestPath = resolveManifestPath(fixturePath, manifestIssues);
+        const fixtureManifest = fixtureManifestPath ? readJson(fixtureManifestPath, manifestIssues, corpusPath) : undefined;
+        for (const issue of manifestIssues) {
+          if (!issues.some((known) => known.code === issue.code && known.file === issue.file)) issues.push(issue);
+        }
         const mathClaim = fixtureManifest?.claims?.cryptographicVerification;
         if (typeof mathClaim === "string" && mathClaim !== "NOT_CLAIMED") {
           if (typeof fixture.expectedMathStatus !== "string") {

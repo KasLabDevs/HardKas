@@ -140,6 +140,13 @@ describe("ESCROW-LIFECYCLE-1 · hardkas escrow, refusals before anything is read
     for (const [, args] of commands(["--network", "testnet-10"])) {
       expectRefused(await cli(args, ws), "PUBLIC_NETWORK_BLOCKED", 3);
     }
+    // FOLLOWUP-CHECK 2026-12-02 (2): an alias that declares testnet-10 needs the same opt-in (it was decided on the name)
+    const alias = workspace("testnet-alias", "my-tn10", "testnet-10");
+    for (const [, args] of commands(["--network", "my-tn10"])) {
+      const r = await cli(args, alias);
+      expectRefused(r, "PUBLIC_NETWORK_BLOCKED", 3);
+      expect(`${r.stdout}${r.stderr}`, brief(r)).toMatch(/my-tn10 \(testnet-10\)/);
+    }
   });
 
   it("E-4 usage: create needs --amount or both split amounts (ESCROW_CONFIG_INVALID, exit 2); an unknown escrow is ESCROW_NOT_FOUND; the commands are listed by escrow --help", async () => {

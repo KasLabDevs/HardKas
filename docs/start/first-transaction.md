@@ -25,11 +25,12 @@ Use this path when you already have a funded private key and a running node, and
    ```bash
    export PK=<private key hex>            # read with --private-key-env, never typed on the command line
    export PW=<any keystore password>      # encrypts the imported key in the local keystore
-   hardkas accounts real import --name payer --address <kaspasim:sender> --network simnet --private-key-env PK --password-env PW
+   hardkas accounts real import --name payer --address <kaspasim:sender> --network simnet --private-key-env PK --password-env PW --acknowledge-key-reuse
    hardkas tx send --from payer --to <kaspasim:recipient> --amount 10 --network simnet --password-env PW --yes
    hardkas tx wait <txId> --until confirmed --network simnet
    ```
 
+- `--acknowledge-key-reuse` confirms the imported key holds no mainnet funds: the same key controls its mainnet address.
 - `tx send` plans, signs and sends in one step and prints the `Tx ID`.
 - `tx wait` returns once the node's UTXO view reflects the transaction.
 

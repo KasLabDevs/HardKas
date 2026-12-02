@@ -39,6 +39,7 @@ description: "Reference for the hardkas wallet commands (hd create, hd import, h
 - `--password-env &lt;env&gt;`: Read the wallet password from this environment variable
 - `--password-stdin` (Default: `false`): Read the wallet password from stdin
 - `--passphrase-env &lt;env&gt;`: Read the wallet's BIP39 passphrase (the optional "25th word") from this environment variable; never stored
+- `--acknowledge-key-reuse` (Default: `false`): Confirm that what you import holds no mainnet funds: the same key controls its mainnet address, and a Kaspa signature does not name its network (required; nothing is read without it)
 - `--json` (Default: `false`): Output as JSON
 
 ---

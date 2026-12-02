@@ -524,12 +524,15 @@ async function gateEscrowNetwork(network: string, config?: any): Promise<void> {
       cfg = {};
     }
   }
-  if (isMainnetNetworkId(declaredNetworkIdOf(cfg, network))) refuseMainnet();
+  const declared = declaredNetworkIdOf(cfg, network) ?? network;
+  if (isMainnetNetworkId(declared)) refuseMainnet();
+  // FOLLOWUP-CHECK 2026-12-02 (2): the public opt-in is decided on the network the name declares, like mainnet above:
+  // an alias of testnet-10 (`networks: { "my-tn10": { network: "testnet-10" } }`) needs it as much as testnet-10
   const { isPublicKaspaNetwork } = await import("@hardkas/config");
-  if (isPublicKaspaNetwork(network) && !(cfg?.network?.allowPublic === true && cfg?.experimental === true)) {
+  if (isPublicKaspaNetwork(declared) && !(cfg?.network?.allowPublic === true && cfg?.experimental === true)) {
     fail(
       "PUBLIC_NETWORK_BLOCKED",
-      `${network} needs the same opt-in as payments there: experimental: true and network.allowPublic: true in hardkas.config.ts. Nothing was done.`,
+      `${network}${declared !== network ? ` (${declared})` : ""} needs the same opt-in as payments there: experimental: true and network.allowPublic: true in hardkas.config.ts. Nothing was done.`,
       HardkasExitCode.POLICY_DENIED
     );
   }

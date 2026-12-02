@@ -424,7 +424,10 @@ export class KaspaWasmPrivateKeySigner implements HardkasTxPlanSigner {
         `Kaspa WASM signing failed: ${error instanceof Error ? error.stack || error.message : JSON.stringify(error, Object.getOwnPropertyNames(error))}`
       );
       // a typed refusal keeps its code through the wrapper
-      if (error?.code === "V1_P2SH_UNLOCK_UNAVAILABLE" || error?.code === "LOCK_TIME_NOT_APPLIED") (wrapped as any).code = error.code;
+      // (FINDINGS-CHECK 2026-12-02: the serializer's refusals too, RPC_SERIALIZATION_* and RPC_COMPUTE_BUDGET_*)
+      if (error?.code === "V1_P2SH_UNLOCK_UNAVAILABLE" || error?.code === "LOCK_TIME_NOT_APPLIED" || /^RPC_(SERIALIZATION|COMPUTE_BUDGET)_[A-Z_]+$/.test(String(error?.code ?? ""))) {
+        (wrapped as any).code = error.code;
+      }
       throw wrapped;
     }
   }

@@ -13,6 +13,11 @@ export interface KaspaRpcBackendOptions {
 
 export interface KaspaRpcBackendPlugin extends IndexerBackendPlugin {
     stats(): RpcStats;
+    /**
+     * External finding #11 (2-dic) · the node's current blue score (that of its virtual selected parent, which the node
+     * serves as getSinkBlueScore). SyncDaemon polls it; the daemon used to look for a `client` this plugin never had.
+     */
+    blueScore(): Promise<bigint>;
 }
 
 export function kaspaRpcBackendPlugin(options: KaspaRpcBackendOptions): KaspaRpcBackendPlugin {
@@ -86,6 +91,22 @@ export function kaspaRpcBackendPlugin(options: KaspaRpcBackendOptions): KaspaRpc
                     }
                     throw e;
                 }
+            }, isWs ? reconnectWs : undefined);
+        },
+        async blueScore(): Promise<bigint> {
+            return engine.withRetry(async () => {
+                let res: any;
+                if (wsClient) {
+                    if (!isConnected) await reconnectWs();
+                    res = await wsClient.getVirtualSelectedParentBlueScore();
+                } else if (httpClient) {
+                    res = await httpClient.getVirtualSelectedParentBlueScore();
+                }
+                const score = res?.blueScore;
+                if (score === undefined || score === null || score === "") {
+                    throw new Error(`RPC Node at ${endpoint} answered getVirtualSelectedParentBlueScore without a blueScore`);
+                }
+                return BigInt(score);
             }, isWs ? reconnectWs : undefined);
         },
         async history(address: string): Promise<unknown[]> {

@@ -261,6 +261,7 @@ hardkas accounts real import [options]
 | `--unsafe-plaintext` | Store private key in plaintext (legacy/discouraged) | false |
 | `--fixture <name>` | Import deterministic fixture test account |  |
 | `--ecdsa` | The key is imported as an ECDSA account: --address must be its ECDSA P2PK address (an ECDSA address without this flag is refused: ACCOUNT_KEY_SCHEME_MISMATCH). Default: Schnorr | false |
+| `--acknowledge-key-reuse` | Confirm that what you import holds no mainnet funds: the same key controls its mainnet address, and a Kaspa signature does not name its network (required; nothing is read without it). Not needed with --fixture | false |
 | `--yes` | Skip confirmation for unsafe operations | false |
 | `--wait-lock` | Wait for workspace lock if held | false |
 | `--lock-timeout <ms>` | Lock wait timeout in ms | 30000 |
@@ -4202,7 +4203,7 @@ No arguments.
 
 ## hardkas repair
 
-Report an outdated workspace, lock files in .hardkas/, torn JSONL tails and a corrupt query store; --force repairs them beta
+Report an outdated workspace, stale lock files (.hardkas/locks and .hardkas), torn JSONL tails and a corrupt query store; --force repairs them beta
 
 ### Usage
 
@@ -4215,7 +4216,7 @@ hardkas repair [options]
 | Flag | Description | Default |
 | :--- | :--- | :--- |
 | `--json` | Output results as stable JSON schema | false |
-| `--force` | Apply the repairs (without it, repair only reports). Removes lock files without checking whether their process is alive | false |
+| `--force` | Apply the repairs (without it, repair only reports). A lock file is removed only when its process is gone on this host; a held, remote or unreadable lock is reported and left | false |
 
 ### Arguments
 
@@ -6530,6 +6531,7 @@ hardkas wallet hd import [options]
 | `--password-env <env>` | Read the wallet password from this environment variable |  |
 | `--password-stdin` | Read the wallet password from stdin | false |
 | `--passphrase-env <env>` | Read the wallet's BIP39 passphrase (the optional "25th word") from this environment variable; never stored |  |
+| `--acknowledge-key-reuse` | Confirm that what you import holds no mainnet funds: the same key controls its mainnet address, and a Kaspa signature does not name its network (required; nothing is read without it) | false |
 | `--json` | Output as JSON | false |
 
 ### Arguments

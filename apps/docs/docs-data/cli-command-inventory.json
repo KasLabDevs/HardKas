@@ -1199,6 +1199,11 @@
         "defaultValue": false
       },
       {
+        "flags": "--acknowledge-key-reuse",
+        "description": "Confirm that what you import holds no mainnet funds: the same key controls its mainnet address, and a Kaspa signature does not name its network (required; nothing is read without it). Not needed with --fixture",
+        "defaultValue": false
+      },
+      {
         "flags": "--yes",
         "description": "Skip confirmation for unsafe operations",
         "defaultValue": false
@@ -3557,7 +3562,7 @@
   },
   {
     "commandPath": "hardkas repair",
-    "description": "Report an outdated workspace, lock files in .hardkas/, torn JSONL tails and a corrupt query store; --force repairs them beta",
+    "description": "Report an outdated workspace, stale lock files (.hardkas/locks and .hardkas), torn JSONL tails and a corrupt query store; --force repairs them beta",
     "arguments": [],
     "options": [
       {
@@ -3567,7 +3572,7 @@
       },
       {
         "flags": "--force",
-        "description": "Apply the repairs (without it, repair only reports). Removes lock files without checking whether their process is alive",
+        "description": "Apply the repairs (without it, repair only reports). A lock file is removed only when its process is gone on this host; a held, remote or unreadable lock is reported and left",
         "defaultValue": false
       }
     ],
@@ -6586,6 +6591,11 @@
       {
         "flags": "--passphrase-env <env>",
         "description": "Read the wallet's BIP39 passphrase (the optional \"25th word\") from this environment variable; never stored"
+      },
+      {
+        "flags": "--acknowledge-key-reuse",
+        "description": "Confirm that what you import holds no mainnet funds: the same key controls its mainnet address, and a Kaspa signature does not name its network (required; nothing is read without it)",
+        "defaultValue": false
       },
       {
         "flags": "--json",

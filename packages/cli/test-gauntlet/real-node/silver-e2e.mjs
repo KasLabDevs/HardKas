@@ -67,7 +67,7 @@ export function createWorkspace(defaultName) {
       throw new Error(`hardkas ${args.join(" ")} failed:\n${e.stdout || ""}\n${e.stderr || ""}`);
     }
   };
-  hardkas(["accounts", "real", "import", "--name", "fixture", "--private-key", FIXTURE_KEY, "--address", FIXTURE_ADDRESS, "--unsafe-plaintext", "--yes"]);
+  hardkas(["accounts", "real", "import", "--name", "fixture", "--private-key", FIXTURE_KEY, "--address", FIXTURE_ADDRESS, "--unsafe-plaintext", "--yes", "--acknowledge-key-reuse"]);
   const generate = (name) => {
     hardkas(["accounts", "real", "generate", "--name", name, "--unsafe-plaintext", "--yes"]);
     const all = JSON.parse(fs.readFileSync(path.join(work, ".hardkas", "accounts.real.json"), "utf8")).accounts;
