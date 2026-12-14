@@ -39,6 +39,20 @@ const DEFAULT_MOBILE_MAX_RESPONSE_BYTES = 100 * 1024 * 1024;
 const DIRECT_BROADCAST_METHOD = /^submitTransaction(?:Replacement)?(?:Request)?$/i;
 const DIRECT_BLOCK_METHOD = /^submitBlock(?:Request)?$/i;
 
+/**
+ * A socket this client is done with (closed by `close()`, or refused at the handshake) must not act on the client
+ * afterwards. Its close event can arrive later (the close handshake takes a round trip): with its handlers still in place
+ * it failed every request then pending, the next connection's included, and cleared that connection's state. Seen on
+ * Linux and macOS CI (2026-12-14): `close()` then `connect()` failed with RPC_CONNECTION_CLOSED. Errors are still
+ * swallowed (a Node `ws` socket throws on an 'error' with no listener).
+ */
+function detachSocketHandlers(sock: WebSocketLike): void {
+  sock.onopen = null;
+  sock.onmessage = null;
+  sock.onclose = null;
+  sock.onerror = () => {};
+}
+
 function encodedByteLength(data: unknown): number {
   if (typeof data === "string") return new TextEncoder().encode(data).byteLength;
   if (data instanceof Uint8Array) return data.byteLength;
@@ -345,6 +359,7 @@ export class MobileKaspaRpcClient implements PsktUtxoSource {
       this.socket = ws;
       this.verified = true;
     } catch (e) {
+      detachSocketHandlers(ws);
       try {
         ws.close(1000, "Handshake refused");
       } catch {
@@ -362,6 +377,7 @@ export class MobileKaspaRpcClient implements PsktUtxoSource {
     this.verified = false;
     this.serverInfo = undefined;
     if (sock) {
+      detachSocketHandlers(sock);
       try {
         if (sock.readyState === 0 || sock.readyState === 1) {
           sock.close(1000, "Client closing");

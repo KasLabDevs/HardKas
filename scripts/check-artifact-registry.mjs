@@ -40,6 +40,16 @@ const allowedNonSchema = new Map([
   ['hardkas.localnetReset.v1', {
     file: 'packages/cli/src/runners/localnet-reset-runner.ts',
     reason: 'schema of the JSON report `hardkas localnet reset --json` prints; a command report, never written or validated as an artifact'
+  }],
+  // scripts/discord-hub is the owner's Discord bot (committed 2026-12-14): it is in no package and nothing in HardKAS reads
+  // what it writes.
+  ['hardkas.discordHub.kb.v2', {
+    file: 'scripts/discord-hub/build-kb.mjs',
+    reason: "schema of the Discord bot's knowledge-base file (scripts/discord-hub/kb.generated.json); no package reads it"
+  }],
+  ['hardkas.discordHub.syncReport.v1', {
+    file: 'scripts/discord-hub/sync.mjs',
+    reason: "schema of the report the Discord bot's server sync prints; no package reads it"
   }]
 ]);
 

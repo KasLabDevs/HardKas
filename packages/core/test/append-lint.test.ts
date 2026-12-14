@@ -12,6 +12,7 @@ const __dirname = path.dirname(__filename);
 // it were current code, and cannot be edited to satisfy it. Only that directory is skipped; the rest of
 // docs/ and every other .mjs is still scanned.
 const EVIDENCE_ARCHIVE = path.join("docs", "internal", "audit", "evidence");
+const DISCORD_HUB = path.join("scripts", "discord-hub");
 
 function walkDir(rootDir: string, dir: string, callback: (filePath: string) => void) {
   const files = fs.readdirSync(dir);
@@ -20,6 +21,10 @@ function walkDir(rootDir: string, dir: string, callback: (filePath: string) => v
     const stat = fs.statSync(filePath);
     if (stat.isDirectory()) {
       if (path.relative(rootDir, filePath) === EVIDENCE_ARCHIVE) {
+        continue;
+      }
+      // the owner's Discord bot (committed 2026-12-14): in no package, it appends only to its own .env file
+      if (path.relative(rootDir, filePath) === DISCORD_HUB) {
         continue;
       }
       if (
