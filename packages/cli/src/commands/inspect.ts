@@ -9,7 +9,7 @@ import { invocationWorkspaceRoot } from "../workspace-root.js";
 export function registerInspectCommand(program: Command) {
   program
     .command("inspect")
-    .description(`Inspect stream sizes and archive segments ${UI.maturity("beta")}`)
+    .description(`Inspect stream sizes and archive segments ${UI.maturity("stable")}`)
     .option("--json", "Output results as stable JSON schema", false)
     .action(async (opts) => {
       try {

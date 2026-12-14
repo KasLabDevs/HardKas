@@ -38,9 +38,9 @@ async function realBroadcastSdk(ws: string, submit: (...args: any[]) => Promise<
   const sdk = await Hardkas.create({ cwd: ws, autoBootstrap: true, network: "simulated" });
   Object.defineProperty(sdk, "network", { get: () => "simnet", configurable: true });
   const realSend = sdk.tx.send.bind(sdk.tx);
-  vi.spyOn(sdk.tx, "send").mockImplementation((signed: any) => {
+  vi.spyOn(sdk.tx, "send").mockImplementation((signed: any, options?: any) => {
     asRpcInstance(sdk, LOOPBACK, "simnet");
-    return realSend(asBroadcastable(signed, planOfSigned(ws, signed), "simnet"), LOOPBACK);
+    return realSend(asBroadcastable(signed, planOfSigned(ws, signed), "simnet"), { ...(typeof options === "object" && options ? options : {}), url: LOOPBACK });
   });
   vi.spyOn(sdk.rpc, "submitTransaction").mockImplementation(submit as any);
   return sdk;

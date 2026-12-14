@@ -3,7 +3,7 @@
 // The transport is the official kaspa-wasm RpcClient (see upstream/session.ts).
 
 import { logger, metrics } from "@hardkas/observability";
-import { OfficialRpcSession, rpcClientClosedError, toWrpcUrl, type OfficialRpcFactory } from "./upstream/session.js";
+import { OfficialRpcSession, isBroadcastMethod, refuseBroadcastAsMainnet, rpcClientClosedError, toWrpcUrl, type OfficialRpcFactory } from "./upstream/session.js";
 import { toWire } from "./upstream/wire.js";
 import { RpcNotFoundError, RpcRequestNotSentError, acceptedTxIdOf, classifySubmitFailure } from "./errors.js";
 import { submitTxIdOf } from "./expected-txid.js";
@@ -50,14 +50,17 @@ export interface KaspaWrpcClientOptions {
   expectedNetworkId?: string | undefined;
   /** INT9-A (I-3b): see JsonWrpcKaspaClientOptions.requireSynced. */
   requireSynced?: boolean | undefined;
+  /** MB-06: see JsonWrpcKaspaClientOptions.allowInsecureTransport. */
+  allowInsecureTransport?: boolean | undefined;
 }
 
 export class KaspaWrpcClient {
   /** ENDPOINT-AUTHORITY-1: the endpoint this client talks to (what a record names as its RPC endpoint). */
   public readonly url: string;
-  private session: OfficialRpcSession | null = null;
+  // MAINNET-ONE-DOOR-1: runtime-private (see JsonWrpcKaspaClient); not a security boundary
+  #session: OfficialRpcSession | null = null;
   /** The session whose connect() has not completed yet: disconnect() closes it too (RL-I4). */
-  private opening: OfficialRpcSession | null = null;
+  #opening: OfficialRpcSession | null = null;
 
   /**
    * Receives every node notification as `{ method: <event>, params: <payload> }`, as the official client delivers it.
@@ -80,16 +83,23 @@ export class KaspaWrpcClient {
     // The previous connection is detached and the new session registered before anything is awaited, so a
     // disconnect() from this point on closes the new session too (RL-I4).
     const released = this.disconnect();
-    const session = new OfficialRpcSession(this.url, timeoutMs, this.options.rpcFactory, this.options.expectedNetworkId, this.options.requireSynced === true);
-    this.opening = session;
+    const session = new OfficialRpcSession(
+      this.url,
+      timeoutMs,
+      this.options.rpcFactory,
+      this.options.expectedNetworkId,
+      this.options.requireSynced === true,
+      this.options.allowInsecureTransport === true
+    );
+    this.#opening = session;
     await released;
-    if (this.opening !== session) throw rpcClientClosedError(this.url);
+    if (this.#opening !== session) throw rpcClientClosedError(this.url);
     const client = await session.connected().finally(() => {
-      if (this.opening === session) this.opening = null;
+      if (this.#opening === session) this.#opening = null;
     });
     // disconnect() (or a newer connect()) ran while this connection was being established: it closed this session.
     if (session.current() !== client) throw rpcClientClosedError(this.url);
-    this.session = session;
+    this.#session = session;
     // The one-argument form of the official addEventListener receives every event.
     (client as unknown as { addEventListener(callback: (event: any) => void): void }).addEventListener((event: any) => {
       if (this.onNotification) this.onNotification({ method: event?.type, params: toWire(event?.data) });
@@ -101,13 +111,15 @@ export class KaspaWrpcClient {
     params?: Record<string, unknown>,
     timeoutMs = 5000
   ): Promise<unknown> {
-    if (!this.session) {
+    // MAINNET-ONE-DOOR-1: a broadcast by name, used as a mainnet network: refused first, connected or not
+    if (isBroadcastMethod(method)) refuseBroadcastAsMainnet(this.url, this.options.expectedNetworkId, method);
+    if (!this.#session) {
       throw new Error("WebSocket not connected. Call connect() first.");
     }
     metrics.inc("rpc_requests_total", { method });
     logger.trace("wRPC request", { method, params });
     try {
-      return await this.session.request(method, params ?? {}, timeoutMs);
+      return await this.#session.request(method, params ?? {}, timeoutMs);
     } catch (err) {
       metrics.inc("rpc_errors_total", { method });
       const message = err instanceof Error ? err.message : String(err);
@@ -173,8 +185,10 @@ export class KaspaWrpcClient {
     const options: SubmitTransactionOptions =
       typeof allowOrphanOrOptions === "object" && allowOrphanOrOptions !== null ? allowOrphanOrOptions : { allowOrphan: allowOrphanOrOptions === true };
     const allowOrphan = options.allowOrphan === true;
+    // MAINNET-ONE-DOOR-1: used as a mainnet network, refused first, connected or not, whatever the call carries
+    refuseBroadcastAsMainnet(this.url, this.options.expectedNetworkId, "submitTransaction");
     // TX-SEND-BLOCKED-OUTCOME-1: without a connection nothing can have been sent
-    if (!this.session) {
+    if (!this.#session) {
       throw new RpcRequestNotSentError(`submitTransaction was not sent (before the transport): this client is not connected to ${this.url}`);
     }
     // The storage mass commitment is checked before anything is sent (see upstream/wire.ts).
@@ -182,7 +196,11 @@ export class KaspaWrpcClient {
     const expected = submitTxIdOf(txPayload, options);
     let result: any;
     try {
-      result = (await this.request("submitTransaction", { transaction: txPayload, allowOrphan })) as any;
+      // MAINNET-ONE-DOOR-1: never to mainnet (the session refuses it, nothing sent)
+      result = (await this.request("submitTransaction", {
+        transaction: txPayload,
+        allowOrphan
+      })) as any;
     } catch (e) {
       throw classifySubmitFailure(e, expected);
     }
@@ -215,9 +233,9 @@ export class KaspaWrpcClient {
 
   /** Releases the connection, including one connect() is still opening; resolves once it is released. Never throws. */
   async disconnect(): Promise<void> {
-    const sessions = [this.session, this.opening].filter((s): s is OfficialRpcSession => s !== null);
-    this.session = null;
-    this.opening = null;
+    const sessions = [this.#session, this.#opening].filter((s): s is OfficialRpcSession => s !== null);
+    this.#session = null;
+    this.#opening = null;
     await Promise.all(sessions.map((s) => s.close()));
   }
 }

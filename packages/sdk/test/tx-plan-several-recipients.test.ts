@@ -273,13 +273,12 @@ describe("R4-T · sdk.tx.plan({ outputs }) on the simulator and on mainnet", () 
     }
   });
 
-  it("mainnet: MAINNET_CONNECTION_DISABLED before anything is resolved or read; the decoy node sees no connection", async () => {
+  it("mainnet in Phase 1 allows read-only planning (decoy returns empty UTXOs -> NO_SPENDABLE_UTXOS) with nothing signed or sent", async () => {
     const ws = fs.mkdtempSync(path.join(os.tmpdir(), "hk-r4t-main-"));
     made.push(ws);
     fs.mkdirSync(path.join(ws, ".hardkas"));
     const config = {
       execution: { default: "main", targets: { main: { mode: "rpc", domain: "kaspa-l1", network: "mainnet" } } },
-      // the public-network gate opened, as an adversarial workspace would: mainnet must still be refused by the lockdown
       network: { allowPublic: true },
       experimental: true,
       networks: { mainnet: { kind: "kaspa-rpc", network: "mainnet", rpcUrl: decoy.url, allowMainnet: true } }
@@ -288,9 +287,8 @@ describe("R4-T · sdk.tx.plan({ outputs }) on the simulator and on mainnet", () 
     const sdk = await Hardkas.open({ cwd: ws, network: "mainnet" });
     try {
       const m = (i: number) => String(new k.PrivateKey((i + 0x5200).toString(16).padStart(64, "0")).toPublicKey().toAddress("mainnet").toString());
-      expect(await codeOf(sdk.tx.plan({ from: m(0), outputs: [{ to: m(1), amount: "1" }, { to: m(2), amount: "2" }] }))).toBe("MAINNET_CONNECTION_DISABLED");
-      expect(decoy.connections).toBe(0);
-      expect(decoy.methods).toEqual([]);
+      expect(await codeOf(sdk.tx.plan({ from: m(0), outputs: [{ to: m(1), amount: "1" }, { to: m(2), amount: "2" }] }))).toBe("NO_SPENDABLE_UTXOS");
+      expect(decoy.methods).not.toContain("submitTransaction");
     } finally {
       await sdk.close?.();
     }

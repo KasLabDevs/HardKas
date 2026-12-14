@@ -1,0 +1,930 @@
+{
+ "source": "rusty-kaspad v2.1.0 simnet (kaspanet/rusty-kaspad:v2.1.0, --unsaferpc, Borsh RPC), isolated container; last vector on a default node",
+ "scenario": "packages/simulator/test/helpers/mempool-scenario.ts",
+ "log": [
+  {
+   "tag": "setup",
+   "op": "setup",
+   "daa": "1010",
+   "mature": 9,
+   "c0": {
+    "amount": "5000000000",
+    "daa": "2"
+   },
+   "imm": "16"
+  },
+  {
+   "tag": "FUND",
+   "op": "submit",
+   "ok": true,
+   "id": "<FUND>"
+  },
+  {
+   "tag": "E0",
+   "op": "entries",
+   "list": []
+  },
+  {
+   "tag": "FEE0",
+   "op": "fee",
+   "v": {
+    "priorityBucket": {
+     "feerate": 100,
+     "estimatedSeconds": 0.00040731270999999945
+    },
+    "normalBuckets": [
+     {
+      "feerate": 100,
+      "estimatedSeconds": 0.00040731270999999945
+     },
+     {
+      "feerate": 100,
+      "estimatedSeconds": 0.00040731270999999945
+     }
+    ],
+    "lowBuckets": [
+     {
+      "feerate": 100,
+      "estimatedSeconds": 0.00040731270999999945
+     }
+    ]
+   }
+  },
+  {
+   "tag": "FEEX0",
+   "op": "feeX",
+   "v": {
+    "estimate": {
+     "priorityBucket": {
+      "feerate": 100,
+      "estimatedSeconds": 0.00040731270999999945
+     },
+     "normalBuckets": [
+      {
+       "feerate": 100,
+       "estimatedSeconds": 0.00040731270999999945
+      },
+      {
+       "feerate": 100,
+       "estimatedSeconds": 0.00040731270999999945
+      }
+     ],
+     "lowBuckets": [
+      {
+       "feerate": 100,
+       "estimatedSeconds": 0.00040731270999999945
+      }
+     ]
+    },
+    "verbose": {
+     "mempoolReadyTransactionsCount": "0",
+     "mempoolReadyTransactionsTotalMass": "0",
+     "networkMassPerSecond": "5000000",
+     "nextBlockTemplateFeerateMin": -1,
+     "nextBlockTemplateFeerateMedian": -1,
+     "nextBlockTemplateFeerateMax": -1
+    }
+   }
+  },
+  {
+   "tag": "A",
+   "op": "submit",
+   "ok": true,
+   "id": "<A>"
+  },
+  {
+   "tag": "A_dup",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <A>: transaction <A> is already in the mempool"
+  },
+  {
+   "tag": "B_submit",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <B_submit>: output (<FUND>, 0) already spent by transaction <A> in the mempool"
+  },
+  {
+   "tag": "B",
+   "op": "replace",
+   "ok": true,
+   "id": "<B_submit>",
+   "replaced": "<A>"
+  },
+  {
+   "tag": "C_eq",
+   "op": "replace",
+   "ok": false,
+   "error": "Rejected transaction <C_eq>: fee rate per contextual mass gram is not greater than the fee rate of the replaced transaction"
+  },
+  {
+   "tag": "C_low",
+   "op": "replace",
+   "ok": false,
+   "error": "Rejected transaction <C_low>: fee rate per contextual mass gram is not greater than the fee rate of the replaced transaction"
+  },
+  {
+   "tag": "D_nods",
+   "op": "replace",
+   "ok": false,
+   "error": "Rejected transaction <D_nods>: replace by fee found no double spending transaction in the mempool"
+  },
+  {
+   "tag": "E1",
+   "op": "submit",
+   "ok": true,
+   "id": "<E1>"
+  },
+  {
+   "tag": "E2",
+   "op": "submit",
+   "ok": true,
+   "id": "<E2>"
+  },
+  {
+   "tag": "F_two",
+   "op": "replace",
+   "ok": false,
+   "error": "Rejected transaction <F_two>: replace by fee found more than one double spending transaction in the mempool"
+  },
+  {
+   "tag": "G_missing_rbf",
+   "op": "replace",
+   "ok": false,
+   "error": "Rejected transaction <G_missing_rbf>: replace by fee found no double spending transaction in the mempool"
+  },
+  {
+   "tag": "H_missing",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <H_missing>: transaction <H_missing> is an orphan where orphan is disallowed"
+  },
+  {
+   "tag": "NS_out",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <NS_out>: transaction <NS_out> is not standard: transaction output #0: non-standard script form"
+  },
+  {
+   "tag": "SPKV1",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <SPKV1>: transaction <SPKV1> is not standard: transaction output #0: the version of the scriptPublicKey is higher than the known version"
+  },
+  {
+   "tag": "SIG16",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <SIG16>: transaction <SIG16> is not standard: transaction input #0 has 16 signature operations which is more than the allowed max amount of 15"
+  },
+  {
+   "tag": "P2SH_TRUE",
+   "op": "submit",
+   "ok": true,
+   "id": "<P2SH_TRUE>"
+  },
+  {
+   "tag": "DUST599",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <DUST599>: transaction storage mass of 1669449115 is larger than max allowed size of 500000"
+  },
+  {
+   "tag": "LOWFEE",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <LOWFEE>: transaction <LOWFEE> is not standard: transaction has 100 fees which is under the required amount of 162400 for compute mass 1624"
+  },
+  {
+   "tag": "ZEROFEE",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <ZEROFEE>: transaction <ZEROFEE> is not standard: transaction has 0 fees which is under the required amount of 162400 for compute mass 1624"
+  },
+  {
+   "tag": "IMMATURE",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <IMMATURE>: one of the transaction inputs spends an immature UTXO: transaction input #0 tried to spend coinbase outpoint (<IMM>, 0) with daa score of 16\n    while the merging block daa score is 1012 and the coinbase maturity period of 1000 hasn't passed yet"
+  },
+  {
+   "tag": "SPEND_TOO_HIGH",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <SPEND_TOO_HIGH>: transaction tries to spend 300000001 while its total inputs amount is 300000000"
+  },
+  {
+   "tag": "SEQLOCK",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <SEQLOCK>: one of the transaction sequence locks conditions was not met"
+  },
+  {
+   "tag": "NOTFINAL",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <NOTFINAL>: transaction input #0 is not finalized"
+  },
+  {
+   "tag": "DUP_INPUTS",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <DUP_INPUTS>: transaction has duplicate inputs"
+  },
+  {
+   "tag": "BADSIG",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <BADSIG>: failed to verify the signature script: false stack entry at end of script execution"
+  },
+  {
+   "tag": "EMPTYSIG",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <BADSIG>: failed to verify empty signature script. Inner error: opcode requires at least 2 but stack has only 1"
+  },
+  {
+   "tag": "SIGOP2",
+   "op": "submit",
+   "ok": true,
+   "id": "<BADSIG>"
+  },
+  {
+   "tag": "MASS_COMPUTE",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <MASS_COMPUTE>: transaction compute mass of 511624 is larger than max allowed size of 500000"
+  },
+  {
+   "tag": "MASS_TRANSIENT",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <MASS_TRANSIENT>: transaction transient (storage) mass of 1041056 is larger than max allowed size of 1000000"
+  },
+  {
+   "tag": "MASS_150K_LOWFEE",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <MASS_150K_LOWFEE>: transaction <MASS_150K_LOWFEE> is not standard: transaction has 20000000 fees which is under the required amount of 30052800 for normalized transient mass 300528 (proportional to transaction byte size)"
+  },
+  {
+   "tag": "MASS_150K",
+   "op": "submit",
+   "ok": true,
+   "id": "<MASS_150K>"
+  },
+  {
+   "tag": "E1_child",
+   "op": "submit",
+   "ok": true,
+   "id": "<E1_child>"
+  },
+  {
+   "tag": "E1",
+   "op": "entries",
+   "list": [
+    {
+     "id": "<BADSIG>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<B_submit>",
+     "fee": "4000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<E1>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<E1_child>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<E2>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<MASS_150K>",
+     "fee": "31000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<P2SH_TRUE>",
+     "fee": "3000000",
+     "isOrphan": false
+    }
+   ]
+  },
+  {
+   "tag": "E1_repl",
+   "op": "replace",
+   "ok": true,
+   "id": "<E1_repl>",
+   "replaced": "<E1>"
+  },
+  {
+   "tag": "E2",
+   "op": "entries",
+   "list": [
+    {
+     "id": "<BADSIG>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<B_submit>",
+     "fee": "4000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<E1_repl>",
+     "fee": "5000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<E2>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<MASS_150K>",
+     "fee": "31000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<P2SH_TRUE>",
+     "fee": "3000000",
+     "isOrphan": false
+    }
+   ]
+  },
+  {
+   "tag": "DS_plus_missing",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <DS_plus_missing>: output (<FUND>, 3) already spent by transaction <E2> in the mempool"
+  },
+  {
+   "tag": "RBF_orphan",
+   "op": "replace",
+   "ok": false,
+   "error": "Rejected transaction <RBF_orphan>: transaction <RBF_orphan> is an orphan where orphan is disallowed"
+  },
+  {
+   "tag": "V6",
+   "op": "submit",
+   "ok": true,
+   "id": "<V6>"
+  },
+  {
+   "tag": "V7",
+   "op": "submit",
+   "ok": true,
+   "id": "<V7>"
+  },
+  {
+   "tag": "V8",
+   "op": "submit",
+   "ok": true,
+   "id": "<V8>"
+  },
+  {
+   "tag": "V10",
+   "op": "submit",
+   "ok": true,
+   "id": "<V10>"
+  },
+  {
+   "tag": "V11",
+   "op": "submit",
+   "ok": true,
+   "id": "<V11>"
+  },
+  {
+   "tag": "FEE1",
+   "op": "fee",
+   "v": {
+    "priorityBucket": {
+     "feerate": 100,
+     "estimatedSeconds": 0.0011927095814037812
+    },
+    "normalBuckets": [
+     {
+      "feerate": 100,
+      "estimatedSeconds": 0.0011927095814037812
+     },
+     {
+      "feerate": 100,
+      "estimatedSeconds": 0.0011927095814037812
+     }
+    ],
+    "lowBuckets": [
+     {
+      "feerate": 100,
+      "estimatedSeconds": 0.0011927095814037812
+     }
+    ]
+   }
+  },
+  {
+   "tag": "FEEX1",
+   "op": "feeX",
+   "v": {
+    "estimate": {
+     "priorityBucket": {
+      "feerate": 100,
+      "estimatedSeconds": 0.0011927095814037812
+     },
+     "normalBuckets": [
+      {
+       "feerate": 100,
+       "estimatedSeconds": 0.0011927095814037812
+      },
+      {
+       "feerate": 100,
+       "estimatedSeconds": 0.0011927095814037812
+      }
+     ],
+     "lowBuckets": [
+      {
+       "feerate": 100,
+       "estimatedSeconds": 0.0011927095814037812
+      }
+     ]
+    },
+    "verbose": {
+     "mempoolReadyTransactionsCount": "11",
+     "mempoolReadyTransactionsTotalMass": "328993",
+     "networkMassPerSecond": "5000000",
+     "nextBlockTemplateFeerateMin": 423.908435777872,
+     "nextBlockTemplateFeerateMedian": 88235.29411764706,
+     "nextBlockTemplateFeerateMax": null
+    }
+   }
+  },
+  {
+   "tag": "TPL1",
+   "op": "template",
+   "inputs": [
+    [
+     "<FUND>:8"
+    ],
+    [
+     "<FUND>:7"
+    ],
+    [
+     "<FUND>:2"
+    ],
+    [
+     "<FUND>:11",
+     "<FUND>:12"
+    ],
+    [
+     "<FUND>:0"
+    ],
+    [
+     "<FUND>:15"
+    ],
+    [
+     "<FUND>:3"
+    ],
+    [
+     "<FUND>:6"
+    ],
+    [
+     "<FUND>:5"
+    ],
+    [
+     "<FUND>:10"
+    ],
+    [
+     "<FUND>:13"
+    ]
+   ]
+  },
+  {
+   "tag": "E3",
+   "op": "entries",
+   "list": [
+    {
+     "id": "<BADSIG>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<B_submit>",
+     "fee": "4000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<E1_repl>",
+     "fee": "5000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<E2>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<MASS_150K>",
+     "fee": "31000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<P2SH_TRUE>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<V10>",
+     "fee": "5000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<V11>",
+     "fee": "7000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<V6>",
+     "fee": "2000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<V7>",
+     "fee": "9000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<V8>",
+     "fee": "30000000",
+     "isOrphan": false
+    }
+   ]
+  },
+  {
+   "tag": "Q",
+   "op": "submit",
+   "ok": true,
+   "id": "<Q>"
+  },
+  {
+   "tag": "Q_dup",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <Q>: orphan transaction <Q> is already in the orphan pool"
+  },
+  {
+   "tag": "Q2",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <Q2>: orphan transaction <Q2> is double spending an input from already existing orphan <Q>"
+  },
+  {
+   "tag": "O1",
+   "op": "entries",
+   "list": [
+    {
+     "id": "<BADSIG>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<B_submit>",
+     "fee": "4000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<E1_repl>",
+     "fee": "5000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<E2>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<MASS_150K>",
+     "fee": "31000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<P2SH_TRUE>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<Q>",
+     "fee": "0",
+     "isOrphan": true
+    },
+    {
+     "id": "<V10>",
+     "fee": "5000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<V11>",
+     "fee": "7000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<V6>",
+     "fee": "2000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<V7>",
+     "fee": "9000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<V8>",
+     "fee": "30000000",
+     "isOrphan": false
+    }
+   ]
+  },
+  {
+   "tag": "FEE2",
+   "op": "fee",
+   "v": {
+    "priorityBucket": {
+     "feerate": 100,
+     "estimatedSeconds": 0.0011927095814037812
+    },
+    "normalBuckets": [
+     {
+      "feerate": 100,
+      "estimatedSeconds": 0.0011927095814037812
+     },
+     {
+      "feerate": 100,
+      "estimatedSeconds": 0.0011927095814037812
+     }
+    ],
+    "lowBuckets": [
+     {
+      "feerate": 100,
+      "estimatedSeconds": 0.0011927095814037812
+     }
+    ]
+   }
+  },
+  {
+   "tag": "P",
+   "op": "submit",
+   "ok": true,
+   "id": "<P>"
+  },
+  {
+   "tag": "O2",
+   "op": "entries",
+   "list": [
+    {
+     "id": "<BADSIG>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<B_submit>",
+     "fee": "4000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<E1_repl>",
+     "fee": "5000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<E2>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<MASS_150K>",
+     "fee": "31000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<P2SH_TRUE>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<P>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<Q>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<V10>",
+     "fee": "5000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<V11>",
+     "fee": "7000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<V6>",
+     "fee": "2000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<V7>",
+     "fee": "9000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<V8>",
+     "fee": "30000000",
+     "isOrphan": false
+    }
+   ]
+  },
+  {
+   "tag": "TPL2",
+   "op": "template",
+   "inputs": [
+    [
+     "<FUND>:8"
+    ],
+    [
+     "<FUND>:7"
+    ],
+    [
+     "<FUND>:2"
+    ],
+    [
+     "<FUND>:11",
+     "<FUND>:12"
+    ],
+    [
+     "<FUND>:0"
+    ],
+    [
+     "<FUND>:15"
+    ],
+    [
+     "<FUND>:9"
+    ],
+    [
+     "<FUND>:3"
+    ],
+    [
+     "<FUND>:6"
+    ],
+    [
+     "<FUND>:5"
+    ],
+    [
+     "<FUND>:10"
+    ],
+    [
+     "<FUND>:13"
+    ]
+   ]
+  },
+  {
+   "tag": "R",
+   "op": "submit",
+   "ok": true,
+   "id": "<R>"
+  },
+  {
+   "tag": "O3a",
+   "op": "entries",
+   "list": [
+    {
+     "id": "<Q>",
+     "fee": "3000000",
+     "isOrphan": false
+    },
+    {
+     "id": "<R>",
+     "fee": "0",
+     "isOrphan": true
+    }
+   ]
+  },
+  {
+   "tag": "TPL3",
+   "op": "template",
+   "inputs": [
+    [
+     "<P>:0"
+    ]
+   ]
+  },
+  {
+   "tag": "O3",
+   "op": "entries",
+   "list": [
+    {
+     "id": "<R>",
+     "fee": "0",
+     "isOrphan": true
+    }
+   ]
+  },
+  {
+   "tag": "A_after_mined",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <B_submit>: transaction <B_submit> was already accepted by the consensus"
+  },
+  {
+   "tag": "P_after_mined",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <P>: transaction <P> was already accepted by the consensus"
+  },
+  {
+   "tag": "FEE3",
+   "op": "fee",
+   "v": {
+    "priorityBucket": {
+     "feerate": 100,
+     "estimatedSeconds": 0.00040792171231504966
+    },
+    "normalBuckets": [
+     {
+      "feerate": 100,
+      "estimatedSeconds": 0.00040792171231504966
+     },
+     {
+      "feerate": 100,
+      "estimatedSeconds": 0.00040792171231504966
+     }
+    ],
+    "lowBuckets": [
+     {
+      "feerate": 100,
+      "estimatedSeconds": 0.00040792171231504966
+     }
+    ]
+   }
+  },
+  {
+   "tag": "FEEX3",
+   "op": "feeX",
+   "v": {
+    "estimate": {
+     "priorityBucket": {
+      "feerate": 100,
+      "estimatedSeconds": 0.00040792171231504966
+     },
+     "normalBuckets": [
+      {
+       "feerate": 100,
+       "estimatedSeconds": 0.00040792171231504966
+      },
+      {
+       "feerate": 100,
+       "estimatedSeconds": 0.00040792171231504966
+      }
+     ],
+     "lowBuckets": [
+      {
+       "feerate": 100,
+       "estimatedSeconds": 0.00040792171231504966
+      }
+     ]
+    },
+    "verbose": {
+     "mempoolReadyTransactionsCount": "0",
+     "mempoolReadyTransactionsTotalMass": "0",
+     "networkMassPerSecond": "5000000",
+     "nextBlockTemplateFeerateMin": -1,
+     "nextBlockTemplateFeerateMedian": -1,
+     "nextBlockTemplateFeerateMax": -1
+    }
+   }
+  },
+  {
+   "tag": "ORPHAN_FULL",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <ORPHAN_FULL>: number of high-priority transactions in orphan pool (500) has reached the maximum allowed (500)"
+  },
+  {
+   "tag": "SAFE_orphan",
+   "op": "submit",
+   "ok": false,
+   "error": "Rejected transaction <SAFE_orphan>: transaction <SAFE_orphan> is an orphan where orphan is disallowed"
+  }
+ ]
+}

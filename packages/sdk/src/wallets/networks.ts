@@ -44,3 +44,35 @@ export function networkFamilyOf(networkId: string): WalletNetworkFamily | undefi
   if (id === undefined) return undefined;
   return id.startsWith("testnet-") ? "testnet" : (id as WalletNetworkFamily);
 }
+
+/**
+ * Phase 2: whether external browser wallets may connect and sign on mainnet. This is a COPY of @hardkas/core's
+ * MAINNET_WALLET_SIGNING_ENABLED (`packages/core/src/mainnet-policy.ts`), not a second decision: this file runs in a
+ * page and may import only its sibling browser modules, so it cannot import that one. Change both together;
+ * packages/sdk/test/phase2-external-wallet-mainnet.test.ts fails when they differ. Off in this release (mainnet is
+ * read-only); the internal validation profile (vitest.mainnet-sends.config.ts) loads it as `true` in a test run only.
+ */
+export const MAINNET_WALLET_SIGNING_ENABLED = false as const;
+
+/**
+ * Whether this process is under the read-only rule of `hardkas run` and `hardkas task` (P3b, confirmed by the owner on
+ * 2026-12-07): no wallet is asked to sign a mainnet transaction there. A COPY of @hardkas/core's isMainnetRunReadOnly,
+ * for the reason above: the same mark (a registered symbol on the global object) or the same variable. In a page neither
+ * exists, and it is false. packages/sdk/test/task-mainnet-read-only-rule.sdk.test.ts fails when the two differ. As in
+ * core, the symbol and the function that reads the mark are taken once, when this module loads: code that replaces
+ * `Symbol.for` or `Object.getOwnPropertyDescriptor` later does not change what this reads.
+ */
+export const MAINNET_RUN_READ_ONLY_MARK_KEY_COPY = "@hardkas/core:mainnet-run-read-only" as const;
+export const MAINNET_RUN_READ_ONLY_ENV_COPY = "HARDKAS_RUN_MAINNET_READ_ONLY" as const;
+const MAINNET_RUN_READ_ONLY_MARK_COPY: symbol = Symbol.for(MAINNET_RUN_READ_ONLY_MARK_KEY_COPY);
+const ownDescriptorOf = Object.getOwnPropertyDescriptor;
+export function isMainnetRunReadOnlyHere(): boolean {
+  const mark = ownDescriptorOf(globalThis, MAINNET_RUN_READ_ONLY_MARK_COPY);
+  if (mark !== undefined && "value" in mark && mark.value === true) return true;
+  try {
+    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+    return env?.[MAINNET_RUN_READ_ONLY_ENV_COPY] === "1";
+  } catch {
+    return false;
+  }
+}

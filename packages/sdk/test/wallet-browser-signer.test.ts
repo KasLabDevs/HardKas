@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import { MAINNET_TRANSACTIONS_ENABLED } from "@hardkas/core";
 import {
   checkWalletSignedTransaction,
   connectBrowserWallet,
@@ -22,9 +23,12 @@ import {
 // half of the check (the cryptographic half is wallet-signatures.test.ts and the simnet test).
 // -----------------------------------------------------------------------------
 
-const TESTNET_ADDR = "kaspatest:qr0lr4ml9fn3chekrqmjdkergxl93l4wrk3dankcgvjq776s9wn9jjqzg2g6";
-const OTHER_ADDR = "kaspatest:qpzt5j5wpkcnmqzz9j5fljy5jvd7ttqzmlg3r3xdenfmxs2v8p85zuvlmlagx";
-const MAINNET_ADDR = "kaspa:qr0lr4ml9fn3chekrqmjdkergxl93l4wrk3dankcgvjq776s9wn9jeadh9sjw";
+// R1-5 (2026-12-07): real encodings (checksum included) — the page now reads every input's and output's address before
+// a wallet is asked, so an address with a made-up checksum is refused. TESTNET_ADDR / MAINNET_ADDR are the key of SPK
+// (BIP340 test key b7e15162…), OTHER_ADDR another key's (c90fdaa2…).
+const TESTNET_ADDR = "kaspatest:qr0lr4ml9fn3chekrqmjdkergxl93l4wrk3dankcgvjq776s9wn9jhtkdksae";
+const OTHER_ADDR = "kaspatest:qrwnpzh7c4mhuycjr7njh8xpklxqzwt32vymppkfvrsclktfwa8tsm7hxvsrd";
+const MAINNET_ADDR = "kaspa:qr0lr4ml9fn3chekrqmjdkergxl93l4wrk3dankcgvjq776s9wn9jkdskewva";
 const SPK = "000020dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659ac";
 const SIG = "ab".repeat(64);
 
@@ -423,10 +427,11 @@ describe("BETA-FIX W1 · Kastle signs a payment with its real signTx(networkId, 
 });
 
 describe("BETA-FIX W1 · Kaspire's and Kastle's own getNetwork() is the network evidence; mismatch and mainnet refused", () => {
-  it("Kaspire saying testnet-11, mainnet, or a network HardKAS cannot read: refused at connect", async () => {
+  // Mainnet signing and sending are off in this release: these tests run in the internal validation profile (node scripts/mainnet-sends-validation.mjs).
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("Kaspire saying testnet-11, mainnet, or a network HardKAS cannot read: refused at connect", async () => {
     const at = async (network: string) => (await settle(connectBrowserWallet("kaspire", { networkId: "testnet-10", window: win("kaspire", fakeWallet("kaspire", { network })) }))).code;
     expect(await at("testnet-11")).toBe("WALLET_NETWORK_MISMATCH");
-    expect(await at("mainnet")).toBe("MAINNET_SIGNING_DISABLED");
+    expect(await at("mainnet")).toBe("WALLET_NETWORK_MISMATCH");
     expect(await at("igra-testnet")).toBe("WALLET_NETWORK_UNKNOWN");
     expect(await at("testnet-10")).toBe("RESOLVED");
   });
@@ -440,10 +445,10 @@ describe("BETA-FIX W1 · Kaspire's and Kastle's own getNetwork() is the network 
     expect(s.active).toBe(false);
   });
 
-  it("Kastle: connect() took the session's network but getNetwork() says another, or mainnet: refused; an older Kastle without getNetwork keeps the 'connect' evidence", async () => {
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("Kastle: connect() took the session's network but getNetwork() says another, or mainnet: refused; an older Kastle without getNetwork keeps the 'connect' evidence", async () => {
     const at = async (network: string) => (await settle(connectBrowserWallet("kastle", { networkId: "testnet-10", window: win("kastle", fakeWallet("kastle", { network })) }))).code;
     expect(await at("testnet-11")).toBe("WALLET_NETWORK_MISMATCH");
-    expect(await at("mainnet")).toBe("MAINNET_SIGNING_DISABLED");
+    expect(await at("mainnet")).toBe("WALLET_NETWORK_MISMATCH");
     expect(await at("igra-testnet")).toBe("WALLET_NETWORK_UNKNOWN");
     const s = await connectBrowserWallet("kastle", { networkId: "testnet-10", window: win("kastle", fakeWallet("kastle")) });
     expect(s.networkEvidence).toBe("wallet");
@@ -451,11 +456,11 @@ describe("BETA-FIX W1 · Kaspire's and Kastle's own getNetwork() is the network 
     expect(old.networkEvidence).toBe("connect");
   });
 
-  it("Kastle switched network after connect (no event): refused before signTx, the session dropped", async () => {
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("Kastle switched network after connect (no event): refused before signTx, the session dropped", async () => {
     const f = fakeWallet("kastle");
     const s = await connectBrowserWallet("kastle", { networkId: "testnet-10", window: win("kastle", f) });
     f.state.network = "mainnet";
-    expect((await settle(s.signTransaction(request()))).code).toBe("MAINNET_SIGNING_DISABLED");
+    expect((await settle(s.signTransaction(request()))).code).toBe("WALLET_NETWORK_MISMATCH");
     expect(signCalls(f)).toEqual([]);
     expect(s.active).toBe(false);
   });
@@ -534,11 +539,11 @@ describe("R3-C · what comes back is checked: empty signature, changed transacti
 });
 
 describe("R3-C · network: wrong network, unknown network, mainnet (refused before the wallet is touched)", () => {
-  it("trap 6 · KasWare on testnet-11 for a testnet-10 plan, on an L2-looking network, a simnet address for testnet: refused at connect", async () => {
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("trap 6 · KasWare on testnet-11 for a testnet-10 plan, on an L2-looking network, a simnet address for testnet: refused at connect", async () => {
     const eleven = fakeWallet("kasware", { network: "kaspa_testnet_11" });
     expect((await settle(connectBrowserWallet("kasware", { networkId: "testnet-10", window: win("kasware", eleven) }))).code).toBe("WALLET_NETWORK_MISMATCH");
     const l2 = fakeWallet("kasware", { network: "igra_mainnet_l2" });
-    expect((await settle(connectBrowserWallet("kasware", { networkId: "testnet-10", window: win("kasware", l2) }))).code).toBe("MAINNET_SIGNING_DISABLED");
+    expect((await settle(connectBrowserWallet("kasware", { networkId: "testnet-10", window: win("kasware", l2) }))).code).toBe("WALLET_NETWORK_UNKNOWN");
     const unknown = fakeWallet("kasware", { network: "igra_testnet" });
     expect((await settle(connectBrowserWallet("kasware", { networkId: "testnet-10", window: win("kasware", unknown) }))).code).toBe("WALLET_NETWORK_UNKNOWN");
     const sim = fakeWallet("kaspire", { address: "kaspasim:qr0lr4ml9fn3chekrqmjdkergxl93l4wrk3dankcgvjq776s9wn9jeadh9sjw" });
@@ -561,24 +566,25 @@ describe("R3-C · network: wrong network, unknown network, mainnet (refused befo
     expect(signCalls(f)).toEqual([]);
   });
 
-  it("mainnet: connect for mainnet touches nothing; a wallet on mainnet is refused; a mainnet request is never sent to the wallet", async () => {
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("Phase 2 mainnet: external wallets connect on mainnet spellings while cross-network mainnet requests on testnet refuse WALLET_NETWORK_MISMATCH", async () => {
     for (const kind of ["kasware", "kastle", "kaspire"] as const) {
-      const f = fakeWallet(kind);
       for (const networkId of ["mainnet", "kaspa_mainnet", "Mainnet"]) {
-        expect((await settle(connectBrowserWallet(kind, { networkId, window: win(kind, f) }))).code).toBe("MAINNET_SIGNING_DISABLED");
+        const mf = fakeWallet(kind, { network: kind === "kasware" ? "kaspa_mainnet" : "mainnet", address: MAINNET_ADDR });
+        const session = await connectBrowserWallet(kind, { networkId, window: win(kind, mf) });
+        expect(session.networkId).toBe("mainnet");
+        session.close();
       }
-      expect(f.calls, `${kind}: nothing was asked of the wallet`).toEqual([]);
     }
     const onMainnet = fakeWallet("kasware", { network: "kaspa_mainnet", address: MAINNET_ADDR });
-    expect((await settle(connectBrowserWallet("kasware", { networkId: "testnet-10", window: win("kasware", onMainnet) }))).code).toBe("MAINNET_SIGNING_DISABLED");
+    expect((await settle(connectBrowserWallet("kasware", { networkId: "testnet-10", window: win("kasware", onMainnet) }))).code).toBe("WALLET_NETWORK_MISMATCH");
     expect(signCalls(onMainnet)).toEqual([]);
     const prefixOnly = fakeWallet("kaspire", { address: MAINNET_ADDR });
-    expect((await settle(connectBrowserWallet("kaspire", { networkId: "testnet-10", window: win("kaspire", prefixOnly) }))).code).toBe("MAINNET_SIGNING_DISABLED");
+    expect((await settle(connectBrowserWallet("kaspire", { networkId: "testnet-10", window: win("kaspire", prefixOnly) }))).code).toBe("WALLET_NETWORK_MISMATCH");
     const f = fakeWallet("kasware");
     const s = await connectBrowserWallet("kasware", { networkId: "testnet-10", window: win("kasware", f) });
     const before = f.calls.length;
-    expect((await settle(s.signTransaction(request({ networkId: "mainnet" })))).code).toBe("MAINNET_SIGNING_DISABLED");
-    expect(f.calls.length, "a mainnet request contacts nothing").toBe(before);
+    expect((await settle(s.signTransaction(request({ networkId: "mainnet" })))).code).toBe("WALLET_NETWORK_MISMATCH");
+    expect(f.calls.length, "a mismatched mainnet request contacts nothing").toBe(before);
   });
 });
 
@@ -734,7 +740,17 @@ describe("R3-C · the browser half is browser-safe", () => {
       expect(code, `${file} names no Node module or global`).not.toMatch(/\bBuffer\b|\bprocess\.|\brequire\(|node:|import\(/);
     };
     visit("index.ts");
-    expect([...seen].sort()).toEqual(["browser-signer.ts", "canonical-json.ts", "errors.ts", "index.ts", "message-signature.ts", "networks.ts", "signed-transaction-check.ts"]);
+    expect([...seen].sort()).toEqual([
+      "browser-signer.ts",
+      "canonical-json.ts",
+      "errors.ts",
+      "index.ts",
+      "kaspa-address.ts",
+      "message-signature.ts",
+      "networks.ts",
+      "signed-transaction-check.ts",
+      "wallet-transaction.ts"
+    ]);
     // and the SDK's browser entry (@hardkas/sdk/client) exports it
     expect(fs.readFileSync(path.join(__dirname, "..", "src", "client.ts"), "utf8")).toMatch(/export \* from "\.\/wallets\/index\.js";/);
   });

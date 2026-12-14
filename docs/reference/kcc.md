@@ -21,10 +21,10 @@ KCC-20 balances are covenant UTXOs whose rules the token's covenant program enfo
 
 - **API** (`@hardkas/core`): `kcc1*` (ABI), `kcc2*` (authority schemes), `kcc20*` (tokens), and SilverScript interop
   (`kcc1SilverDispatchTags`, `kcc20SilverStateLayout`, `kcc20SilverProgramState`).
-- **SDK** (`@hardkas/sdk`, experimental): `sdk.kcc20` deploys, transfers and reads KCC-20 tokens on a node, as
+- **SDK** (`@hardkas/sdk`, preview): `sdk.kcc20` deploys, transfers and reads KCC-20 tokens on a node, as
   transaction v1 through the SDK's v1 engine.
-- **CLI**: `hardkas kcc dispatch`, `hardkas kcc template-hash`, `hardkas kcc20 encode-state`, `decode-state`, `check`,
-  `artifact` (off chain), and `hardkas kcc20 deploy`, `transfer`, `balance` (on a node, experimental) (see the
+- **CLI** (preview): `hardkas kcc dispatch`, `hardkas kcc template-hash`, `hardkas kcc20 encode-state`, `decode-state`,
+  `check`, `artifact` (off chain), and `hardkas kcc20 deploy`, `transfer`, `balance` (on a node) (see the
   [CLI reference](./cli.md)).
 - **Example**: `examples/11-kcc20-token`.
 
@@ -36,13 +36,16 @@ KCC-20 balances are covenant UTXOs whose rules the token's covenant program enfo
 | silverc | Against the reference implementation KCC-20 links (`argent-lang/kcc20-reference` @ `27f8403f`, read from a pinned checkout): same vectors, its program artifact, its dispatch tags, a byte-identical compilation of its `KCC20.sil` with HardKAS's pinned silverc, its state as a KCC-1 template view. |
 | SilverScript runner | The reference program's `transfer` and `transfer_delegator` on the Kaspa script engine (an UNVERIFIED local runner build), with real Schnorr signatures, each verdict compared with HardKAS's model. |
 | Simnet | Real token UTXOs of the reference program on an isolated rusty-kaspad v2.1.0 simnet node (`packages/testing/test/kcc20-reference.simnet.test.ts`, `examples/11-kcc20-token/test/`): a covenant genesis, signed v1 transfers the node accepts and confirms, and invalid ones it rejects (conservation, signer, owner scheme, negative amount, extension commitment, output count, continuation program, covenant id); a delegator; owner schemes p2pk-schnorr, p2pkh-schnorr, p2sh and covenant-id; borrowed receive under all three borrow schemes; amounts at 2^53 + 1 and 2^63 - 1. Each case also gets the model's verdict. |
+| Testnet-10 (dated runs, not a check) | A token of the reference program deployed and transferred through `hardkas kcc20 deploy` and `hardkas kcc20 transfer`, with test funds, on 2026-11-21 (the tree after 0.13.0-rc.3) and on 2026-11-24 (1.0.0); the balances read back from the node with `hardkas kcc20 balance`. Each transfer had one sender. The transaction ids are in row 41 of the [evidence index](../community/rc-0.13.0-rc.1/EVIDENCE_INDEX.md). |
 
 Script-engine verdicts are contract execution only, not transaction validity. The node level covers the cases listed
-above on simnet; not testnet or mainnet, and not the p2pkh-ecdsa/v1 owner scheme (kaspa-wasm 2.1.0 has no ECDSA input
-signer). HardKAS builds KCC-20 transactions with `sdk.kcc20` and `hardkas kcc20 deploy`, `hardkas kcc20 transfer` and `hardkas kcc20 balance`
-(experimental, v1 engine, simnet only: `packages/cli/test/kcc20-token-cli.simnet.test.ts` deploys, transfers with a
-leader and a delegator, and reads balances back from the node; a transfer the KCC-20 rules reject is refused before
-anything is signed). The reference-program node tests above assemble their own transactions.
+above on simnet. On Testnet-10 only a deploy and a one-sender transfer have been sent: the invalid cases, the
+delegator, the other owner schemes and the borrow schemes were not tried there. Nothing has been sent to mainnet, and
+the p2pkh-ecdsa/v1 owner scheme is not covered on any node (kaspa-wasm 2.1.0 has no ECDSA input signer). HardKAS builds
+KCC-20 transactions with `sdk.kcc20` and `hardkas kcc20 deploy`, `hardkas kcc20 transfer` and `hardkas kcc20 balance`
+(preview, v1 engine: `packages/cli/test/kcc20-token-cli.simnet.test.ts` deploys, transfers with a leader and a
+delegator, and reads balances back from the simnet node; a transfer the KCC-20 rules reject is refused before anything
+is signed). The reference-program node tests above assemble their own transactions.
 
 A transfer's network fee is paid by the sender's side, never by a recipient's output. Without `--funder`, the sender's
 token change output pays it (it keeps what the fee leaves of its KAS); without token change, the sender's own KAS coins
@@ -118,8 +121,11 @@ standard has no vector. "Model" means off chain only.
   checking). It does not ship or generate a KCC-20 program; the reference program is compiled from its own source.
 - **Artifact format.** KCC-1 and KCC-20 fix what an artifact describes, not how; HardKAS reads the reference's
   `kcc20.json` form.
-- **Node level: simnet only.** The node tests send KCC-20 transactions to an isolated simnet node; none has been sent
-  to testnet or mainnet. The p2pkh-ecdsa/v1 owner scheme is checked off chain only.
+- **Node level: simnet, and two Testnet-10 runs.** The node tests send KCC-20 transactions to an isolated simnet node.
+  On Testnet-10, `hardkas kcc20 deploy` and `hardkas kcc20 transfer` were run on 2026-11-21 and 2026-11-24 (a token of
+  the reference program, one sender per transfer); nothing else was tried there, and nothing has been sent to mainnet.
+  A node has no query by covenant id, so a token's outputs are found through the workspace's own records
+  ([limitations](../status/limitations.md)). The p2pkh-ecdsa/v1 owner scheme is checked off chain only.
 - **Stricter than the conventions, on purpose** (each refuses input the conventions do not forbid outright):
   - a record-array element type that lowers to no field (`E[2]` of an empty record): its count could not be encoded;
   - the entrypoint grammar of `kcc20.json` artifacts (identifier names only);

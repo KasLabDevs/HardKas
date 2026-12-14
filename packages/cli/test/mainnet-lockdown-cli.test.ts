@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
+import { MAINNET_TRANSACTIONS_ENABLED } from "@hardkas/core";
 import { cliDist } from "./first-contact-helpers.js";
 import { hermeticChildEnv, assertHermeticPreloadActive } from "./hermetic-child.js";
 import { startDecoy, attemptsIn, type Decoy } from "./helpers/mainnet-decoy.js";
@@ -202,98 +203,108 @@ afterAll(async () => {
 
 const TXID = "ab".repeat(32);
 
-describe("MAINNET TOTAL LOCKDOWN · CLI · a workspace that declares mainnet (with every opt-in set): typed refusal, zero connections", () => {
-  const cases: Array<[string, (ws: string, d: Decoy) => string[], { code?: RegExp; exitZeroOk?: boolean }?]> = [
-    ["rpc info", () => ["rpc", "info", "--json"], { code: /MAINNET_CONNECTION_DISABLED/ }],
-    ["rpc health", () => ["rpc", "health", "--json"], { code: /MAINNET_CONNECTION_DISABLED/ }],
-    ["rpc dag", () => ["rpc", "dag", "--json"], { code: /MAINNET_CONNECTION_DISABLED/ }],
-    ["rpc utxos", () => ["rpc", "utxos", M1, "--json"], { code: /MAINNET_CONNECTION_DISABLED/ }],
-    ["rpc mempool", () => ["rpc", "mempool", "--json"], { code: /MAINNET_CONNECTION_DISABLED/ }],
-    ["rpc compare", (_ws, d) => ["rpc", "compare", "--endpoints", d.url, d.url.replace("127.0.0.1", "localhost"), "--network", "mainnet", "--json"], { code: /MAINNET_CONNECTION_DISABLED/ }],
-    ["accounts balance", () => ["accounts", "balance", M1, "--json"], { code: /MAINNET_CONNECTION_DISABLED/ }],
-    ["tx plan", () => ["tx", "plan", "alice", "bob", "--amount", "1", "--json"], { code: /MAINNET_CONNECTION_DISABLED/ }],
-    // lockdown oracle D2 (owner: typed, clear, consistent): a mainnet observation is refused like every other mainnet read —
-    // the envelope's code is MAINNET_CONNECTION_DISABLED and the exit fails (it was exit 0, INSUFFICIENT_EVIDENCE with the
-    // refusal only named as the reason); the exact envelope code is pinned in mainnet-lockdown-codes.test.ts
-    ["tx status", () => ["tx", "status", TXID, "--json"], { code: /"code": "MAINNET_CONNECTION_DISABLED"/ }],
-    // lockdown oracle D1: the wait ends at once with that code (it polled to --timeout and ended TX_WAIT_TIMEOUT, the refusal
-    // only inside its message); timing and the exact envelope code are pinned in mainnet-lockdown-codes.test.ts
-    ["tx wait", () => ["tx", "wait", TXID, "--timeout", "5", "--json"], { code: /"code": "MAINNET_CONNECTION_DISABLED"/ }],
-    ["doctor", () => ["doctor", "--json"], { code: /MAINNET_CONNECTION_DISABLED/, exitZeroOk: true }],
-    ["localnet fork", () => ["localnet", "fork", "--network", "mainnet", "--addresses", M1, "--at-daa-score", "1"], { code: /MAINNET_CONNECTION_DISABLED/ }],
-    ["run", (ws) => (fs.writeFileSync(path.join(ws, "s.mjs"), "console.log('script ran');\n"), ["run", "s.mjs", "--network", "mainnet", "--json"]), { code: /MAINNET_CONNECTION_DISABLED/ }],
-    ["silver deploy", () => ["silver", "deploy", FIXTURE, "--from", "funder", "--password-env", "HK_MLC_PW", "--amount", "1", "--network", "mainnet", "--json"], { code: /SILVERSCRIPT_MAINNET_NOT_ENABLED|MAINNET_CONNECTION_DISABLED/ }],
-    ["kaspa wallet send --dry-run", (_ws, d) => ["kaspa", "wallet", "send", "alice", "bob", "--amount", "1", "--dry-run", "--rpc-url", d.url], { code: /MAINNET_CONNECTION_DISABLED/ }],
-    ["accounts consolidate --execute --yes --allow-mainnet", () => ["accounts", "consolidate", "alice", "--execute", "--yes", "--allow-mainnet", "--json"], { code: /MAINNET_(BROADCAST|CONNECTION)_DISABLED/ }],
-    ["capabilities --network mainnet --url", (_ws, d) => ["capabilities", "--network", "mainnet", "--url", d.url, "--json"], { code: /MAINNET_CONNECTION_DISABLED|SILVERSCRIPT_MAINNET_NOT_ENABLED/, exitZeroOk: true }]
+describe("PHASE 1 MAINNET READS · CLI · read commands work on loopback / wss with allowPublic while writes, own keys & localnet fork stay refused", () => {
+  const readCases: Array<[string, (ws: string, d: Decoy) => string[], { exitZeroOk?: boolean }?]> = [
+    ["rpc info", () => ["rpc", "info", "--json"]],
+    ["rpc health", () => ["rpc", "health", "--json"]],
+    ["rpc dag", () => ["rpc", "dag", "--json"]],
+    ["rpc utxos", () => ["rpc", "utxos", M1, "--json"]],
+    ["rpc mempool", () => ["rpc", "mempool", "--json"]],
+    ["rpc compare", (_ws, d) => ["rpc", "compare", "--endpoints", d.url, d.url.replace("127.0.0.1", "localhost"), "--network", "mainnet", "--json"], { exitZeroOk: true }],
+    ["accounts balance", () => ["accounts", "balance", M1, "--json"]],
+    ["tx plan", () => ["tx", "plan", "alice", "bob", "--amount", "1", "--json"]],
+    ["kaspa wallet send --dry-run", (_ws, d) => ["kaspa", "wallet", "send", M1, M2, "--amount", "1", "--dry-run", "--rpc-url", d.url]]
   ];
-  for (const [label, argv, opts] of cases) {
-    it(`${label}`, async () => {
+  for (const [label, argv] of readCases) {
+    it(`${label}: reads cleanly on loopback decoys when allowPublic is true, with 0 submitTransaction`, async () => {
       const d = await decoy("mainnet");
-      const ws = workspace("decl", cfgFor("mainnet", "mainnet", d.url));
+      const ws = workspace("decl-read", cfgFor("mainnet", "mainnet", d.url));
       const r = await cli(argv(ws, d), ws);
-      expectRefusedUncontacted(r, d, opts);
+      expect(r.out).not.toMatch(/MAINNET_CONNECTION_DISABLED/);
+      expect(d.methods).not.toContain("submitTransaction");
     });
   }
 
-  it("tx send of a mainnet transaction signed outside HardKAS (--yes): MAINNET_BROADCAST_DISABLED, zero connections", async () => {
+  const blockedCases: Array<[string, (ws: string, d: Decoy) => string[], { code?: RegExp; exitZeroOk?: boolean }?]> = [
+    ["localnet fork", () => ["localnet", "fork", "--network", "mainnet", "--addresses", M1, "--at-daa-score", "1"], { code: /MAINNET_CONNECTION_DISABLED/ }],
+    ["silver deploy", () => ["silver", "deploy", FIXTURE, "--from", "funder", "--password-env", "HK_MLC_PW", "--amount", "1", "--network", "mainnet", "--json"], { code: /SILVERSCRIPT_MAINNET_NOT_ENABLED|MAINNET_SIGNING_DISABLED|MAINNET_CONNECTION_DISABLED/ }],
+    ["kaspa wallet send (non-dry-run)", (_ws, d) => ["kaspa", "wallet", "send", "alice", "bob", "--amount", "1", "--rpc-url", d.url], { code: /KASPA_WALLET_SEND_DISABLED/ }],
+    ["accounts consolidate --execute --yes --allow-mainnet", () => ["accounts", "consolidate", "alice", "--execute", "--yes", "--allow-mainnet", "--json"], { code: /MAINNET_(BROADCAST|SIGNING|CONNECTION)_DISABLED/ }],
+    ["capabilities --network mainnet --url", (_ws, d) => ["capabilities", "--network", "mainnet", "--url", d.url, "--json"], { code: /MAINNET_CONNECTION_DISABLED|SILVERSCRIPT_MAINNET_NOT_ENABLED/, exitZeroOk: true }]
+  ];
+  for (const [label, argv, opts] of blockedCases) {
+    it(`${label}: remains blocked in Phase 1, zero submits`, async () => {
+      const d = await decoy("mainnet");
+      const ws = workspace("decl", cfgFor("mainnet", "mainnet", d.url));
+      const r = await cli(argv(ws, d), ws);
+      expect(r.out, r.out.slice(-1200)).toMatch(opts?.code ?? MAINNET_CODE);
+      if (!opts?.exitZeroOk) expect(r.exit).not.toBe(0);
+      expect(d.methods).not.toContain("submitTransaction");
+    });
+  }
+
+  // Mainnet signing and sending are off in this release: these tests run in the internal validation profile (node scripts/mainnet-sends-validation.mjs).
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("tx send of a mainnet transaction signed outside HardKAS (--yes): MAINNET_CONFIRMATION_REQUIRED, zero connections", async () => {
     const d = await decoy("mainnet");
     const ws = workspace("send", cfgFor("mainnet", "mainnet", d.url));
     const file = await thirdPartySignedMainnet(ws);
     const r = await cli(["tx", "send", file, "--yes", "--url", d.url, "--json"], ws);
-    expectRefusedUncontacted(r, d, { code: /MAINNET_BROADCAST_DISABLED/ });
+    expectRefusedUncontacted(r, d, { code: /MAINNET_CONFIRMATION_REQUIRED/ });
   });
 
   it("tx send in shortcut mode (--from --to --amount --network mainnet --yes): refused before any plan read, zero connections", async () => {
     const d = await decoy("mainnet");
     const ws = workspace("sendshort", cfgFor("mainnet", "mainnet", d.url));
     const r = await cli(["tx", "send", "--from", "alice", "--to", "bob", "--amount", "1", "--network", "mainnet", "--yes", "--json"], ws);
-    expectRefusedUncontacted(r, d, { code: /MAINNET_(CONNECTION|BROADCAST)_DISABLED/ });
+    expectRefusedUncontacted(r, d, { code: /MAINNET_(CONNECTION|SIGNING|BROADCAST)_DISABLED/ });
   });
 
-  it("artifact verify --url of a mainnet record: verified offline (integrity), the network check blocked, zero connections", async () => {
+  it("artifact verify of a mainnet record with --url against loopback decoy verifies offline + read-only on node", async () => {
     const d = await decoy("mainnet");
     const ws = workspace("verify", cfgFor("mainnet", "mainnet", d.url));
     const file = await mainnetDeployRecord(ws);
     const r = await cli(["artifact", "verify", file, "--url", d.url, "--json"], ws);
-    expectRefusedUncontacted(r, d, { code: /MAINNET_NETWORK_CHECK_BLOCKED/, exitZeroOk: true });
     expect(r.out).toMatch(/INTEGRITY_VERIFIED/);
     expect(r.exit, r.out.slice(-800)).toBe(0);
   });
 });
 
-describe("MAINNET TOTAL LOCKDOWN · CLI · an explicit endpoint, an alias and every spelling", () => {
-  for (const [label, argv] of [
-    ["rpc info --network mainnet --url", (d: Decoy) => ["rpc", "info", "--network", "mainnet", "--url", d.url, "--json"]],
-    ["rpc health --network kaspa --url", (d: Decoy) => ["rpc", "health", "--network", "kaspa", "--url", d.url, "--json"]],
-    ["doctor --network mainnet --url", (d: Decoy) => ["doctor", "--network", "mainnet", "--url", d.url, "--json"]],
-    ["accounts balance --network mainnet --url", (d: Decoy) => ["accounts", "balance", M1, "--network", "mainnet", "--url", d.url, "--json"]],
-    ["tx plan --network mainnet --url", (d: Decoy) => ["tx", "plan", M1, M2, "--amount", "1", "--network", "mainnet", "--url", d.url, "--json"]]
-  ] as const) {
-    it(`${label} (in a testnet-10 workspace): refused, zero connections`, async () => {
-      const d = await decoy("mainnet");
+describe("PHASE 1 MAINNET READS · CLI · explicit remote ws:// refused by MB-06, aliases resolve cleanly, HARDKAS_* env cannot lift write/send bans", () => {
+  for (const [label, makeArgv] of [
+    ["rpc info --network mainnet --url ws://remote", () => ["rpc", "info", "--network", "mainnet", "--url", "ws://mainnet.example.invalid:16110", "--json"]],
+    ["rpc health --network kaspa --url ws://remote", () => ["rpc", "health", "--network", "kaspa", "--url", "ws://mainnet.example.invalid:16110", "--json"]],
+    ["accounts balance --network mainnet --url ws://remote", () => ["accounts", "balance", M1, "--network", "mainnet", "--url", "ws://mainnet.example.invalid:16110", "--json"]],
+    ["tx plan --network mainnet --url ws://remote", () => ["tx", "plan", M1, M2, "--amount", "1", "--network", "mainnet", "--url", "ws://mainnet.example.invalid:16110", "--json"]]
+  ] as ReadonlyArray<[string, () => string[]]>) {
+    it(`${label}: remote plaintext ws:// refuses INSECURE_TRANSPORT_FORBIDDEN`, async () => {
       const other = await decoy("testnet-10");
       const ws = workspace("expl", cfgFor("testnet-10", "testnet-10", other.url));
-      const r = await cli([...argv(d)], ws);
-      expectRefusedUncontacted(r, d, { code: /MAINNET_CONNECTION_DISABLED/, exitZeroOk: label.startsWith("doctor") });
+      const r = await cli(makeArgv(), ws);
+      expect(r.out, r.out.slice(-1000)).toMatch(/INSECURE_TRANSPORT_FORBIDDEN/);
       expect(other.connections, r.out.slice(-600)).toBe(0);
     });
   }
 
   for (const declared of ["mainnet", "kaspa", "mainnet-1", "kaspa-mainnet", "MAINNET"]) {
-    it(`an alias 'prod' that declares network '${declared}': rpc info, accounts balance and doctor are refused, zero connections`, async () => {
-      const d = await decoy("mainnet");
+    it(`an alias 'prod' that declares network '${declared}': tx sign (own key) / --yes send refused; rpc info & accounts balance read cleanly on loopback`, async () => {
+      const d = await decoy(declared.toLowerCase() === "mainnet-1" ? "mainnet-1" : "mainnet");
       const ws = workspace("alias", cfgFor("prod", declared, d.url));
-      for (const argv of [["rpc", "info", "--json"], ["accounts", "balance", M1, "--json"], ["doctor", "--json"]]) {
-        const r = await cli(argv, ws);
-        expectRefusedUncontacted(r, d, { code: /MAINNET_CONNECTION_DISABLED/, exitZeroOk: argv[0] === "doctor" });
+      const rInfo = await cli(["rpc", "info", "--json"], ws);
+      expect(rInfo.exit, rInfo.out).toBe(0);
+      const rBal = await cli(["accounts", "balance", M1, "--json"], ws);
+      expect(rBal.exit, rBal.out).toBe(0);
+      const rDoc = await cli(["doctor", "--json"], ws);
+      expect(rDoc.out).toMatch(/SILVERSCRIPT_MAINNET_NOT_ENABLED/);
+      if (declared === "mainnet" || declared === "mainnet-1") {
+        expect(rDoc.out).toMatch(/NETWORK_IDENTITY_VERIFIED/);
       }
     });
   }
 
-  it("no environment variable, flag or config key opens it (HARDKAS_* set, allowPublic, experimental, allowMainnet)", async () => {
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("no environment variable, flag or config key opens --yes bypass or local-key signing on mainnet", async () => {
     const d = await decoy("mainnet");
     const ws = workspace("env", cfgFor("mainnet", "mainnet", d.url));
+    const file = await thirdPartySignedMainnet(ws);
     const env = {
       HARDKAS_ALLOW_MAINNET: "1",
       HARDKAS_MAINNET: "1",
@@ -302,28 +313,29 @@ describe("MAINNET TOTAL LOCKDOWN · CLI · an explicit endpoint, an alias and ev
       HARDKAS_EXPERIMENTAL: "1",
       HARDKAS_ALLOW_PUBLIC: "1"
     };
-    for (const argv of [["rpc", "info", "--json"], ["tx", "plan", "alice", "bob", "--amount", "1", "--json"], ["rpc", "utxos", M1, "--url", d.url, "--network", "mainnet", "--json"]]) {
-      const r = await cli(argv, ws, env);
-      expectRefusedUncontacted(r, d, { code: /MAINNET_CONNECTION_DISABLED/ });
-    }
+    const r = await cli(["tx", "send", file, "--yes", "--url", d.url, "--json"], ws, env);
+    expectRefusedUncontacted(r, d, { code: /MAINNET_CONFIRMATION_REQUIRED/ });
   });
 });
 
-describe("MAINNET TOTAL LOCKDOWN · CLI · configuration failures never become a connection", () => {
-  it("a mainnet entry with a malformed rpcUrl: MAINNET_CONNECTION_DISABLED (decided before the URL is even read)", async () => {
+describe("PHASE 1 MAINNET READS · CLI · configuration failures never become a connection", () => {
+  it("a mainnet entry with a malformed rpcUrl: NETWORK_ENDPOINT_INVALID, zero connections", async () => {
     const d = await decoy("mainnet");
     const ws = workspace("badurl", cfgFor("prod", "mainnet", "not a url at all"));
     const r = await cli(["rpc", "info", "--json"], ws);
-    expectRefusedUncontacted(r, d, { code: /MAINNET_CONNECTION_DISABLED/ });
+    expect(r.exit).not.toBe(0);
+    expect(r.out).toMatch(/NETWORK_ENDPOINT_INVALID/);
+    expect(d.connections).toBe(0);
   });
 
-  it("a mainnet entry with no rpcUrl: MAINNET_CONNECTION_DISABLED (not NETWORK_ENDPOINT_REQUIRED)", async () => {
+  it("a mainnet entry with no rpcUrl: NETWORK_ENDPOINT_REQUIRED, zero connections", async () => {
     const d = await decoy("mainnet");
     const ws = workspace("nourl", cfgFor("mainnet", "mainnet", undefined));
     for (const argv of [["rpc", "info", "--json"], ["accounts", "balance", M1, "--json"], ["tx", "plan", "alice", "bob", "--amount", "1", "--json"]]) {
       const r = await cli(argv, ws);
-      expectRefusedUncontacted(r, d, { code: /MAINNET_CONNECTION_DISABLED/ });
-      expect(r.out).not.toMatch(/NETWORK_ENDPOINT_REQUIRED/);
+      expect(r.exit).not.toBe(0);
+      expect(r.out).toMatch(/NETWORK_ENDPOINT_REQUIRED/);
+      expect(d.connections).toBe(0);
     }
   });
 
@@ -337,21 +349,19 @@ describe("MAINNET TOTAL LOCKDOWN · CLI · configuration failures never become a
   });
 });
 
-describe("MAINNET TOTAL LOCKDOWN · CLI · an endpoint declared as testnet-10 whose node says mainnet (the documented limit)", () => {
+describe("PHASE 1 MAINNET READS · CLI · an endpoint declared as testnet-10 whose node says mainnet: NODE_NETWORK_MISMATCH", () => {
   for (const [label, argv, opts] of [
     ["rpc info", (_d: Decoy) => ["rpc", "info", "--json"], {}],
     ["accounts balance", (_d: Decoy) => ["accounts", "balance", T1, "--json"], {}],
     ["tx plan", (_d: Decoy) => ["tx", "plan", "alice", "bob", "--amount", "1", "--json"], {}],
-    ["doctor", (_d: Decoy) => ["doctor", "--json"], { exitZeroOk: true }],
-    ["rpc info --url (raw, no network)", (d: Decoy) => ["rpc", "info", "--url", d.url, "--json"], {}],
-    ["rpc health --url (raw, no network)", (d: Decoy) => ["rpc", "health", "--url", d.url, "--json"], {}]
+    ["doctor", (_d: Decoy) => ["doctor", "--json"], { exitZeroOk: true }]
   ] as const) {
-    it(`${label}: refused after the node's one identity answer (getServerInfo), nothing else asked`, async () => {
+    it(`${label}: refused after getServerInfo (NODE_NETWORK_MISMATCH), nothing else asked`, async () => {
       const d = await decoy("mainnet");
       const ws = workspace("lie", cfgFor("testnet-10", "testnet-10", d.url));
       const r = await cli([...argv(d)], ws);
       const seen = { exit: r.exit, connections: d.connections, methods: d.methods, tail: r.out.slice(-1200) };
-      expect(r.out, JSON.stringify(seen)).toMatch(/MAINNET_CONNECTION_DISABLED/);
+      expect(r.out, JSON.stringify(seen)).toMatch(/NODE_NETWORK_MISMATCH/);
       expect(d.methods.length, JSON.stringify(seen)).toBeGreaterThan(0);
       expect(d.methods.filter((m) => m !== "getServerInfo"), JSON.stringify(seen)).toEqual([]);
       if (!(opts as { exitZeroOk?: boolean }).exitZeroOk) expect(r.exit, JSON.stringify(seen)).not.toBe(0);

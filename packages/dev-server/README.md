@@ -25,6 +25,10 @@ npm install @hardkas/dev-server
 
 `amountSompi` is in sompi (1 KAS = 100,000,000 sompi) on `POST /api/tx/plan`, `POST /api/tx/send` and `POST /api/wallet-probe/payment` alike. Send it as a string of decimal digits (`"150000000"`), or as a JSON number up to 2^53 - 1. A larger JSON number, a fraction, a negative or any other string is refused with `BAD_REQUEST`: JSON parsing has already rounded such a number, so it is never planned. (Before this release `/api/tx/plan` read the field as KAS.)
 
+## A failed send
+
+`POST /api/tx/send` says in `outcome` what a failed send was: `not-sent`, `rejected`, `already-submitted` or `unknown`. The answer also carries `stage` (where `sdk.tx.send` stood), `sdkCode` and `txId`. After the submit call started, only the node's own refusal is `rejected`; anything else is `unknown`, whatever its code, and the same payment is refused until a request says a new payment is intended (`allowNewPaymentAfterUnknown: true`). The [error reference](https://github.com/KasLabDevs/HardKas/blob/main/docs/reference/errors.md) ("Dev server send outcomes") has the details.
+
 ## Status
 
 Preview (dev-server HTTP workflow endpoints). From 1.0 the boundaries listed as stable follow semantic versioning; preview and experimental surfaces may change between minor releases. [Versioning](https://github.com/KasLabDevs/HardKas/blob/main/docs/status/versioning.md) says what is stable, preview and experimental.

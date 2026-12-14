@@ -1,10 +1,12 @@
 import { UtxoLedger } from "./ledger/utxo-ledger.js";
 import { Mempool } from "./mempool/mempool.js";
-import { DagChain } from "./dag/dag-chain.js";
+import { DagChain, type DagAcceptanceState } from "./dag/dag-chain.js";
 import type { SimulatorSnapshot } from "./types.js";
 
 export class SnapshotManager {
   private snapshots = new Map<string, SimulatorSnapshot>();
+  /** The whole mempool state of each snapshot (pool, orphans, accepted cache, frontier), restored as it was. */
+  private mempools = new Map<string, Mempool>();
   private counter = 0;
 
   constructor(
@@ -28,10 +30,12 @@ export class SnapshotManager {
       mempool: this.mempool.getAllTransactions(),
       blocks: this.dagChain.getAllBlocks(),
       tipHashes: this.dagChain.getTipHashes(),
-      timestampMs: Date.now()
+      timestampMs: Date.now(),
+      acceptance: this.dagChain.captureAcceptanceState()
     };
 
     this.snapshots.set(id, snap);
+    this.mempools.set(id, this.mempool.clone());
     return id;
   }
 
@@ -45,14 +49,22 @@ export class SnapshotManager {
     // 1. Restore UTXO Ledger
     this.ledger.restoreFrom(snap.utxos);
 
-    // 2. Restore Mempool
+    // 2. Restore DAG Chain (blocks, tips and the acceptance bookkeeping that matches the restored ledger)
+    this.dagChain.restoreFrom(snap.blocks, snap.tipHashes, snap.daaScore, snap.acceptance as DagAcceptanceState | undefined);
+
+    // 3. Restore Mempool
+    const saved = this.mempools.get(snapshotId);
+    if (saved) {
+      this.mempool.restoreFrom(saved);
+      return true;
+    }
     this.mempool.clear();
     for (const tx of snap.mempool) {
-      this.mempool.submitTransaction(tx.transaction, this.ledger, snap.daaScore);
+      this.mempool.submitTransaction(tx.transaction, this.ledger, snap.daaScore, {
+        pastMedianTimeMs: this.dagChain.getPastMedianTimeMs(),
+        seqCommit: this.dagChain.seqCommitAccessor(this.dagChain.getSink())
+      });
     }
-
-    // 3. Restore DAG Chain
-    this.dagChain.restoreFrom(snap.blocks, snap.tipHashes, snap.daaScore);
 
     return true;
   }
@@ -63,5 +75,6 @@ export class SnapshotManager {
 
   public clear(): void {
     this.snapshots.clear();
+    this.mempools.clear();
   }
 }

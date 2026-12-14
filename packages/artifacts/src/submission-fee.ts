@@ -55,8 +55,25 @@ const outpointOf = (input: any): string | undefined => {
 
 const scriptOf = (output: any): string | undefined => {
   const spk = output?.scriptPublicKey;
-  const raw = typeof spk === "string" ? spk : spk?.scriptPublicKey ?? spk?.script;
-  return typeof raw === "string" && /^[0-9a-fA-F]+$/.test(raw) ? raw.toLowerCase() : undefined;
+  if (typeof spk === "string") {
+    if (!/^[0-9a-fA-F]+$/.test(spk)) return undefined;
+    const lower = spk.toLowerCase();
+    // kaspa-wasm serializeToSafeJSON() packs scriptPublicKey as uint16BE(version) + script (e.g. "0000" + P2PK/P2SH)
+    if (/^0000(?:20[0-9a-f]{64}ac|21[0-9a-f]{66}ab|aa20[0-9a-f]{64}87)$/.test(lower)) {
+      return lower.slice(4);
+    }
+    return lower;
+  }
+  if (spk && typeof spk === "object") {
+    const raw = spk.scriptPublicKey ?? spk.script;
+    if (typeof raw !== "string" || !/^[0-9a-fA-F]+$/.test(raw)) return undefined;
+    const lower = raw.toLowerCase();
+    if (spk.version !== undefined && Number(spk.version) !== 0) {
+      return `${Number(spk.version).toString(16).padStart(4, "0")}${lower}`;
+    }
+    return lower;
+  }
+  return undefined;
 };
 
 // --- Kaspa addresses → standard scripts (no WASM; only what a plan address denotes) ---

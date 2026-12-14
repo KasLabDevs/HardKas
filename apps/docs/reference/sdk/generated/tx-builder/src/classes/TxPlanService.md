@@ -6,7 +6,7 @@
 
 # Class: TxPlanService
 
-Defined in: [packages/tx-builder/src/service.ts:141](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/service.ts#L141)
+Defined in: packages/tx-builder/src/service.ts:146
 
 ## Constructors
 
@@ -14,7 +14,7 @@ Defined in: [packages/tx-builder/src/service.ts:141](https://github.com/KasLabDe
 
 > **new TxPlanService**(`provider`, `options?`): `TxPlanService`
 
-Defined in: [packages/tx-builder/src/service.ts:149](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/service.ts#L149)
+Defined in: packages/tx-builder/src/service.ts:154
 
 #### Parameters
 
@@ -36,7 +36,7 @@ Defined in: [packages/tx-builder/src/service.ts:149](https://github.com/KasLabDe
 
 > `readonly` **coinbaseMaturity**: `bigint`
 
-Defined in: [packages/tx-builder/src/service.ts:147](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/service.ts#L147)
+Defined in: packages/tx-builder/src/service.ts:152
 
 Coinbase maturity, in DAA blocks, for the simulator's UTXOs; simnet's when
 unset. Real networks take it from `k.getNetworkParams(networkId)` via
@@ -48,13 +48,18 @@ unset. Real networks take it from `k.getNetworkParams(networkId)` via
 
 > **planConsolidation**(`request`): `Promise`\<[`TxPlanResult`](../interfaces/TxPlanResult.md)\>
 
-Defined in: [packages/tx-builder/src/service.ts:292](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/service.ts#L292)
+Defined in: packages/tx-builder/src/service.ts:302
 
 Plans a consolidation: every UTXO in `selectedUtxos` goes to one output at
 `toAddress`, priced by the `Generator`. UTXOs that do not fit in one standard
 transaction are refused (MULTI_TRANSACTION_PLAN_REQUIRED): consolidate them in
 smaller batches. A covenant's UTXO among them is refused
 (COVENANT_UTXO_NOT_PAYMENT_INPUT): consolidating it would end the covenant.
+SWEEP-ONE-UTXO: a single UTXO (after the coinbase filter) goes to another address
+as one output of its whole value, the fee taken from that output; to its own
+address it is CONSOLIDATION_NOT_REQUIRED. UTXOs that do not cover the network
+fee are INSUFFICIENT_FUNDS_UPSTREAM; a remainder after the fee that is dust or too
+small for a standard output is OUTPUT_BELOW_STANDARD_AMOUNT.
 
 #### Parameters
 
@@ -72,7 +77,7 @@ smaller batches. A covenant's UTXO among them is refused
 
 > **planTransactionSynthetic**(`request`): `Promise`\<[`TxPlanResult`](../interfaces/TxPlanResult.md)\>
 
-Defined in: [packages/tx-builder/src/service.ts:188](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/service.ts#L188)
+Defined in: packages/tx-builder/src/service.ts:193
 
 Plans a payment for the HardKAS simulator: the same `Generator`, over the
 simulator's synthetic identities, labelled `SYNTHETIC_SIMULATOR`
@@ -99,7 +104,7 @@ never silently downgraded.
 
 > **planTransactionUpstream**(`request`): `Promise`\<[`TxPlanResult`](../interfaces/TxPlanResult.md)\>
 
-Defined in: [packages/tx-builder/src/service.ts:174](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/service.ts#L174)
+Defined in: packages/tx-builder/src/service.ts:179
 
 Plans a payment on a real Kaspa network with the pinned kaspa-wasm
 `Generator`, which selects the inputs, prices the transaction and makes the

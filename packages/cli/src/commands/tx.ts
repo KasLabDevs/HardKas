@@ -13,7 +13,15 @@ import { runTxFlow } from "../runners/tx-flow.js";
 import { runTxReceipt } from "../runners/tx-receipt-runner.js";
 import { HardkasSchemas } from "@hardkas/artifacts";
 import { invocationWorkspace, invocationWorkspaceRoot } from "../workspace-root.js";
-import { TX_SEND_CONFIRMATION_REQUIRED, broadcastYesHelp, declaredNetworkName, declineUnconfirmedBroadcast, sendConfirmationExempt } from "../broadcast-confirmation.js";
+import {
+  TX_SEND_CONFIRMATION_REQUIRED,
+  broadcastYesHelp,
+  declaredNetworkName,
+  declineUnconfirmedBroadcast,
+  mainnetSendRefusalForCli,
+  refuseMainnetSendInJsonMode,
+  sendConfirmationExempt
+} from "../broadcast-confirmation.js";
 
 /**
  * Wave 2(e) · AUX-11 — `tx send` ends in exactly one of three unambiguous outcomes:
@@ -345,6 +353,11 @@ export function registerTxCommands(program: Command) {
     .option("--lock-time-daa <n>", LOCK_TIME_DAA_HELP)
     .option("--lock-time-ms <t>", LOCK_TIME_MS_HELP)
     .option("--confirm-distant-lock-time", CONFIRM_DISTANT_LOCK_HELP, false)
+    .option(
+      "--allow-new-payment-after-unknown",
+      "Plan this payment although an earlier submission of the same payment (same sender, recipient and amount) recorded in this workspace has an unknown outcome: you state that a separate second payment is intended. Without it such a plan is refused (PAYMENT_OUTCOME_UNRESOLVED), because the node may hold the first transaction: check `hardkas tx status <txId>` first. Node networks only",
+      false
+    )
     .option("--provider <type>", "Provider mode (auto, rpc, simulated)", "auto")
     .option("--url <url>", TX_PLAN_URL_HELP)
     .option("--out <path>", "Save plan as artifact JSON")
@@ -425,6 +438,8 @@ export function registerTxCommands(program: Command) {
             ...(options.lockTimeDaa !== undefined ? { lockTimeDaa: options.lockTimeDaa } : {}),
             ...(options.lockTimeMs !== undefined ? { lockTimeMs: options.lockTimeMs } : {}),
             ...(options.confirmDistantLockTime ? { confirmDistantLockTime: true } : {}),
+            // MB-02: the explicit statement that a separate second payment is intended (PAYMENT_OUTCOME_UNRESOLVED without it)
+            ...(options.allowNewPaymentAfterUnknown === true ? { allowNewPaymentAfterUnknown: true } : {}),
             config: loaded.config,
             ...(options.workflowId ? { workflowId: options.workflowId } : {}),
             ...(options.assumptionLevel
@@ -647,8 +662,9 @@ export function registerTxCommands(program: Command) {
       "Locate the transaction first through the history of an address it pays or spends from (a bounded window of the node's selected chain: from --since, else the last --lookback chain blocks); found, the new look scans from the chain block before its acceptance (also when its outputs were spent since)"
     )
     .option("--lookback <chainBlocks>", "With --address and no --since: the history's window, in chain blocks back from the node's sink (default 1000, at most 100000)")
+    .option("--insecure-transport", "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE)", false)
     .option("--json", "Output as JSON", false)
-    .action(async (artifactPath: string, options: { json: boolean; observe: boolean; network?: string; since?: string; address?: string; lookback?: string }) => {
+    .action(async (artifactPath: string, options: { json: boolean; observe: boolean; network?: string; since?: string; address?: string; lookback?: string; insecureTransport?: boolean }) => {
       try {
         if (options.json) UI.setJsonMode(true);
         // Demo-cut step 2 · T-A14b: a txId shows the Q4 derived state (the same
@@ -687,6 +703,7 @@ export function registerTxCommands(program: Command) {
             ...(options.since !== undefined ? { since: options.since } : {}),
             ...(options.address !== undefined ? { address: options.address } : {}),
             ...(options.lookback !== undefined ? { lookback: Number(options.lookback) } : {}),
+            ...(options.insecureTransport === true ? { allowInsecureTransport: true } : {}),
             workspaceRoot: invocationWorkspaceRoot()
           });
           if (options.json) {
@@ -866,11 +883,13 @@ export function registerTxCommands(program: Command) {
           }
           const loaded = await loadHardkasConfig({ workspaceRoot });
 
-          // MAINNET TOTAL LOCKDOWN (lockdown oracle D2a/D2b, O5): a send on mainnet is MAINNET_BROADCAST_DISABLED, decided FIRST —
-          // before the artifact is validated, the confirmation asked, a name resolved (EXECUTION_NETWORK_MISMATCH) or the
-          // public-network gate reached (PUBLIC_NETWORK_BLOCKED), and in the shortcut mode before its plan step (it was
-          // TX_SEND_FAILED wrapping the plan's refusal). Any spelling, an alias that declares one, a --target on it, the
-          // artifact's own network, or (shortcut, nothing named) the workspace's own network.
+          // MAINNET POLICY (lockdown oracle D2a/D2b, O5): while MAINNET_BROADCAST_ENABLED is off, a send on mainnet is
+          // MAINNET_BROADCAST_DISABLED, decided FIRST — before the artifact is validated, the confirmation asked, a name
+          // resolved (EXECUTION_NETWORK_MISMATCH) or the public-network gate reached (PUBLIC_NETWORK_BLOCKED), and in the
+          // shortcut mode before its plan step (it was TX_SEND_FAILED wrapping the plan's refusal). Any spelling, an alias
+          // that declares one, a --target on it, the artifact's own network, or (shortcut, nothing named) the workspace's own
+          // network. The switch is off in this release, so a mainnet send ends here; with it on (the internal validation profile) a signed one goes on to the terminal
+          // confirmation below; the shortcut mode is refused further down by refuseMainnetOwnKeys (no HardKAS key on mainnet).
           {
             const { refuseMainnetBroadcast, targetNetworkOf } = await import("../mainnet-guard.js");
             let claimed: { networkId?: unknown; execution?: { network?: unknown } } | undefined;
@@ -901,17 +920,29 @@ export function registerTxCommands(program: Command) {
             }
             const { readSignedTxArtifact } = await import("@hardkas/artifacts");
             const signedArtifact = await readSignedTxArtifact(signedPath);
-            const { assertMainnetTransactionsDisabled, assertMainnetInteractiveConfirmation } = await import("@hardkas/core");
-            assertMainnetTransactionsDisabled("broadcast", [signedArtifact.networkId, options.network], "tx send");
-            assertMainnetInteractiveConfirmation(
-              [signedArtifact.networkId, options.network],
-              { yes: options.yes, isTTY: Boolean(process.stdin.isTTY) },
-              "tx send"
-            );
-
-            // FINDINGS-CHECK 2026-12-02: exempt from --yes by what the artifact's network (and a --network given) DECLARES
-            // in the config, as every other broadcasting command decides it; it was the artifact's name alone
-            if (!options.yes && !sendConfirmationExempt(loaded.config, [signedArtifact.networkId, options.network])) {
+            const { assertMainnetTransactionsDisabled, assertMainnetInteractiveConfirmation, isMainnetNetworkId, declaredNetworkIdOf } = await import("@hardkas/core");
+            const sendNetNames = [signedArtifact.networkId, options.network, declaredNetworkIdOf(loaded.config as any, options.network), declaredNetworkIdOf(loaded.config as any, signedArtifact.networkId)];
+            assertMainnetTransactionsDisabled("broadcast", sendNetNames, "tx send");
+            try {
+              assertMainnetInteractiveConfirmation(
+                sendNetNames,
+                { yes: options.yes, isTTY: Boolean(process.stdin.isTTY) },
+                "tx send"
+              );
+            } catch (e) {
+              // MAINNET-ONE-DOOR-1: the command's own guard answers as the door does (the same code, exit 3): nothing was sent
+              throw mainnetSendRefusalForCli(e, "tx send");
+            }
+            const isMainnetSend = sendNetNames.some(isMainnetNetworkId);
+            // MAINNET-ONE-DOOR-1: the CLI does not ask the mainnet question itself. It sends in sdk.tx.send's terminal
+            // mode, which checks the plan, its authorship, the inputs at the node and their keys first, then asks the
+            // person at this computer's console for that exact transaction (every output and its role, the inputs and
+            // the fee as the node lists them) and sends it through the one door. JSON mode is refused first (exit 3).
+            if (isMainnetSend) {
+              refuseMainnetSendInJsonMode({ command: "tx send", json: options.json });
+            } else if (!options.yes && !sendConfirmationExempt(loaded.config, [signedArtifact.networkId, options.network])) {
+              // FINDINGS-CHECK 2026-12-02: exempt from --yes by what the artifact's network (and a --network given) DECLARES
+              // in the config, as every other broadcasting command decides it; it was the artifact's name alone
               await declineUnconfirmedSend({
                 json: options.json,
                 network: String(signedArtifact.networkId),
@@ -941,13 +972,15 @@ export function registerTxCommands(program: Command) {
               ...(options.url ? { url: options.url } : {}),
               ...(options.preflight ? { preflight: true } : {}),
               ...(options.allowUnplanned ? { allowUnplanned: true } : {}),
+              ...(isMainnetSend ? { confirm: "terminal" as const } : {}),
               workspaceRoot
             }).catch((e: unknown) => {
               if (errorCodeOf(e) === "ALREADY_SUBMITTED") {
                 nodeAlreadyHolds = { ...((e as { metadata?: Record<string, any> })?.metadata ?? {}), message: e instanceof Error ? e.message : String(e) };
                 return undefined;
               }
-              return rethrowSendLedgerFailure(e, options.json, String(signedArtifact.networkId));
+              // MAINNET-ONE-DOOR-1: a mainnet refusal of sdk.tx.send (MAINNET_*, nothing sent) keeps its code, exit 3
+              return rethrowSendLedgerFailure(isMainnetSend ? mainnetSendRefusalForCli(e, "tx send") : e, options.json, String(signedArtifact.networkId));
             });
             if (!result) {
               const held = nodeAlreadyHolds ?? { message: "the node already holds this transaction" };
@@ -1155,11 +1188,12 @@ export function registerTxCommands(program: Command) {
             // network it declares). The mainnet checks and the confirmation used to look at --network (else
             // defaultNetwork) by name only: `--network simnet` skipped --yes even when the config's "simnet" entry declares
             // testnet-10, or when --target names a public network. Exempt still needs --network (shortcut mode, as before).
-            const { namedNetworks, targetNetworkOf, workspaceNetworkOf } = await import("../mainnet-guard.js");
+            const { namedNetworks, refuseMainnetOwnKeys, targetNetworkOf, workspaceNetworkOf } = await import("../mainnet-guard.js");
             const targetNet = targetNetworkOf(loaded.config, options.target);
             const identities = namedNetworks(loaded.config, [options.network, targetNet], true);
             const confirmationExempt = options.network !== undefined && sendConfirmationExempt(loaded.config, [options.network, targetNet]);
             const { assertMainnetTransactionsDisabled, assertMainnetInteractiveConfirmation } = await import("@hardkas/core");
+            refuseMainnetOwnKeys(loaded.config, [options.network, targetNet], "tx send --from --to --amount", true);
             assertMainnetTransactionsDisabled("broadcast", identities, "tx send");
             assertMainnetInteractiveConfirmation(
               identities,
@@ -1433,8 +1467,9 @@ export function registerTxCommands(program: Command) {
       "--lookback <chainBlocks>",
       "With --address: chain blocks the wait may walk back from the node's sink (getBlock, selected parent) to find a tx accepted before it started (default 1000, at most 10000, 0 = never); the acceptance is the node's own virtual-chain answer from there. Given explicitly, the wait starts at the sink even when this workspace stored looks at the txId"
     )
+    .option("--insecure-transport", "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE)", false)
     .option("--json", "Output as JSON", false)
-    .action(async (txId: string, options: { until: string; timeout: string; interval: string; network?: string; url?: string; since?: string; address?: string[]; lookback?: string; json: boolean }) => {
+    .action(async (txId: string, options: { until: string; timeout: string; interval: string; network?: string; url?: string; since?: string; address?: string[]; lookback?: string; insecureTransport?: boolean; json: boolean }) => {
       if (options.json) UI.setJsonMode(true);
       const { HardkasCliError, HardkasExitCode } = await import("../cli-errors.js");
       if (options.until !== "accepted" && options.until !== "confirmed") {
@@ -1518,6 +1553,7 @@ export function registerTxCommands(program: Command) {
         ...(options.since !== undefined ? { since: options.since } : {}),
         ...(options.address !== undefined ? { addresses: options.address } : {}),
         ...(lookback !== undefined ? { lookback } : {}),
+        ...(options.insecureTransport === true ? { allowInsecureTransport: true } : {}),
         workspaceRoot: invocationWorkspaceRoot(),
         onUpdate: (line) => {
           if (!options.json) UI.logHuman(`  • ${line}`);

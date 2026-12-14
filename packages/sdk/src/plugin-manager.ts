@@ -1,4 +1,4 @@
-import { HardkasError } from "@hardkas/core";
+import { HardkasError, declaredNetworkIdOf, isMainnetNetworkId } from "@hardkas/core";
 import { calculateContentHash, CURRENT_HASH_VERSION } from "@hardkas/artifacts";
 import type { 
   HardkasPlugin,
@@ -75,7 +75,10 @@ export class HardkasPluginManager {
         if (plugin.capabilities.requiresMutation && this.hk.policy.requireDryRun) {
           throw new HardkasError("POLICY_VIOLATION", `Plugin '${plugin.name}' requires mutation, but policy forbids it (dry run only).`);
         }
-        if (plugin.capabilities.claims?.mainnetReady === false && this.hk.network === "mainnet") {
+        // P3a (review of 2026-12-06): mainnet under any spelling, and a config alias that declares it, not only "mainnet"
+        const network = (this.hk as { network?: unknown }).network;
+        const onMainnet = isMainnetNetworkId(network) || isMainnetNetworkId(declaredNetworkIdOf((this.hk as any).config?.config, String(network ?? "")));
+        if (plugin.capabilities.claims?.mainnetReady === false && onMainnet) {
           throw new HardkasError("POLICY_VIOLATION", `Plugin '${plugin.name}' is not mainnet ready.`);
         }
       }

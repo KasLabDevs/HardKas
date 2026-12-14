@@ -22,7 +22,7 @@ hardkas init
 The config below imports `@hardkas/config` and `@hardkas/core`. Install them, at the version of your CLI:
 
 ```bash
-npm install @hardkas/config@1.0.1 @hardkas/core@1.0.1
+npm install @hardkas/config@1.0.2 @hardkas/core@1.0.2
 ```
 
 Let's define a custom task in our `hardkas.config.ts` (this replaces the file `init` wrote):

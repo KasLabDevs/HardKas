@@ -240,7 +240,7 @@ describe("G1 · the same rules for a ZK spend built by HardKAS (official RISC Ze
     });
     expect(boundScripts.ok, JSON.stringify(boundScripts.issues)).toBe(true);
     expect(boundScripts.spendStorageMass! > 100_000n).toBe(true);
-    const proofOnly = buildR0Groth16Scripts({ imageId, journalHash, receiptHex });
+    const proofOnly = buildR0Groth16Scripts({ imageId, journalHash, receiptHex, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     expect(proofOnly.ok, JSON.stringify(proofOnly.issues)).toBe(true);
     const probe = buildR0Groth16Transaction({
       scripts: proofOnly,

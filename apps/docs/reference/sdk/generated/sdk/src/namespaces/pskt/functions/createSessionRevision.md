@@ -6,9 +6,9 @@
 
 # Function: createSessionRevision()
 
-> **createSessionRevision**(`previousSession`, `newPayload`, `attestation`): `PortableSigningSession`
+> **createSessionRevision**(`previousSession`, `newPayload`, `attestation`, `nextState?`, `nextRuntimeBinding?`): `PortableSigningSession`
 
-Defined in: [packages/sdk/src/pskt.ts:207](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/pskt.ts#L207)
+Defined in: packages/sdk/src/pskt/portable.ts:205
 
 ## Parameters
 
@@ -23,6 +23,14 @@ Defined in: [packages/sdk/src/pskt.ts:207](https://github.com/KasLabDevs/HardKas
 ### attestation
 
 `SessionAttestation`
+
+### nextState?
+
+`SigningSessionState`
+
+### nextRuntimeBinding?
+
+`PsktRuntimeBinding`
 
 ## Returns
 

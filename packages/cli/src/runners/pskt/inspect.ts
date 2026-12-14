@@ -8,6 +8,7 @@ export async function runPsktInspect(sessionPath: string, options: { json: boole
 
   const session = await loadSession(sessionPath);
 
+  const summary = (session as any)?.metadata?.summary;
   if (options.json) {
     out.writeJson({
       sessionId: session.sessionId,
@@ -20,7 +21,8 @@ export async function runPsktInspect(sessionPath: string, options: { json: boole
       participants: session.participants,
       requirements: session.requirements,
       attestations: session.attestations,
-      payloadHash: session.payload.payloadHash
+      payloadHash: session.payload.payloadHash,
+      ...(summary ? { summary } : {})
     });
     return;
   }
@@ -34,6 +36,17 @@ export async function runPsktInspect(sessionPath: string, options: { json: boole
   UI.field("Revision", session.revision);
   // SURFACE-TRUTH-1B (ST-C): the payload is never decoded here, so nothing below can be checked before signing.
   UI.field("Payload", `${session.payload.payloadHash} (not decoded: inputs, outputs and amounts are not shown)`);
+  if (summary && typeof summary === "object") {
+    UI.logHuman("");
+    UI.logHuman("  Transaction Summary:");
+    if (summary.from) UI.field("  From", String(summary.from));
+    if (summary.to) UI.field("  To", String(summary.to));
+    if (summary.amountSompi !== undefined) UI.field("  Amount (sompi)", String(summary.amountSompi));
+    if (summary.feeSompi !== undefined) UI.field("  Fee (sompi)", String(summary.feeSompi));
+    if (summary.changeSompi !== undefined) UI.field("  Change (sompi)", String(summary.changeSompi));
+    if (summary.inputCount !== undefined) UI.field("  Inputs", String(summary.inputCount));
+    if (summary.txId) UI.field("  TxId", String(summary.txId));
+  }
   UI.logHuman("");
   
   if (session.runtimeBinding) {

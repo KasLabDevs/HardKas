@@ -52,7 +52,7 @@ export function registerLocalnetCommands(program: Command): void {
 
   localnet
     .command("start")
-    .description(`Start (or adopt) the Docker rusty-kaspad node for the toccata-v2 profile and create dev accounts alice…erin; needs Docker ${UI.maturity("alpha")}`)
+    .description(`Start (or adopt) the Docker rusty-kaspad node for the toccata-v2 profile and create dev accounts alice…erin; needs Docker ${UI.maturity("stable")}`)
     .option("--profile <name>", "Localnet profile: toccata-v2 (the only one, required; or use --toccata)")
     .option("--toccata", "Shortcut for --profile toccata-v2", false)
     .option("--seed", "Distribute an initial exact balance (default 100 KAS) to empty dev accounts from the localnet Treasury after start (its key is public by design, the same on every HardKAS localnet, and used on simnet only)", false)
@@ -73,7 +73,7 @@ export function registerLocalnetCommands(program: Command): void {
 
   localnet
     .command("stop")
-    .description(`Stop the Docker rusty-kaspad node of the toccata-v2 profile and its miner; needs Docker ${UI.maturity("alpha")}`)
+    .description(`Stop the Docker rusty-kaspad node of the toccata-v2 profile and its miner; needs Docker ${UI.maturity("stable")}`)
     .option("--profile <name>", "Localnet profile: toccata-v2 (the only one)", "toccata-v2")
     .option("--toccata", "Shortcut for --profile toccata-v2", false)
     .option("--json", "Output as JSON", false)
@@ -88,7 +88,7 @@ export function registerLocalnetCommands(program: Command): void {
   localnet
     .command("reset")
     .description(
-      `Start the localnet over from an empty chain: stop the Docker toccata-v2 node and its miner and remove this workspace's chain data (.hardkas/kaspad); a running node whose chain is another workspace's is refused; dev accounts, keys and records are kept; needs Docker ${UI.maturity("alpha")}`
+      `Start the localnet over from an empty chain: stop the Docker toccata-v2 node and its miner and remove this workspace's chain data (.hardkas/kaspad); a running node whose chain is another workspace's is refused; dev accounts, keys and records are kept; needs Docker ${UI.maturity("stable")}`
     )
     .option("--yes", "Confirm the removal of this workspace's chain data (required with --json)", false)
     .option("--wait-lock", "Wait for workspace lock if held", false)
@@ -149,7 +149,7 @@ export function registerLocalnetCommands(program: Command): void {
 
   localnet
     .command("status")
-    .description(`Show localnet status ${UI.maturity("alpha")}`)
+    .description(`Show localnet status ${UI.maturity("stable")}`)
     .option("--json", "Output as JSON", false)
     .action(async (opts) => {
       await runLocalnetStatus({
@@ -160,7 +160,7 @@ export function registerLocalnetCommands(program: Command): void {
 
   localnet
     .command("fund <identifier>")
-    .description(`Fund a local Toccata/simnet account ${UI.maturity("alpha")}`)
+    .description(`Fund a local Toccata/simnet account ${UI.maturity("stable")}`)
     .option("--profile <name>", "Funding profile", "toccata-v2")
     .option(
       "--amount <kas>",
@@ -196,7 +196,7 @@ export function registerLocalnetCommands(program: Command): void {
   localnet
     .command("seed")
     .description(
-      `Distribute an exact initial KAS balance to dev accounts from the localnet Treasury (1 -> N; the Treasury key is public by design, the same on every HardKAS localnet, and used on simnet only) ${UI.maturity("alpha")}`
+      `Distribute an exact initial KAS balance to dev accounts from the localnet Treasury (1 -> N; the Treasury key is public by design, the same on every HardKAS localnet, and used on simnet only) ${UI.maturity("stable")}`
     )
     .option("--profile <name>", "Funding profile", "toccata-v2")
     .option("--amount <kas>", "KAS per dev account", "100")
@@ -231,7 +231,7 @@ export function registerLocalnetCommands(program: Command): void {
 
   accountCmd
     .command("create <name>")
-    .description(`Create a real simnet account: a random key, stored in plaintext in .hardkas/accounts.real.json ${UI.maturity("alpha")}`)
+    .description(`Create a real simnet account: a random key, stored in plaintext in .hardkas/accounts.real.json ${UI.maturity("stable")}`)
     .option("--json", "Output as JSON", false)
     .action(async (name: string, options: any) => {
       const { runLocalnetAccountCreate } =
@@ -279,7 +279,7 @@ export function registerLocalnetCommands(program: Command): void {
   snapshotCmd
     .command("create <name>")
     .description(
-      `Create a deterministic snapshot of current localnet state ${UI.maturity("alpha")}`
+      `Create a deterministic snapshot of current localnet state ${UI.maturity("stable")}`
     )
     .option(
       "--consensus-validated",
@@ -303,7 +303,7 @@ export function registerLocalnetCommands(program: Command): void {
   snapshotCmd
     .command("replay <name>")
     .description(
-      `Restore a snapshot's missing artifacts into the workspace; never removes or overwrites one ${UI.maturity("alpha")}`
+      `Restore a snapshot's missing artifacts into the workspace; never removes or overwrites one ${UI.maturity("stable")}`
     )
     .option("--json", "Output as JSON", false)
     .action(async (name: string, options: { json: boolean }) => {

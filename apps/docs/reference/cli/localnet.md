@@ -10,7 +10,7 @@ description: "Reference for the hardkas localnet commands (start, stop, reset, s
 
 ### Synopsis (Generated)
 
-**Purpose:** Start (or adopt) the Docker rusty-kaspad node for the toccata-v2 profile and create dev accounts alice…erin; needs Docker alpha
+**Purpose:** Start (or adopt) the Docker rusty-kaspad node for the toccata-v2 profile and create dev accounts alice…erin; needs Docker stable
 
 #### Options
 
@@ -28,7 +28,7 @@ description: "Reference for the hardkas localnet commands (start, stop, reset, s
 
 ### Synopsis (Generated)
 
-**Purpose:** Stop the Docker rusty-kaspad node of the toccata-v2 profile and its miner; needs Docker alpha
+**Purpose:** Stop the Docker rusty-kaspad node of the toccata-v2 profile and its miner; needs Docker stable
 
 #### Options
 
@@ -42,7 +42,7 @@ description: "Reference for the hardkas localnet commands (start, stop, reset, s
 
 ### Synopsis (Generated)
 
-**Purpose:** Start the localnet over from an empty chain: stop the Docker toccata-v2 node and its miner and remove this workspace's chain data (.hardkas/kaspad); a running node whose chain is another workspace's is refused; dev accounts, keys and records are kept; needs Docker alpha
+**Purpose:** Start the localnet over from an empty chain: stop the Docker toccata-v2 node and its miner and remove this workspace's chain data (.hardkas/kaspad); a running node whose chain is another workspace's is refused; dev accounts, keys and records are kept; needs Docker stable
 
 #### Options
 
@@ -57,7 +57,7 @@ description: "Reference for the hardkas localnet commands (start, stop, reset, s
 
 ### Synopsis (Generated)
 
-**Purpose:** Show localnet status alpha
+**Purpose:** Show localnet status stable
 
 #### Options
 
@@ -69,7 +69,7 @@ description: "Reference for the hardkas localnet commands (start, stop, reset, s
 
 ### Synopsis (Generated)
 
-**Purpose:** Fund a local Toccata/simnet account alpha
+**Purpose:** Fund a local Toccata/simnet account stable
 
 #### Arguments
 
@@ -91,7 +91,7 @@ description: "Reference for the hardkas localnet commands (start, stop, reset, s
 
 ### Synopsis (Generated)
 
-**Purpose:** Distribute an exact initial KAS balance to dev accounts from the localnet Treasury (1 -&gt; N; the Treasury key is public by design, the same on every HardKAS localnet, and used on simnet only) alpha
+**Purpose:** Distribute an exact initial KAS balance to dev accounts from the localnet Treasury (1 -&gt; N; the Treasury key is public by design, the same on every HardKAS localnet, and used on simnet only) stable
 
 #### Options
 
@@ -109,7 +109,7 @@ description: "Reference for the hardkas localnet commands (start, stop, reset, s
 
 ### Synopsis (Generated)
 
-**Purpose:** Create a real simnet account: a random key, stored in plaintext in .hardkas/accounts.real.json alpha
+**Purpose:** Create a real simnet account: a random key, stored in plaintext in .hardkas/accounts.real.json stable
 
 #### Arguments
 
@@ -157,7 +157,7 @@ description: "Reference for the hardkas localnet commands (start, stop, reset, s
 
 ### Synopsis (Generated)
 
-**Purpose:** Create a deterministic snapshot of current localnet state alpha
+**Purpose:** Create a deterministic snapshot of current localnet state stable
 
 #### Arguments
 
@@ -174,7 +174,7 @@ description: "Reference for the hardkas localnet commands (start, stop, reset, s
 
 ### Synopsis (Generated)
 
-**Purpose:** Restore a snapshot's missing artifacts into the workspace; never removes or overwrites one alpha
+**Purpose:** Restore a snapshot's missing artifacts into the workspace; never removes or overwrites one stable
 
 #### Arguments
 

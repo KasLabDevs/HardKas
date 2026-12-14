@@ -32,22 +32,15 @@ export class AtomicJournalEscrowStore extends Map<string, EscrowRecord> {
         return;
       } catch (err: any) {
         if (err.code === "EEXIST") {
-          try {
-            const stats = fs.statSync(this.lockPath);
-            if (Date.now() - stats.mtimeMs > 10_000) {
-              // Stale lock over 10s old
-              try { fs.unlinkSync(this.lockPath); } catch {}
-              continue;
-            }
-          } catch {}
-          // Busy wait briefly
+          // MB-14: fail closed on contention — never delete another holder's lock or proceed unlocked
           const start = Date.now();
           while (Date.now() - start < retryDelayMs) {}
-        } else {
-          break;
+          continue;
         }
+        throw new Error(`ATOMIC_JOURNAL_LOCK_ERROR: Failed to acquire escrow journal lock at ${this.lockPath}: ${err?.message ?? String(err)}`);
       }
     }
+    throw new Error(`ATOMIC_JOURNAL_LOCK_TIMEOUT: Timed out waiting for escrow journal lock at ${this.lockPath}. Refusing to write without holding the lock.`);
   }
 
   private releaseLock(): void {
@@ -59,65 +52,69 @@ export class AtomicJournalEscrowStore extends Map<string, EscrowRecord> {
   }
 
   loadFromDisk(): void {
+    if (!fs.existsSync(this.storePath)) return;
+    let raw: string;
     try {
-      if (!fs.existsSync(this.storePath)) return;
       const stats = fs.statSync(this.storePath);
       this.lastMtime = stats.mtimeMs;
-      const raw = fs.readFileSync(this.storePath, "utf8");
-      if (!raw || raw.trim() === "") return;
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        for (const item of parsed) {
-          if (item && item.id) {
-            super.set(item.id, item);
-          }
-        }
-      } else if (typeof parsed === "object") {
-        for (const [id, item] of Object.entries(parsed)) {
-          if (item && (item as any).id) {
-            super.set(id, item as EscrowRecord);
-          }
+      raw = fs.readFileSync(this.storePath, "utf8");
+    } catch (err: any) {
+      throw new Error(`ATOMIC_JOURNAL_READ_ERROR: Cannot read escrow journal at ${this.storePath}: ${err?.message ?? String(err)}`);
+    }
+    if (!raw || raw.trim() === "") return;
+    let parsed: any;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (err: any) {
+      // MB-14: never silently treat corrupt JSON as empty and overwrite it on next write
+      throw new Error(`ATOMIC_JOURNAL_CORRUPT: Escrow journal at ${this.storePath} contains invalid JSON (${err?.message ?? String(err)}). Refusing to discard records.`);
+    }
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (item && item.id) {
+          super.set(item.id, item);
         }
       }
-    } catch (err) {
-      console.warn("AtomicJournalEscrowStore: Failed to load escrow store from disk:", err);
+    } else if (parsed && typeof parsed === "object") {
+      for (const [id, item] of Object.entries(parsed)) {
+        if (item && (item as any).id) {
+          super.set(id, item as EscrowRecord);
+        }
+      }
     }
   }
 
   private checkReload(): void {
-    try {
-      if (!fs.existsSync(this.storePath)) return;
-      const stats = fs.statSync(this.storePath);
-      if (stats.mtimeMs > this.lastMtime) {
-        this.loadFromDisk();
-      }
-    } catch {}
+    if (!fs.existsSync(this.storePath)) return;
+    const stats = fs.statSync(this.storePath);
+    if (stats.mtimeMs > this.lastMtime) {
+      this.loadFromDisk();
+    }
   }
 
   private writeToDiskWithoutLock(): void {
-    try {
-      const dir = path.dirname(this.storePath);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      const tempPath = `${this.storePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}`;
-      const records = Array.from(this.values());
-      const data = JSON.stringify(records, bigIntReplacer, 2);
+    const dir = path.dirname(this.storePath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const tempPath = `${this.storePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}`;
+    const records = Array.from(this.values());
+    const data = JSON.stringify(records, bigIntReplacer, 2);
 
-      const fd = fs.openSync(tempPath, "w");
+    const fd = fs.openSync(tempPath, "w");
+    try {
       fs.writeSync(fd, data, 0, "utf8");
       try {
         fs.fdatasyncSync(fd);
       } catch {
         fs.fsyncSync(fd);
       }
+    } finally {
       fs.closeSync(fd);
-
-      fs.renameSync(tempPath, this.storePath);
-      try {
-        this.lastMtime = fs.statSync(this.storePath).mtimeMs;
-      } catch {}
-    } catch (err) {
-      console.error("AtomicJournalEscrowStore: Failed to flush to disk:", err);
     }
+
+    fs.renameSync(tempPath, this.storePath);
+    try {
+      this.lastMtime = fs.statSync(this.storePath).mtimeMs;
+    } catch {}
   }
 
   override get(key: string): EscrowRecord | undefined {

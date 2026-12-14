@@ -75,8 +75,8 @@ the content and refuses a mismatch (`ARTIFACT_HASH_MISMATCH`). This catches a ch
 - `hardkas verify` checks integrity and lineage across `.hardkas/artifacts` (or a path you give). It replays nothing.
 - `hardkas artifact verify <path>` checks one artifact, offline. With `--network <network>` it also checks the
   transaction on a node of its own network (`NETWORK_OBSERVED`), and with `--require consensus` it requires a
-  confirmation depth (`CONSENSUS_CONFIRMED`, by HardKAS's confirmation policy; not finality). Mainnet records are
-  checked offline only.
+  confirmation depth (`CONSENSUS_CONFIRMED`, by HardKAS's confirmation policy; not finality). For a mainnet record
+  (experimental, read-only in 1.0.2; 1.0.1 and earlier check it offline only) these levels read a mainnet node you name.
 - `hardkas artifact verify <path> --strict` adds semantic and operational checks: the current hash version, a lineage
   on every artifact, and the references below.
 

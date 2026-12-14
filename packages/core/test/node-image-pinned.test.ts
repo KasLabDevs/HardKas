@@ -7,10 +7,11 @@ const DIGEST = "f85da74b9514584451f83a2cbea3aa93f700248302fe7e3e0ab17288f93c905b
 
 describe("isPinnedImageReference", () => {
   it("a reference pinned by a sha256 digest passes; a tag, a bad digest or a non-string does not", () => {
-    for (const image of [KASPAD_REFERENCE_IMAGE, CPUMINER_REFERENCE_IMAGE, `kaspanet/rusty-kaspad@sha256:${DIGEST}`, `registry.local:5000/kaspad:dev@sha256:${DIGEST}`]) {
+    // a local image id (an image built on this machine has no registry digest) is pinned too
+    for (const image of [KASPAD_REFERENCE_IMAGE, CPUMINER_REFERENCE_IMAGE, `kaspanet/rusty-kaspad@sha256:${DIGEST}`, `registry.local:5000/kaspad:dev@sha256:${DIGEST}`, `sha256:${DIGEST}`]) {
       expect(isPinnedImageReference(image), image).toBe(true);
     }
-    for (const image of ["kaspanet/rusty-kaspad:latest", "kaspanet/rusty-kaspad:v2.1.0", "kaspanet/rusty-kaspad", "", " ", `x@sha256:${DIGEST.slice(1)}`, `x@sha256:${DIGEST.toUpperCase()}`, `x@sha512:${DIGEST}`, `@sha256:${DIGEST}`, `a b@sha256:${DIGEST}`, undefined, null, 42]) {
+    for (const image of ["kaspanet/rusty-kaspad:latest", "kaspanet/rusty-kaspad:v2.1.0", "kaspanet/rusty-kaspad", "", " ", `x@sha256:${DIGEST.slice(1)}`, `x@sha256:${DIGEST.toUpperCase()}`, `x@sha512:${DIGEST}`, `@sha256:${DIGEST}`, `a b@sha256:${DIGEST}`, `sha256:${DIGEST.slice(1)}`, `sha256:${DIGEST.toUpperCase()}`, ` sha256:${DIGEST}`, undefined, null, 42]) {
       expect(isPinnedImageReference(image), JSON.stringify(image)).toBe(false);
     }
   });

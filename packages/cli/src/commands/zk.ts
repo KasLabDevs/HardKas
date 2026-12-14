@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { assertMainnetTransactionsDisabled, summarizeNodeIdentity } from "@hardkas/core";
+import { assertMainnetFeatureDisabled, summarizeNodeIdentity } from "@hardkas/core";
 import { getOutput } from "../output.js";
 import { UI } from "../ui.js";
 import { HardkasCliError, HardkasExitCode } from "../cli-errors.js";
@@ -183,19 +183,19 @@ export function registerZkCommands(program: Command) {
   toccata
     .command("build-scripts")
     .description(
-      "Build P2SH redeem and signature scripts for a RISC Zero Groth16 receipt (the receipt's claim is cross-checked against imageId/journalHash). Modes: proof-only (default; the lock binds the image id only: any holder of a valid receipt spends) or proof-and-output-bound (the redeem script also enforces the payout/change outputs by introspection). Simnet address only unless public networks are requested (proof-only also needs the acknowledgement)"
+      "Build P2SH redeem and signature scripts for a RISC Zero Groth16 receipt (the receipt's claim is cross-checked against imageId/journalHash). Modes: proof-and-output-bound (default; the redeem script enforces the payout/change outputs by introspection, requiring --payout-address and --payout-amount) or proof-only (blocked unless --mode proof-only --ack-image-id-only-lock are passed; the lock binds the image id only, so anyone holding a valid receipt can spend or front-run). Simnet address only unless public networks are requested"
     )
     .requiredOption("--image-id <hex>", "32-byte hex Image ID")
     .requiredOption("--journal-hash <hex>", "32-byte hex Journal Hash")
     .requiredOption("--receipt <pathOrHex>", "Path to receipt file (.hex) or raw receipt hex string")
-    .option("--mode <mode>", "Binding mode: 'proof-only' (unbound outputs) or 'proof-and-output-bound' (consensus output introspection)", "proof-only")
+    .option("--mode <mode>", "Binding mode: 'proof-and-output-bound' (default, consensus output introspection) or 'proof-only' (unbound outputs; requires --ack-image-id-only-lock)", "proof-and-output-bound")
     .option("--payout-address <address>", "Consensus-bound recipient address (required if mode is proof-and-output-bound)")
     .option("--payout-amount <sompi>", "Consensus-bound payout amount in sompi (required if mode is proof-and-output-bound)")
     .option("--change-address <address>", "Optional consensus-bound change address")
     .option("--change-amount <sompi>", "Optional consensus-bound change amount in sompi")
     .option("--max-fee <sompi>", "proof-and-output-bound: the most the lock may pay as fee; a UTXO above the bound outputs plus this stays locked (default 50000000)")
-    .option("--address-network <networks>", "Also return the P2SH address for testnet-10; proof-only needs --ack-image-id-only-lock, and is never built for a public test program (an output-bound lock of one is, with a warning: anyone can trigger its payout). mainnet (any spelling) is refused while mainnet is locked down (MAINNET_SIGNING_DISABLED): nothing is built")
-    .option("--ack-image-id-only-lock", "Acknowledge that a proof-only lock binds only the image id (anyone with a valid receipt can spend, replay or front-run)", false)
+    .option("--address-network <networks>", "Also return the P2SH address for testnet-10; proof-only is never built for a public test program (an output-bound lock of one is, with a warning: anyone can trigger its payout). mainnet (any spelling) is refused (MAINNET_SIGNING_DISABLED): ZK stays off mainnet, so nothing is built")
+    .option("--ack-image-id-only-lock", "Required explicit opt-in for --mode proof-only: acknowledge that the lock binds only the image id (anyone with a valid receipt can spend, replay or front-run)", false)
     .option("--json", "Output as JSON", false)
     .action(
       async (options: {
@@ -215,7 +215,7 @@ export function registerZkCommands(program: Command) {
         // ESCALÓN 4 · P37: the networks are decided first (a mainnet one is refused before the receipt is read)
         const addressNetworks = parseAddressNetworks(options.addressNetwork);
         const receiptHex = await readReceiptOption(options.receipt);
-        const mode = options.mode ?? "proof-only";
+        const mode = options.mode ?? "proof-and-output-bound";
         if (mode !== "proof-only" && mode !== "proof-and-output-bound") {
           throw new HardkasCliError("ZK_BINDING_MODE_INVALID", `--mode must be 'proof-only' or 'proof-and-output-bound', got '${mode}'`, { exitCode: 1 });
         }
@@ -239,12 +239,15 @@ export function registerZkCommands(program: Command) {
               : {}),
             ...(options.maxFee !== undefined ? { maxFeeSompi: parseSompiOption("--max-fee", options.maxFee) } : {})
           };
-        } else if (options.payoutAddress || options.payoutAmount || options.changeAddress || options.changeAmount || options.maxFee) {
-          throw new HardkasCliError(
-            "ZK_BINDING_OPTIONS_WITHOUT_MODE",
-            "--payout-*, --change-* and --max-fee bind outputs only with --mode proof-and-output-bound; nothing was built",
-            { exitCode: 1 }
-          );
+        } else {
+          if (options.payoutAddress || options.payoutAmount || options.changeAddress || options.changeAmount || options.maxFee) {
+            throw new HardkasCliError(
+              "ZK_BINDING_OPTIONS_WITHOUT_MODE",
+              "--payout-*, --change-* and --max-fee bind outputs only with --mode proof-and-output-bound; nothing was built",
+              { exitCode: 1 }
+            );
+          }
+          bindingPolicy = { mode: "proof-only" };
         }
         const { buildR0Groth16Scripts } = await import("@hardkas/sdk");
         const result = buildR0Groth16Scripts({
@@ -372,7 +375,7 @@ export function registerZkCommands(program: Command) {
     .option("--scripts <file>", "The lock's record: the JSON 'zk toccata build-scripts --json' printed (its parameters are used; its scripts must be the ones the receipt rebuilds)")
     .option("--image-id <hex>", "Without --scripts: the lock's 32-byte hex Image ID")
     .option("--journal-hash <hex>", "Without --scripts: the lock's 32-byte hex Journal Hash")
-    .option("--mode <mode>", "Without --scripts: the lock's binding mode, 'proof-only' (default) or 'proof-and-output-bound'")
+    .option("--mode <mode>", "Without --scripts: the lock's binding mode, 'proof-and-output-bound' (default) or 'proof-only' (requires --ack-image-id-only-lock)")
     .option("--payout-address <address>", "Without --scripts, proof-and-output-bound: the lock's bound payout address")
     .option("--payout-amount <sompi>", "Without --scripts, proof-and-output-bound: the lock's bound payout amount in sompi")
     .option("--change-address <address>", "Without --scripts, proof-and-output-bound: the lock's bound change address")
@@ -381,7 +384,7 @@ export function registerZkCommands(program: Command) {
     .option("--to <address>", "proof-only: where the UTXO minus the fee goes (required); proof-and-output-bound: the bound payout (default; another address is refused)")
     .option("--fee <sompi>", "proof-only: the fee in sompi (default: the recommended fee for the measured spend); proof-and-output-bound: implied by the lock (a different one is refused)")
     .option("--compute-budget <n>", "The input's compute budget (default 1600; at least what the verifier needs)")
-    .option("--ack-image-id-only-lock", "testnet-10, proof-only: acknowledge that the lock binds only the image id (whoever sees the proof in the mempool can redirect the spend)", false)
+    .option("--ack-image-id-only-lock", "Required explicit opt-in for proof-only: acknowledge that the lock binds only the image id (whoever sees the proof in the mempool can redirect the spend)", false)
     .option("--network <name>", "Network: simnet or testnet-10 (default: the workspace's, else simnet). mainnet is refused; testnet-10 needs experimental + network.allowPublic in the config")
     .option("--url <url>", "Node wRPC (JSON) endpoint (default: the one the workspace declares for the network; simnet: the canonical localnet)")
     .option("--yes", "Confirm the broadcast. Required unless the network is simnet: without it the spend is refused (NOT EXECUTED, exit 3) and nothing is written", false)
@@ -507,8 +510,8 @@ async function readZkScriptsRecord(file: string, invalid: (message: string) => H
  * the record claims — image id, journal hash, binding mode and, output-bound, its payout and change — and, when the
  * caller gives any, against the caller's expectations too (both must hold; the issues of both are reported). The record
  * itself must be its redeem script's: its P2SH script public key the hash of it, each address it carries (simnet,
- * testnet-10) that script's address on that network — what a user funds. Mainnet addresses are never computed (locked
- * down). Offline: no node.
+ * testnet-10) that script's address on that network — what a user funds. Mainnet addresses are never computed (ZK stays
+ * off mainnet). Offline: no node.
  */
 async function verifyZkScriptsRecord(file: string, expected: Record<string, unknown>): Promise<any> {
   const { record, bindingPolicy } = await readZkScriptsRecord(file, (message) =>
@@ -583,16 +586,17 @@ async function zkLockParameters(options: ZkSpendCliOptions): Promise<{ imageId: 
   if (options.scripts !== undefined) {
     if (given.length > 0) throw usage("ZK_SPEND_LOCK_OPTIONS_CONFLICT", `--scripts gives the lock's parameters; do not also pass ${given.map((k) => "--" + k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase())).join(", ")}.`);
     const { record, bindingPolicy } = await readZkScriptsRecord(options.scripts, (message) => usage("ZK_SPEND_SCRIPTS_INVALID", message));
-    return { imageId: record.imageId, journalHash: record.journalHash, ...(bindingPolicy ? { bindingPolicy } : {}), record };
+    const effectivePolicy = bindingPolicy ?? (record.bindingMode === "proof-only" ? { mode: "proof-only" as const } : undefined);
+    return { imageId: record.imageId, journalHash: record.journalHash, ...(effectivePolicy ? { bindingPolicy: effectivePolicy } : {}), record };
   }
   if (!options.imageId || !options.journalHash) throw usage("ZK_SPEND_LOCK_REQUIRED", "Give the lock: --scripts <record>, or --image-id and --journal-hash (and its binding options).");
-  const mode = options.mode ?? "proof-only";
+  const mode = options.mode ?? "proof-and-output-bound";
   if (mode !== "proof-only" && mode !== "proof-and-output-bound") throw usage("ZK_BINDING_MODE_INVALID", `--mode must be 'proof-only' or 'proof-and-output-bound', got '${mode}'.`);
   if (mode === "proof-only") {
     if (options.payoutAddress || options.payoutAmount || options.changeAddress || options.changeAmount || options.maxFee) {
       throw usage("ZK_BINDING_OPTIONS_WITHOUT_MODE", "--payout-*, --change-* and --max-fee describe a lock of --mode proof-and-output-bound.");
     }
-    return { imageId: options.imageId, journalHash: options.journalHash };
+    return { imageId: options.imageId, journalHash: options.journalHash, bindingPolicy: { mode: "proof-only" as const } };
   }
   if (!options.payoutAddress || !options.payoutAmount) throw usage("ZK_BINDING_POLICY_INCOMPLETE", "--payout-address and --payout-amount describe a proof-and-output-bound lock.");
   if ((options.changeAddress === undefined) !== (options.changeAmount === undefined)) throw usage("ZK_BINDING_POLICY_INCOMPLETE", "--change-address and --change-amount go together.");
@@ -628,12 +632,11 @@ const jsonSafe = (v: unknown): any => JSON.parse(JSON.stringify(v, (_k, x) => (t
 
 async function runZkSpend(options: ZkSpendCliOptions): Promise<void> {
   const { invocationWorkspaceRoot } = await import("../workspace-root.js");
-  const { refuseMainnetBroadcast, workspaceConfigForGuard } = await import("../mainnet-guard.js");
+  const { namedNetworks, workspaceConfigForGuard } = await import("../mainnet-guard.js");
   const workspaceRoot = invocationWorkspaceRoot();
   const config = await workspaceConfigForGuard(workspaceRoot);
-  // MAINNET TOTAL LOCKDOWN: a spend is a broadcast; refused first — before the network is resolved, the confirmation is
-  // asked, the receipt is read or any node is contacted (any spelling, an alias that declares it, the workspace's own)
-  refuseMainnetBroadcast(config, [options.network], "zk toccata spend", options.network === undefined);
+  // Option B: ZK / Toccata R0 spend remains disabled on mainnet; refused before confirmation or node dials.
+  assertMainnetFeatureDisabled("broadcast", namedNetworks(config, [options.network], options.network === undefined), "zk toccata spend");
   const network = await zkNodeNetwork(options.network, config);
   // AUX-11 (tx send's rule): off simnet, nothing happens without --yes
   if (!options.yes && network !== "simnet") {
@@ -771,10 +774,10 @@ async function runZkSpend(options: ZkSpendCliOptions): Promise<void> {
 
 async function runZkObserve(txId: string, options: { fact?: string; network?: string; url?: string; json?: boolean }): Promise<void> {
   const { invocationWorkspaceRoot } = await import("../workspace-root.js");
-  const { refuseMainnetConnection, workspaceConfigForGuard } = await import("../mainnet-guard.js");
+  const { namedNetworks, workspaceConfigForGuard } = await import("../mainnet-guard.js");
   const workspaceRoot = invocationWorkspaceRoot();
   const config = await workspaceConfigForGuard(workspaceRoot);
-  refuseMainnetConnection(config, [options.network], "zk toccata observe", options.network === undefined);
+  assertMainnetFeatureDisabled("connect", namedNetworks(config, [options.network], options.network === undefined), "zk toccata observe");
   const network = await zkNodeNetwork(options.network, config);
   if (!/^[0-9a-f]{64}$/.test(txId)) throw new HardkasCliError("ZK_OBSERVE_TXID_INVALID", `<txId> must be 64 lowercase hex, got '${txId}'. Nothing was observed.`, { exitCode: HardkasExitCode.USAGE_ERROR });
   const { HardkasSchemas, checkArtifactIdentity, enumerateWorkspaceArtifactsSync, deriveZkOperationStatus } = await import("@hardkas/artifacts");
@@ -866,20 +869,20 @@ function parseSompiOption(name: string, raw: string): bigint {
 
 
 /**
- * ESCALÓN 4 · P37 · MAINNET TOTAL LOCKDOWN: a lock's signature script is the authorization of its spend, so a mainnet
+ * ESCALÓN 4 · P37 · MAINNET POLICY: a lock's signature script is the authorization of its spend, so a mainnet
  * address network, in any spelling (`mainnet`, `mainnet-<n>`, `kaspa`, `kaspa-mainnet`, any case), is refused with
  * MAINNET_SIGNING_DISABLED before anything is read or built (the SDK refuses it too). Then only testnet-10 is accepted.
  */
 function parseAddressNetworks(raw: string | undefined): Array<"testnet-10"> {
   if (raw === undefined) return [];
   const parts = raw.split(",").map((s) => s.trim()).filter(Boolean);
-  assertMainnetTransactionsDisabled("sign", parts, "zk toccata build-scripts --address-network: no mainnet lock is built");
+  assertMainnetFeatureDisabled("sign", parts, "zk toccata build-scripts --address-network: no mainnet lock is built");
   const out: Array<"testnet-10"> = [];
   for (const part of parts) {
     if (part !== "testnet-10") {
       throw new HardkasCliError(
         "ZK_ADDRESS_NETWORK_INVALID",
-        `--address-network accepts testnet-10 (mainnet is locked down), got '${part}'. Nothing was done.`,
+        `--address-network accepts testnet-10 (ZK stays off mainnet), got '${part}'. Nothing was done.`,
         { exitCode: HardkasExitCode.USAGE_ERROR }
       );
     }

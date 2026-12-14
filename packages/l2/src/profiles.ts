@@ -34,7 +34,7 @@ export interface L2EndpointVerification {
 
 /**
  * - allowed: signing/broadcast permitted (still subject to chain binding and fee policy).
- * - requires-explicit-mainnet-authorization: a mainnet profile. MAINNET TOTAL LOCKDOWN: never signed for, broadcast to or
+ * - requires-explicit-mainnet-authorization: a mainnet profile. MAINNET POLICY: never signed for, broadcast to or
  *   connected to; `allowMainnet: true` / `--allow-mainnet` no longer authorize it (they have no effect).
  * - disabled: never sign or broadcast for this profile.
  */
@@ -221,7 +221,7 @@ export const BUILTIN_L2_PROFILES: readonly L2NetworkProfile[] = [
       riskProfile: "high",
       notes: [
         "Igra MAINNET (chain ID 38833): real funds.",
-        "Mainnet is locked down in HardKAS: no signing, no broadcast and no connection (reads included); allowMainnet / --allow-mainnet have no effect.",
+        "HardKAS keeps L2 mainnet off: no signing, no broadcast and no connection (reads included); allowMainnet / --allow-mainnet have no effect.",
         ...IGRA_COMMON_NOTES
       ]
     }

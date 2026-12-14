@@ -111,7 +111,7 @@ export function registerAccountsCommands(program: Command) {
     .option("--address <address>", "Kaspa address")
     .option(
       "--network <network>",
-      "Network the key is for (default: the address's: kaspasim simnet, kaspadev devnet; a kaspatest address needs testnet-<n> here or in the workspace). A mainnet network or address is refused while mainnet is locked down (MAINNET_SIGNING_DISABLED)"
+      "Network the key is for (default: the address's: kaspasim simnet, kaspadev devnet; a kaspatest address needs testnet-<n> here or in the workspace). A mainnet network or address is refused: HardKAS takes no mainnet key (MAINNET_SIGNING_DISABLED)"
     )
     .option(
       "--private-key <hex>",
@@ -256,7 +256,7 @@ export function registerAccountsCommands(program: Command) {
     .option("--count <number>", "Number of accounts to generate", "1")
     .option(
       "--network <network>",
-      "Kaspa network (simnet, testnet-10; mainnet is refused while mainnet is locked down: MAINNET_SIGNING_DISABLED)",
+      "Kaspa network (simnet, testnet-10; mainnet is refused: HardKAS makes no mainnet key, MAINNET_SIGNING_DISABLED)",
       "simnet"
     )
     .option("--password-stdin", "Read keystore password from stdin", false)
@@ -325,6 +325,7 @@ export function registerAccountsCommands(program: Command) {
     .option("--network <name>", "Kaspa network name (default: the workspace's default target)")
     .option("--provider <type>", "Provider mode (auto, rpc, simulated)", "auto")
     .option("--url <url>", "RPC URL (optional override)")
+    .option("--insecure-transport", "Allow plaintext ws:// on a non-loopback public network endpoint (UNSAFE)", false)
     .option(
       "--local",
       "Read the simulator state file (.hardkas/localnet.json) instead of a node",
@@ -338,7 +339,8 @@ export function registerAccountsCommands(program: Command) {
           ...(options.network ? { network: options.network } : {}),
           provider: options.provider ?? "auto",
           url: options.url ?? "",
-          local: options.local
+          local: options.local,
+          ...(options.insecureTransport === true ? { allowInsecureTransport: true } : {})
         });
         if (options.json) {
           getOutput().writeJson({ ok: true, command: "accounts balance", mode: "cli", result });
@@ -394,21 +396,29 @@ export function registerAccountsCommands(program: Command) {
 
   accountsCmd
     .command("consolidate <account>")
-    .description(`Consolidate dust UTXOs into a single UTXO ${UI.maturity("alpha")}`)
+    // CONSOLIDATE-BATCH-FITS (2026-12-04): the default batch was 256 ("max 512"), which no standard transaction holds
+    // (88 Schnorr inputs at most): the planner refused it. 70 is WalletToolkit.consolidate()'s default too.
+    .description(
+      `Merge an account's UTXOs, smallest first, in batches (each batch one transaction to the account's own address); without --execute it only estimates the batches ${UI.maturity("preview")}`
+    )
     .option("--network <name>", "Kaspa network name")
     .option("--provider <type>", "Provider mode (auto, rpc, simulated)", "auto")
     .option("--url <url>", "RPC URL (optional override)")
-    .option("--target-utxos <n>", "Target number of UTXOs to leave behind", "20")
+    .option(
+      "--target-utxos <n>",
+      "Stop once the account holds this many UTXOs or fewer (the last batch can leave fewer); an account that already holds this many or fewer is left as it is",
+      "20"
+    )
     .option(
       "--batch-size <n>",
-      "Number of UTXOs to consolidate per batch (max 512)",
-      "256"
+      "UTXOs per batch, one transaction each. One standard transaction holds at most 88 Schnorr inputs: a larger batch is refused when it is planned (MULTI_TRANSACTION_PLAN_REQUIRED), before anything is signed",
+      "70"
     )
     .option("--min-utxo <sompi>", "Minimum UTXO size to consolidate in sompi")
     .option("--dry-run", "Only estimate batches (default if --execute is not provided)")
     .option("--execute", "Execute the consolidation (requires --yes to broadcast)")
     .option("--yes", "Confirm broadcast for execution")
-    .option("--allow-mainnet", "No effect: mainnet is blocked (MAINNET TOTAL LOCKDOWN) and executing on mainnet stays refused (MAINNET_BROADCAST_DISABLED)")
+    .option("--allow-mainnet", "No effect: executing on mainnet stays refused, since HardKAS keys never sign on mainnet (MAINNET_SIGNING_DISABLED)")
     .option("--password-env <env>", "Read the encrypted account's keystore password from this environment variable (read once, before the first batch)")
     .option("--password-stdin", "Read the encrypted account's keystore password from stdin")
     .option("--json", "Output as JSON", false)

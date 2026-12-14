@@ -5,9 +5,11 @@ import {
   UtxoLedger,
   createDefaultDevAccounts,
   signInputForAccount,
-  DEFAULT_BLOCK_REWARD_SOMPI,
   type SimulatorUtxo
 } from "../src/index.js";
+
+/** params.rs SIMNET_PARAMS pre_deflationary_phase_base_subsidy (TenBps: 50e9 / 10); a simnet node pays 5e9 per block. */
+const SIMNET_SUBSIDY = 5_000_000_000n;
 
 describe("DagChain & Mining Engine", () => {
   const accounts = createDefaultDevAccounts("simnet");
@@ -96,11 +98,17 @@ describe("DagChain & Mining Engine", () => {
     // 4. Alice received the change
     expect(ledger.getBalance(alice.address)).toBe(change);
 
-    // 5. Miner received block reward + transaction fee
-    const expectedMinerReward = DEFAULT_BLOCK_REWARD_SOMPI + fee;
-    expect(ledger.getBalance(miner.address)).toBe(expectedMinerReward);
-
-    // 6. Block includes transactions
+    // 5. Block includes transactions; its coinbase pays the genesis, a non-DAA block: no output, so no reward yet
     expect(block.transactions.length).toBe(2); // Coinbase + Alice's tx
+    expect(block.transactions[0]!.outputs).toHaveLength(0);
+    expect(ledger.getBalance(miner.address)).toBe(0n);
+
+    // 6. The next block's coinbase pays the merged block's miner its subsidy (simnet: 50 KAS) + the fees it accepted;
+    //    the virtual accepts that coinbase (coinbase.rs expected_coinbase_transaction; on a simnet node a block with a
+    //    4 KAS fee transaction is paid 90 KAS by the block merging it)
+    const next = dag.mineBlock(miner.address, miner.scriptPublicKey, mempool, ledger);
+    expect(next.transactions.length).toBe(1);
+    expect(next.transactions[0]!.outputs.map((o) => BigInt(o.amount))).toEqual([SIMNET_SUBSIDY + fee]);
+    expect(ledger.getBalance(miner.address)).toBe(SIMNET_SUBSIDY + fee);
   });
 });

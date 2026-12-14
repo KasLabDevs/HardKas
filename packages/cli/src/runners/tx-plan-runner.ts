@@ -23,7 +23,7 @@ import {
   type UtxoProvider
 } from "@hardkas/tx-builder";
 import { createTxPlanArtifact, finalizeTxPlanIdentity, TxPlanArtifact } from "@hardkas/artifacts";
-import { getCoinbaseMaturity, sha256hex, SelectedUtxoInvalidatedError, HardkasError, assertMainnetConnectionsDisabled, declaredNetworkIdOf } from "@hardkas/core";
+import { getCoinbaseMaturity, sha256hex, SelectedUtxoInvalidatedError, HardkasError, assertMainnetConnectionsDisabled, declaredNetworkIdOf, isMainnetNetworkId } from "@hardkas/core";
 
 /**
  * HARDKAS-NETWORK-PORTABILITY-1 (C2): nothing spendable is the same typed refusal on every backend (it was an untyped
@@ -101,6 +101,13 @@ export interface TxPlanRunnerInput {
   lockTimeMs?: string;
   /** CLTV · `--confirm-distant-lock-time`: allow a lock more than about a day past the node's position (refused otherwise). */
   confirmDistantLockTime?: boolean;
+  /**
+   * MB-02 · `tx plan --allow-new-payment-after-unknown`: plan this payment although an earlier submission of the same
+   * payment (same sender, recipient and amount), recorded in this workspace, has an outcome nobody knows. Without it
+   * such a plan is refused (PAYMENT_OUTCOME_UNRESOLVED): the node may hold that transaction, and a second one would
+   * pay twice. Node networks only (the simulator's sends have no unknown outcome).
+   */
+  allowNewPaymentAfterUnknown?: boolean;
 }
 
 /**
@@ -110,6 +117,26 @@ export interface TxPlanRunnerInput {
  */
 const DISTANT_LOCK_MS = 86_400_000n;
 const DISTANT_LOCK_DAA = 864_000n;
+
+/**
+ * CLTV · a lock more than about a day past the node's position (`point`) needs --confirm-distant-lock-time (a DAA score
+ * taken for a time, or computed on another network's rate, locks the funds far longer than meant); one the node position
+ * cannot place is refused too (LOCK_TIME_DISTANT_UNCONFIRMED, nothing planned).
+ */
+function refuseDistantLockTime(lockTime: PlanLockTime, point: LockTimeChainPoint, confirmed: boolean | undefined): void {
+  const value = lockTimeValueOf(lockTime);
+  const distance = lockTimeDistance(value, point);
+  const limit = "daaScore" in lockTime ? DISTANT_LOCK_DAA : DISTANT_LOCK_MS;
+  if (confirmed || (distance !== undefined && distance <= limit)) return;
+  const where = "daaScore" in lockTime ? `virtual DAA score ${point.virtualDaaScore ?? "unknown"}` : `past median time ${point.pastMedianTimeMs ?? "unknown"} ms`;
+  throw new HardkasError(
+    "LOCK_TIME_DISTANT_UNCONFIRMED",
+    `the lock time ${describeLockTime(value)} is ${distance === undefined ? "at an unknown distance" : `${distance} ${"daaScore" in lockTime ? "DAA" : "ms"}`} past the node's ${where}, ` +
+      `more than about a day (${limit} ${"daaScore" in lockTime ? "DAA at 10 DAA per second" : "ms"}): the funds stay unspendable by this transaction until then. ` +
+      "Check the value and pass --confirm-distant-lock-time to plan it. Nothing was planned.",
+    { metadata: { lockTime: value.toString(), ...(distance !== undefined ? { distance: distance.toString() } : {}) } }
+  );
+}
 
 /** CLTV · the typed lock time of `--lock-time-daa` / `--lock-time-ms` (one of them), checked before anything connects. */
 function cliLockTime(input: TxPlanRunnerInput): PlanLockTime | undefined {
@@ -168,6 +195,120 @@ function cliRecipientsOf(input: TxPlanRunnerInput): Array<{ to: string; amount: 
 }
 
 /**
+ * MAINNET-ONE-DOOR-1 (decision 2) · a mainnet plan, made by the SDK's planner (`sdk.tx.plan`). On mainnet only HardKAS's
+ * own planner records a plan as authored by this user on this computer: the public `recordAuthoredPlan` refuses mainnet
+ * plans, and a mainnet send (and the wallet route) refuses a plan with no record. The planner's rules are the same (the
+ * kaspa-wasm Generator, the fee limit, the fee-rate bound, MB-02, covenant UTXOs left out, the lock time recorded with
+ * the node's position), on a node that says it is synced. The CLI's own refusals stay around it, before anything is
+ * planned: a distant lock time without --confirm-distant-lock-time, and a change address other than the payer's (a
+ * mainnet send refuses one: TX_CHANGE_NOT_PAYER). Not available on mainnet: `--provider simulated` (a mainnet plan reads
+ * mainnet's node) and `--assumption-level` (the planner records the network it reads).
+ */
+async function planOnMainnetWithSdk(args: {
+  readonly input: TxPlanRunnerInput;
+  readonly recipients: ReadonlyArray<{ to: string; amount: string }> | undefined;
+  readonly execution: any;
+  readonly resolvedConfig: any;
+  readonly feeRate: bigint | undefined;
+  readonly maxFeeSompi: bigint | undefined;
+  readonly lockTime: PlanLockTime | undefined;
+}): Promise<TxPlanArtifact> {
+  const { input, execution, resolvedConfig } = args;
+  const { HardkasCliError, HardkasExitCode } = await import("../cli-errors.js");
+  if (input.provider === "simulated") {
+    throw new HardkasCliError("PROVIDER_CONFLICT", "A mainnet plan reads mainnet's node: --provider simulated cannot plan it. Nothing was planned.", {
+      exitCode: HardkasExitCode.USAGE_ERROR
+    });
+  }
+  if (input.assumptionLevel !== undefined) {
+    throw new HardkasCliError(
+      "TX_PLAN_USAGE",
+      "--assumption-level is not available for a mainnet plan: HardKAS's planner records the network it reads as the plan's assumption level. Nothing was planned.",
+      { exitCode: HardkasExitCode.USAGE_ERROR }
+    );
+  }
+  if (input.spentOutpoints !== undefined && input.spentOutpoints.size > 0) {
+    // an invariant, not a product rule: `tx batch` is refused on mainnet before anything is planned
+    throw new Error("INTERNAL: spentOutpoints belongs to tx batch, which is refused on mainnet before anything is planned");
+  }
+  const { assertAccountCompatible, resolveHardkasAccount, validateAddressNetwork } = await import("@hardkas/accounts");
+  // an address of another network (a raw `kaspatest:` address resolves to an account bound to no network, which the
+  // account check lets through): refused here, before the SDK opens, as its planner would refuse it after
+  const onMainnet = (address: unknown): void => {
+    if (typeof address === "string") validateAddressNetwork(address, "mainnet");
+  };
+  // the payer is on the plan's network, and the change goes back to it on mainnet: decided before anything connects
+  const payer = resolveHardkasAccount({ nameOrAddress: input.from, config: resolvedConfig, executionTarget: execution });
+  assertAccountCompatible(payer, execution);
+  onMainnet(payer.address);
+  let changeAddress: string | undefined;
+  if (input.changeAddress) {
+    const change = resolveHardkasAccount({ nameOrAddress: input.changeAddress, config: resolvedConfig, executionTarget: execution });
+    assertAccountCompatible(change, execution);
+    if (!change.address) {
+      throw new Error(`CHANGE_ADDRESS_UNRESOLVED: '${input.changeAddress}' resolves to an account without an address.`);
+    }
+    onMainnet(change.address);
+    if (change.address !== payer.address) {
+      throw new HardkasError(
+        "TX_CHANGE_NOT_PAYER",
+        `--change ${input.changeAddress} (${change.address}) is not the payer's address (${String(payer.address)}): on mainnet the change goes back to ` +
+          "the address the inputs are spent from, and a mainnet send refuses any other change address. Omit --change. Nothing was planned.",
+        { metadata: { changeAddress: change.address } }
+      );
+    }
+    changeAddress = change.address;
+  }
+  // MB-02 · the rule every other network's planner applies (below), with the CLI's own escape: decided from the
+  // workspace's records before anything connects. The SDK's planner asks it again once the node is open.
+  const paidTo = (args.recipients ?? [{ to: input.to as string, amount: input.amount as string }]).map((r) => {
+    const account = resolveHardkasAccount({ nameOrAddress: r.to, config: resolvedConfig, executionTarget: execution });
+    assertAccountCompatible(account, execution);
+    if (!account.address) {
+      throw new HardkasError("TX_PLAN_RECIPIENTS_INVALID", `recipient '${r.to}' resolves to an account without an address. Nothing was planned.`);
+    }
+    onMainnet(account.address);
+    return { address: account.address as string, amountSompi: parseKasToSompi(r.amount) };
+  });
+  const { Hardkas, assertNoUnresolvedPaymentConflict } = await import("@hardkas/sdk");
+  assertNoUnresolvedPaymentConflict({
+    workspaceRoot: input.workspaceRoot || process.cwd(),
+    config: resolvedConfig,
+    networkId: execution.network,
+    fromAddress: String(payer.address ?? input.from),
+    recipients: paidTo,
+    allowNewPaymentAfterUnknown: input.allowNewPaymentAfterUnknown === true,
+    escapeHint: "plan it with `hardkas tx plan ... --allow-new-payment-after-unknown`, then sign and send that plan"
+  });
+  const sdk = await Hardkas.open({
+    cwd: input.workspaceRoot || process.cwd(),
+    network: execution.network,
+    ...(input.targetName ? { target: input.targetName } : {}),
+    ...(input.url ? { rpcUrl: input.url } : {}),
+    requireSyncedNode: true
+  });
+  try {
+    if (args.lockTime !== undefined && !input.confirmDistantLockTime) {
+      refuseDistantLockTime(args.lockTime, await readLockTimeChainPoint(sdk.rpc as any), false);
+    }
+    return await sdk.tx.plan({
+      from: input.from,
+      ...(args.recipients !== undefined
+        ? { outputs: args.recipients.map((r) => ({ to: r.to, amount: r.amount })) }
+        : { to: input.to as string, amount: input.amount as string }),
+      ...(args.feeRate !== undefined ? { feeRate: args.feeRate } : {}),
+      ...(args.maxFeeSompi !== undefined ? { maxFeeSompi: args.maxFeeSompi } : {}),
+      ...(changeAddress !== undefined ? { changeAddress } : {}),
+      ...(args.lockTime !== undefined ? { lockTime: args.lockTime } : {}),
+      ...(input.allowNewPaymentAfterUnknown === true ? { allowNewPaymentAfterUnknown: true } : {}),
+      ...(input.workflowId ? { workflowId: input.workflowId } : {})
+    });
+  } finally {
+    await sdk.close();
+  }
+}
+
+/**
  * Reusable logic for transaction planning.
  */
 export async function runTxPlan(input: TxPlanRunnerInput): Promise<TxPlanArtifact> {
@@ -215,9 +356,10 @@ export async function runTxPlan(input: TxPlanRunnerInput): Promise<TxPlanArtifac
 
   const { resolveWorkspaceExecution, resolveProvider } = await import("@hardkas/config");
   const { assertAccountCompatible, resolveHardkasAccount } = await import("@hardkas/accounts");
-  // MAINNET TOTAL LOCKDOWN (lockdown oracle D2b): mainnet first, before the name is resolved as a HardKAS network — every
-  // spelling (`kaspa`, `mainnet-1`, `kaspa-mainnet`…), an alias that declares one, a target on it, or the workspace's
-  // own network when none is named — so it is never UNKNOWN_NETWORK
+  // MAINNET POLICY (lockdown oracle D2b): while MAINNET_CONNECTIONS_ENABLED is off, mainnet first, before the name is
+  // resolved as a HardKAS network — every spelling (`kaspa`, `mainnet-1`, `kaspa-mainnet`…), an alias that declares one,
+  // a target on it, or the workspace's own network when none is named — so it is never UNKNOWN_NETWORK. The switch is on
+  // in this build: this returns and a mainnet plan goes on to the resolution below
   const { refuseMainnetConnection, targetNetworkOf } = await import("../mainnet-guard.js");
   refuseMainnetConnection(resolvedConfig, [networkId, targetNetworkOf(resolvedConfig, targetName)], "tx plan", !targetName);
 
@@ -231,14 +373,33 @@ export async function runTxPlan(input: TxPlanRunnerInput): Promise<TxPlanArtifac
     ...(networkId ? { network: networkId } : {})
   });
   const execution = resolvedExecution.execution;
-  // MAINNET TOTAL LOCKDOWN: a plan on mainnet reads mainnet (UTXOs, DAA score, fee estimate): refused before any account,
-  // toolchain or endpoint is resolved (the network asked for and what its config entry declares)
+  // MAINNET POLICY: a plan on mainnet reads mainnet (UTXOs, DAA score, fee estimate): refused before any account,
+  // toolchain or endpoint is resolved (the network asked for and what its config entry declares) only while
+  // MAINNET_CONNECTIONS_ENABLED is off (on in this build: this returns)
   assertMainnetConnectionsDisabled(
     [execution.network, resolvedExecution.networkId, declaredNetworkIdOf(resolvedConfig, execution.network), declaredNetworkIdOf(resolvedConfig, resolvedExecution.networkId)],
     "tx plan"
   );
 
   const resolvedTargetName = resolvedExecution.targetName ?? execution.network;
+
+  // MAINNET-ONE-DOOR-1 (decision 2): a mainnet plan is made by the SDK's planner, the one that records it as authored here
+  // (planOnMainnetWithSdk); every other network is planned below, as before
+  if (
+    [execution.network, resolvedExecution.networkId].some(
+      (n) => typeof n === "string" && n.trim() !== "" && isMainnetNetworkId(declaredNetworkIdOf(resolvedConfig, n) ?? n)
+    )
+  ) {
+    return planOnMainnetWithSdk({
+      input,
+      recipients,
+      execution,
+      resolvedConfig,
+      feeRate: feeRateSompiPerMass,
+      maxFeeSompi: planMaxFeeSompi,
+      lockTime
+    });
+  }
 
   // Resolve and assert account compatibility BEFORE doing address validation
   const fromAccount = resolveHardkasAccount({ nameOrAddress: from, config: resolvedConfig, executionTarget: execution });
@@ -385,6 +546,22 @@ export async function runTxPlan(input: TxPlanRunnerInput): Promise<TxPlanArtifac
     rpcUrl = "simulated://local";
   } else {
     mode = execution.mode === "localnet" ? "kaspa-node" : "kaspa-rpc";
+    // MB-02 (review of the mainnet branch, R-2): the SDK planner's rule, in this planner too. `tx plan`, the `tx send`
+    // shortcut and `tx batch` all plan here, and none of them applied it: after a send whose outcome nobody knows, the
+    // same payment was planned again on other inputs, and both transactions could be accepted. Decided from the
+    // workspace's own records, before anything connects.
+    {
+      const { assertNoUnresolvedPaymentConflict } = await import("@hardkas/sdk");
+      assertNoUnresolvedPaymentConflict({
+        workspaceRoot: workspaceRoot || process.cwd(),
+        config: resolvedConfig,
+        networkId: resolvedNetwork,
+        fromAddress,
+        recipients: recipientOutputs ?? [{ address: toAddress, amountSompi }],
+        allowNewPaymentAfterUnknown: input.allowNewPaymentAfterUnknown === true,
+        escapeHint: "plan it with `hardkas tx plan ... --allow-new-payment-after-unknown`, then sign and send that plan"
+      });
+    }
     // TESTNET-PORT-COLLISION-1: the shared endpoint authority, before anything connects — the endpoint given or declared,
     // else a local network's default, else NETWORK_ENDPOINT_REQUIRED (never the listen port of a node HardKAS would start)
     const { resolveNodeEndpoint } = await import("@hardkas/config");
@@ -714,19 +891,7 @@ export async function runTxPlan(input: TxPlanRunnerInput): Promise<TxPlanArtifac
   // about a day past the node's position needs --confirm-distant-lock-time (a DAA score taken for a time, or computed on
   // another network's rate, locks the funds far longer than meant); one the node position cannot place is refused too.
   if (lockTime !== undefined) {
-    const value = lockTimeValueOf(lockTime);
-    const distance = lockTimeDistance(value, lockTimePoint);
-    const limit = "daaScore" in lockTime ? DISTANT_LOCK_DAA : DISTANT_LOCK_MS;
-    if (!input.confirmDistantLockTime && (distance === undefined || distance > limit)) {
-      const where = "daaScore" in lockTime ? `virtual DAA score ${lockTimePoint.virtualDaaScore ?? "unknown"}` : `past median time ${lockTimePoint.pastMedianTimeMs ?? "unknown"} ms`;
-      throw new HardkasError(
-        "LOCK_TIME_DISTANT_UNCONFIRMED",
-        `the lock time ${describeLockTime(value)} is ${distance === undefined ? "at an unknown distance" : `${distance} ${"daaScore" in lockTime ? "DAA" : "ms"}`} past the node's ${where}, ` +
-          `more than about a day (${limit} ${"daaScore" in lockTime ? "DAA at 10 DAA per second" : "ms"}): the funds stay unspendable by this transaction until then. ` +
-          "Check the value and pass --confirm-distant-lock-time to plan it. Nothing was planned.",
-        { metadata: { lockTime: value.toString(), ...(distance !== undefined ? { distance: distance.toString() } : {}) } }
-      );
-    }
+    refuseDistantLockTime(lockTime, lockTimePoint, input.confirmDistantLockTime);
     (artifact as any).lockTime = planLockTimeRecord(lockTime, lockTimePoint);
     finalizeTxPlanIdentity(artifact as any);
   }
@@ -735,7 +900,8 @@ export async function runTxPlan(input: TxPlanRunnerInput): Promise<TxPlanArtifac
   // was discarded by it (no envelope, no correlation). It is gone: the formal `workflow.plan.created` belongs to the
   // owner of a workflow (tx-flow emits it under its workflowId), and a plan `tx plan` writes is announced as
   // `artifact.written` by the command, under the plan's own workflowId (D4).
-  // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: this user made this plan (`tx sign` reads the record)
+  // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: this user made this plan (`tx sign` reads the record). Never a mainnet plan
+  // here: those are planned (and recorded) by the SDK's planner above, and the public record refuses them
   const { recordAuthoredPlan } = await import("@hardkas/sdk");
   recordAuthoredPlan(artifact);
   return artifact;

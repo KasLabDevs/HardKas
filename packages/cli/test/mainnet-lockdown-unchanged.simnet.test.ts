@@ -165,15 +165,20 @@ describe("MAINNET TOTAL LOCKDOWN · a real rusty-kaspad simnet works as before",
     expect(dialled(r, portOf(session.rpcUrl)).length, brief(r)).toBeGreaterThan(0);
   });
 
-  it("the lockdown on the same real node: --network mainnet --url is refused with zero connections; a raw --url still reads it", async () => {
+  it("Option B on the same real node: --network mainnet --url refuses simnet identity for explicit rpc reads and refuses doctor/writes/own-keys/cross-network addresses without opt-in with zero connections; a raw --url still reads it", async () => {
     const port = portOf(session.rpcUrl);
-    for (const [label, args] of [
-      ["rpc-info-mainnet", ["rpc", "info", "--network", "mainnet", "--url", session.rpcUrl, "--json"]],
-      ["balance-mainnet", ["accounts", "balance", accounts.a2!, "--network", "mainnet", "--url", session.rpcUrl, "--json"]],
-      ["doctor-mainnet", ["doctor", "--network", "mainnet", "--url", session.rpcUrl, "--json"]]
+    {
+      const r = await hk("rpc-info-mainnet", ["rpc", "info", "--network", "mainnet", "--url", session.rpcUrl, "--json"]);
+      expect(r.stdout + r.stderr, brief(r)).toMatch(/NODE_NETWORK_MISMATCH/);
+    }
+    for (const [label, args, code] of [
+      ["doctor-mainnet", ["doctor", "--network", "mainnet", "--url", session.rpcUrl, "--json"], /PUBLIC_NETWORK_BLOCKED/],
+      ["balance-simnet-addr-on-mainnet", ["accounts", "balance", accounts.a2!, "--network", "mainnet", "--url", session.rpcUrl, "--json"], /ADDRESS_NETWORK_MISMATCH/],
+      ["localnet-fork-mainnet", ["localnet", "fork", "--network", "mainnet", "--addresses", accounts.a2!, "--at-daa-score", "1"], /MAINNET_CONNECTION_DISABLED/],
+      ["accounts-generate-mainnet", ["accounts", "real", "generate", "--name", "m-forbidden", "--network", "mainnet", "--password-env", PW_ENV, "--json"], /MAINNET_SIGNING_DISABLED/]
     ] as const) {
       const r = await hk(label, [...args]);
-      expect(r.stdout + r.stderr, brief(r)).toMatch(/MAINNET_CONNECTION_DISABLED/);
+      expect(r.stdout + r.stderr, brief(r)).toMatch(code);
       expect(dialled(r, port), brief(r)).toEqual([]);
     }
     const raw = await hk("rpc-info-raw", ["rpc", "info", "--url", session.rpcUrl, "--json"]);

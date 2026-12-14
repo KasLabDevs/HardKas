@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import pc from "picocolors";
 import type { HardkasCapabilities } from "@hardkas/sdk";
+import { MAINNET_CONNECTIONS_ENABLED, MAINNET_TRANSACTIONS_ENABLED } from "@hardkas/core";
 import { getOutput } from "../output.js";
 
 // SURFACE-TRUTH-1B (ST-A, D-ST1): the report is the SDK's (`HardkasCapabilitiesApi.get()`), derived from the checks the
@@ -70,7 +71,16 @@ const BUILD_GROUPS = (caps: HardkasCapabilities): Array<[string, Array<[Capabili
       ["workspaceLocks", "Workspace locks", "O_EXCL + PID liveness + deadlock ordering"],
       ["corruptionDetection", "Corruption", "Machine-readable issue codes (hardkas verify, hardkas repair)"],
       ["secretRedaction", "Secret redaction", "Credentials redacted before they are persisted or printed"],
-      ["mainnetGuards", "Mainnet guards", "Mainnet locked down: no connection (reads included), no signing, no broadcast"]
+      [
+        "mainnetGuards",
+        "Mainnet guards",
+        // the build's own switches (@hardkas/core mainnet-policy) decide which text is true
+        !MAINNET_CONNECTIONS_ENABLED
+          ? "Mainnet locked down: no connection (reads included), no signing, no broadcast"
+          : MAINNET_TRANSACTIONS_ENABLED
+            ? "Mainnet experimental: reads from a node you name; payments an external wallet signs, each broadcast confirmed by a person at a terminal; no HardKAS key"
+            : "Mainnet experimental: reads from a node you name; no signing, no broadcast"
+      ]
     ]
   ],
   [

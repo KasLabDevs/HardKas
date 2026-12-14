@@ -1,6 +1,6 @@
 import { Hardkas } from "./index.js";
 import { WorkflowArtifact, HARDKAS_VERSION, submitOutcomeOf } from "@hardkas/artifacts";
-import { HardkasError, MAINNET_TRANSACTIONS_ENABLED, deterministicCompare, rethrowWithLedgerEffect, type LedgerFailureEffect } from "@hardkas/core";
+import { HardkasError, MAINNET_TRANSACTIONS_ENABLED, declaredNetworkIdOf, deterministicCompare, isMainnetNetworkId, rethrowWithLedgerEffect, type LedgerFailureEffect } from "@hardkas/core";
 import { HardkasSchemas } from "@hardkas/artifacts";
 
 /**
@@ -68,6 +68,15 @@ export class HardkasWorkflow {
             "WORKFLOW_SCRIPT_REFUSED",
             "A script step runs arbitrary code in this process, outside the agent policy, the dry run and the network policy, so it is refused under any of them; nothing ran."
           );
+        }
+        if (step.type === "tx.send") {
+          const runNetworks = [declaredNetworkIdOf(this.sdk.config.config, this.sdk.network), this.sdk.network];
+          if (runNetworks.some(isMainnetNetworkId)) {
+            throw new HardkasError(
+              "MAINNET_CONFIRMATION_REQUIRED",
+              "Workflow tx.send is unattended and cannot perform interactive human confirmation on mainnet. Plan and confirm via external wallet instead."
+            );
+          }
         }
       } catch (e: unknown) {
         return { step, error: e instanceof HardkasError ? e : new HardkasError("WORKFLOW_STEP_INVALID", e instanceof Error ? e.message : String(e)) };
@@ -216,10 +225,18 @@ export class HardkasWorkflow {
                   "mutation",
                   "Workflow script requested real broadcast"
                 );
+                if (
+                  [declaredNetworkIdOf(this.sdk.config.config, this.sdk.network), this.sdk.network, (signed as any)?.networkId].some(isMainnetNetworkId)
+                ) {
+                  throw new HardkasError(
+                    "MAINNET_CONFIRMATION_REQUIRED",
+                    "Workflow script tx.send is unattended and cannot perform interactive human confirmation on mainnet. Use an explicit confirmed send flow."
+                  );
+                }
                 const sent: any =
                   this.sdk.network === "simulated"
                     ? await this.sdk.tx.simulate(signed, parentHint(signed))
-                    : await this.sdk.tx.send(signed, parentHint(signed));
+                    : await this.sdk.tx.send(signed, { ...(parentHint(signed) ?? {}), resolveOnFailure: true });
                 assertBroadcastAccepted(sent);
                 const storedReceipt = (
                   await this.sdk.artifacts
@@ -290,6 +307,14 @@ export class HardkasWorkflow {
               "mutation",
               "Workflow requested real broadcast via tx.send"
             );
+            if (
+              [declaredNetworkIdOf(this.sdk.config.config, this.sdk.network), this.sdk.network, (lastPlan as any)?.networkId].some(isMainnetNetworkId)
+            ) {
+              throw new HardkasError(
+                "MAINNET_CONFIRMATION_REQUIRED",
+                "Workflow tx.send is unattended and cannot perform interactive human confirmation on mainnet. Plan and confirm via external wallet instead."
+              );
+            }
           }
 
           const producedSigned = await this.sdk.tx.sign(lastPlan);
@@ -317,7 +342,7 @@ export class HardkasWorkflow {
             const sendResult: any =
               this.sdk.network === "simulated"
                 ? await this.sdk.tx.simulate(lastSigned, parentHint(lastSigned))
-                : await this.sdk.tx.send(lastSigned, parentHint(lastSigned));
+                : await this.sdk.tx.send(lastSigned, { ...(parentHint(lastSigned) ?? {}), resolveOnFailure: true });
             assertBroadcastAccepted(sendResult);
             const receipt =
               (
@@ -390,9 +415,9 @@ export class HardkasWorkflow {
       },
       policy: {
         allowNetwork: this.sdk.policy.allowNetwork,
-        // SDK-MAINNET-BROADCAST-GUARD-1: the permission HardKAS actually grants (mainnet transactions are disabled), never
-        // `allowPublic` — a testnet run with allowPublic: true does not record a mainnet permission.
-        allowMainnet: MAINNET_TRANSACTIONS_ENABLED,
+        // SDK-MAINNET-BROADCAST-GUARD-1: the permission HardKAS actually grants (mainnet transactions remain unpermitted
+        // in unattended workflows, and testnet runs never record allowMainnet: true).
+        allowMainnet: false,
         allowExternalWallet: this.sdk.policy.allowExternalWallet,
         requireDryRun: this.sdk.policy.requireDryRun
       }

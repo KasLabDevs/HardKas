@@ -7,7 +7,7 @@ import { runRpcUtxos } from "../runners/rpc-utxos-runner.js";
 import { runRpcMempool } from "../runners/rpc-mempool-runner.js";
 
 import { nodeRpcUrl } from "@hardkas/core";
-import { resolveRpcTarget, RPC_NETWORK_OPTION } from "../runners/rpc-target.js";
+import { resolveRpcTarget, RPC_NETWORK_OPTION, INSECURE_TRANSPORT_OPTION } from "../runners/rpc-target.js";
 
 // CANONICAL-RPC-URL: the help names the endpoint @hardkas/core declares canonical, never a copy.
 const URL_OPTION = `Node wRPC endpoint (default: the canonical localnet, ${nodeRpcUrl()})`;
@@ -17,10 +17,14 @@ const URL_OPTION = `Node wRPC endpoint (default: the canonical localnet, ${nodeR
  * RPC_CONNECTION_FAILED (or RPC_TIMEOUT) as on every other command; a node that answers but is not ready, RPC_NOT_READY.
  */
 async function notReadyCode(error: unknown): Promise<string> {
-  // MAINNET TOTAL LOCKDOWN: the node said it serves mainnet and the transport refused it after that one answer
-  if (/MAINNET_CONNECTION_DISABLED/.test(String(error ?? ""))) return "MAINNET_CONNECTION_DISABLED";
+  const text = String(error ?? "");
+  // MAINNET POLICY / NODE_NETWORK_IDENTITY: preserve exact identity codes when checkKaspaRpcHealth caught them (the
+  // transport's mainnet refusal comes only while MAINNET_CONNECTIONS_ENABLED is off)
+  if (/MAINNET_CONNECTION_DISABLED/.test(text)) return "MAINNET_CONNECTION_DISABLED";
+  if (/NODE_NETWORK_MISMATCH|serves [^,]+, not .+: HardKAS refuses/i.test(text)) return "NODE_NETWORK_MISMATCH";
+  if (/NODE_NETWORK_UNKNOWN|did not say which network it serves/i.test(text)) return "NODE_NETWORK_UNKNOWN";
   const { classifyRpcError, transportCodeOf } = await import("../cli-errors.js");
-  const kind = classifyRpcError(String(error ?? ""));
+  const kind = classifyRpcError(text);
   return kind === "CONNECTION_REFUSED" || kind === "TIMEOUT" ? transportCodeOf(kind) : "RPC_NOT_READY";
 }
 
@@ -32,8 +36,9 @@ export function registerRpcCommands(program: Command) {
     .description("Show the node's network, version, sync state and UTXO index")
     .option("--url <url>", URL_OPTION)
     .option("--network <name>", RPC_NETWORK_OPTION)
+    .option("--insecure-transport", INSECURE_TRANSPORT_OPTION, false)
     .option("--json", "Output as JSON", false)
-    .action(async (options: { url?: string; network?: string; json: boolean }) => {
+    .action(async (options: { url?: string; network?: string; insecureTransport?: boolean; json: boolean }) => {
       const { getOutput } = await import("../output.js");
       const res = await runRpcInfo(await resolveRpcTarget(options));
       if (options.json) {
@@ -57,10 +62,11 @@ export function registerRpcCommands(program: Command) {
     .description(`Check that a Kaspa node answers and is ready (default: the canonical localnet, ${nodeRpcUrl()}; --url or --network for another)`)
     .option("--url <url>", URL_OPTION)
     .option("--network <name>", RPC_NETWORK_OPTION)
+    .option("--insecure-transport", INSECURE_TRANSPORT_OPTION, false)
     .option("--wait", "Wait until healthy")
     .option("--timeout <ms>", "With --wait: how long to wait in ms (default: 60000)")
     .option("--json", "Output as JSON", false)
-    .action(async (options: { url?: string; network?: string; wait?: boolean; timeout?: string; json: boolean }) => {
+    .action(async (options: { url?: string; network?: string; insecureTransport?: boolean; wait?: boolean; timeout?: string; json: boolean }) => {
       try {
         const { getOutput } = await import("../output.js");
         const res = await runRpcHealth({
@@ -90,7 +96,8 @@ export function registerRpcCommands(program: Command) {
     .command("doctor")
     .description("Probe RPC endpoints: TCP, wRPC connection, server and DAG info (http:// endpoints without port 18210 are probed as EVM JSON-RPC)")
     .option("--endpoints <urls...>", "Endpoints to probe, separated by spaces (commas are not split)")
-    .action(async (options: { endpoints?: string[] }) => {
+    .option("--insecure-transport", INSECURE_TRANSPORT_OPTION, false)
+    .action(async (options: { endpoints?: string[]; insecureTransport?: boolean }) => {
       const { runRpcDoctor } = await import("../runners/rpc-doctor-runner.js");
       try {
         const results = await runRpcDoctor(options);
@@ -116,15 +123,17 @@ export function registerRpcCommands(program: Command) {
     .description(
       "Read several nodes side by side, read-only: identity, lag, the UTXOs of addresses, one look at a transaction. Differences the nodes' lag accounts for are lag, others disagreements (exit 1); when no node can be read, nothing is compared (exit 1, MULTINODE_NO_NODE_REACHABLE). Nothing is sent; agreement among nodes is not consensus validation"
     )
-    .requiredOption("--endpoints <urls...>", "Node wRPC endpoints to read, separated by spaces (two or more)")
-    .requiredOption("--network <id>", "The network every node must say it serves (e.g. simnet, testnet-10); a node serving another is not read")
-    .option("--address <addresses...>", "Compare the UTXOs of these addresses")
-    .option("--tx <txId>", "Look at this transaction on every node")
+    .requiredOption("--endpoints <urls...>", "Node wRPC endpoints to read, separated by spaces (two or more; wss:// required on public networks)")
+    .requiredOption("--network <id>", "The network every node must say it serves (e.g. simnet, testnet-10, mainnet); a node serving another is not read")
+    .option("--address <addresses...>", "Compare the UTXOs of these addresses (privacy note: a batched query links addresses to your IP unless --isolate-addresses is set)")
+    .option("--isolate-addresses", "Query one address per separate node connection instead of batching all addresses together", false)
     .option("--since <hash>", "With --tx: a chain block every node holds to look from (default: each node's pruning point)")
+    .option("--tx <txId>", "Look at this transaction on every node")
     .option("--lag-threshold <daa>", "DAA score behind the most advanced synced node beyond which a node is lagging (default: 100)")
+    .option("--insecure-transport", INSECURE_TRANSPORT_OPTION, false)
     .option("--json", "Output as JSON", false)
     .action(
-      async (options: { endpoints: string[]; network: string; address?: string[]; tx?: string; since?: string; lagThreshold?: string; json: boolean }) => {
+      async (options: { endpoints: string[]; network: string; address?: string[]; isolateAddresses?: boolean; tx?: string; since?: string; lagThreshold?: string; insecureTransport?: boolean; json: boolean }) => {
         const { getOutput } = await import("../output.js");
         const { HardkasCliError, HardkasExitCode } = await import("../cli-errors.js");
         if (options.lagThreshold !== undefined && !/^\d+$/.test(options.lagThreshold)) {
@@ -137,9 +146,11 @@ export function registerRpcCommands(program: Command) {
           endpoints: options.endpoints,
           network: options.network,
           ...(options.address ? { addresses: options.address } : {}),
+          ...(options.isolateAddresses ? { isolateAddresses: true } : {}),
           ...(options.tx ? { txId: options.tx } : {}),
           ...(options.since ? { since: options.since } : {}),
-          ...(options.lagThreshold !== undefined ? { lagThresholdDaa: BigInt(options.lagThreshold) } : {})
+          ...(options.lagThreshold !== undefined ? { lagThresholdDaa: BigInt(options.lagThreshold) } : {}),
+          ...(options.insecureTransport ? { allowInsecureTransport: true } : {})
         });
         // ESCALÓN 2 · P13: a comparison in which no node answered compared nothing; it is never a success (it was ok:true,
         // exit 0). The nodes that failed are named, each with its reason; when nodes do answer, the report is unchanged.
@@ -184,12 +195,34 @@ export function registerRpcCommands(program: Command) {
     );
 
   rpcCmd
+    .command("call <method>")
+    .description(
+      "Call any RPC method by name on the local node, for methods a CUSTOM node build adds (HARDKAS_KASPAD_IMAGE). Allowed only while the managed localnet runs a verified custom node: with the official node, use the typed commands"
+    )
+    .option("--params <json>", "The request params as a JSON object (default: {})")
+    .option("--params-file <path>", "Read the params JSON object from a file instead (what a program calling hardkas uses, so no shell touches the quotes)")
+    .option("--timeout <ms>", "How long to wait for the answer in ms (default: 15000)")
+    .option("--json", "Output as JSON", false)
+    .action(async (method: string, options: { params?: string; paramsFile?: string; timeout?: string; json: boolean }) => {
+      const { getOutput } = await import("../output.js");
+      const { runRpcCall } = await import("../runners/rpc-call-runner.js");
+      const res = await runRpcCall({ method, params: options.params, paramsFile: options.paramsFile, timeoutMs: options.timeout ? parseInt(options.timeout, 10) : undefined });
+      if (options.json) {
+        getOutput().writeJson({ ok: true, url: res.url, method: res.method, custom: true, result: res.result });
+      } else {
+        // human mode only: the answer of an unknown method has no table to draw, so it is shown as indented JSON
+        getOutput().writeLine(JSON.stringify(res.result, null, 2));
+      }
+    });
+
+  rpcCmd
     .command("dag")
     .description("Show the node's DAG: network, virtual DAA score, sink and tips")
     .option("--url <url>", URL_OPTION)
     .option("--network <name>", RPC_NETWORK_OPTION)
+    .option("--insecure-transport", INSECURE_TRANSPORT_OPTION, false)
     .option("--json", "Output as JSON", false)
-    .action(async (options: { url?: string; network?: string; json: boolean }) => {
+    .action(async (options: { url?: string; network?: string; insecureTransport?: boolean; json: boolean }) => {
       const { getOutput } = await import("../output.js");
       const res = await runRpcDag(await resolveRpcTarget(options));
       if (options.json) {
@@ -204,8 +237,9 @@ export function registerRpcCommands(program: Command) {
     .description("Show the UTXOs the node holds for an address")
     .option("--url <url>", URL_OPTION)
     .option("--network <name>", RPC_NETWORK_OPTION)
+    .option("--insecure-transport", INSECURE_TRANSPORT_OPTION, false)
     .option("--json", "Output as JSON", false)
-    .action(async (address: string, options: { url?: string; network?: string; json: boolean }) => {
+    .action(async (address: string, options: { url?: string; network?: string; insecureTransport?: boolean; json: boolean }) => {
       const { getOutput } = await import("../output.js");
       const res = await runRpcUtxos({ address, ...(await resolveRpcTarget(options)) });
       if (options.json) {
@@ -234,8 +268,9 @@ export function registerRpcCommands(program: Command) {
     .description("Look up a transaction in the node's mempool, or list what the mempool holds")
     .option("--url <url>", URL_OPTION)
     .option("--network <name>", RPC_NETWORK_OPTION)
+    .option("--insecure-transport", INSECURE_TRANSPORT_OPTION, false)
     .option("--json", "Output as JSON", false)
-    .action(async (txId: string | undefined, options: { url?: string; network?: string; json: boolean }) => {
+    .action(async (txId: string | undefined, options: { url?: string; network?: string; insecureTransport?: boolean; json: boolean }) => {
       const { getOutput } = await import("../output.js");
       const res = await runRpcMempool({ txId, ...(await resolveRpcTarget(options)) });
       if (options.json) {

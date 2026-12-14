@@ -8,9 +8,10 @@
 
 > **notCheckedNetworkVerification**(`reason`, `message`, `options?`): [`ArtifactNetworkVerification`](../interfaces/ArtifactNetworkVerification.md)
 
-Defined in: [packages/sdk/src/artifact-network-verify.ts:241](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/artifact-network-verify.ts#L241)
+Defined in: packages/sdk/src/artifact-network-verify.ts:245
 
-The verification of an artifact that no node was asked about (offline, mainnet, simulated, no endpoint...).
+The verification of an artifact that no node was asked about (offline, mainnet while MAINNET_CONNECTIONS_ENABLED is
+off, simulated, no endpoint...).
 
 ## Parameters
 

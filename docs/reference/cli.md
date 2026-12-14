@@ -53,6 +53,7 @@ hardkas accounts balance [options] <identifier>
 | `--network <name>` | Kaspa network name (default: the workspace's default target) |  |
 | `--provider <type>` | Provider mode (auto, rpc, simulated) | auto |
 | `--url <url>` | RPC URL (optional override) |  |
+| `--insecure-transport` | Allow plaintext ws:// on a non-loopback public network endpoint (UNSAFE) | false |
 | `--local` | Read the simulator state file (.hardkas/localnet.json) instead of a node | false |
 | `--json` | Output as JSON | false |
 
@@ -66,7 +67,7 @@ hardkas accounts balance [options] <identifier>
 
 ## hardkas accounts consolidate
 
-Consolidate dust UTXOs into a single UTXO alpha
+Merge an account's UTXOs, smallest first, in batches (each batch one transaction to the account's own address); without --execute it only estimates the batches preview
 
 ### Usage
 
@@ -81,13 +82,13 @@ hardkas accounts consolidate [options] <account>
 | `--network <name>` | Kaspa network name |  |
 | `--provider <type>` | Provider mode (auto, rpc, simulated) | auto |
 | `--url <url>` | RPC URL (optional override) |  |
-| `--target-utxos <n>` | Target number of UTXOs to leave behind | 20 |
-| `--batch-size <n>` | Number of UTXOs to consolidate per batch (max 512) | 256 |
+| `--target-utxos <n>` | Stop once the account holds this many UTXOs or fewer (the last batch can leave fewer); an account that already holds this many or fewer is left as it is | 20 |
+| `--batch-size <n>` | UTXOs per batch, one transaction each. One standard transaction holds at most 88 Schnorr inputs: a larger batch is refused when it is planned (MULTI_TRANSACTION_PLAN_REQUIRED), before anything is signed | 70 |
 | `--min-utxo <sompi>` | Minimum UTXO size to consolidate in sompi |  |
 | `--dry-run` | Only estimate batches (default if --execute is not provided) |  |
 | `--execute` | Execute the consolidation (requires --yes to broadcast) |  |
 | `--yes` | Confirm broadcast for execution |  |
-| `--allow-mainnet` | No effect: mainnet is blocked (MAINNET TOTAL LOCKDOWN) and executing on mainnet stays refused (MAINNET_BROADCAST_DISABLED) |  |
+| `--allow-mainnet` | No effect: executing on mainnet stays refused, since HardKAS keys never sign on mainnet (MAINNET_SIGNING_DISABLED) |  |
 | `--password-env <env>` | Read the encrypted account's keystore password from this environment variable (read once, before the first batch) |  |
 | `--password-stdin` | Read the encrypted account's keystore password from stdin |  |
 | `--json` | Output as JSON | false |
@@ -220,7 +221,7 @@ hardkas accounts real generate [options]
 | :--- | :--- | :--- |
 | `--name <name>` | Base name for account(s) |  |
 | `--count <number>` | Number of accounts to generate | 1 |
-| `--network <network>` | Kaspa network (simnet, testnet-10; mainnet is refused while mainnet is locked down: MAINNET_SIGNING_DISABLED) | simnet |
+| `--network <network>` | Kaspa network (simnet, testnet-10; mainnet is refused: HardKAS makes no mainnet key, MAINNET_SIGNING_DISABLED) | simnet |
 | `--password-stdin` | Read keystore password from stdin | false |
 | `--password-env <env>` | Read password from environment variable |  |
 | `--unsafe-plaintext` | Generate accounts in plaintext (legacy/discouraged) | false |
@@ -252,7 +253,7 @@ hardkas accounts real import [options]
 | :--- | :--- | :--- |
 | `--name <name>` | Account name: letters, digits, _ and - (default: default) |  |
 | `--address <address>` | Kaspa address |  |
-| `--network <network>` | Network the key is for (default: the address's: kaspasim simnet, kaspadev devnet; a kaspatest address needs testnet-<n> here or in the workspace). A mainnet network or address is refused while mainnet is locked down (MAINNET_SIGNING_DISABLED) |  |
+| `--network <network>` | Network the key is for (default: the address's: kaspasim simnet, kaspadev devnet; a kaspatest address needs testnet-<n> here or in the workspace). A mainnet network or address is refused: HardKAS takes no mainnet key (MAINNET_SIGNING_DISABLED) |  |
 | `--private-key <hex>` | Deprecated. Unsafe: may leak through shell history. Prefer --private-key-stdin or --private-key-env. |  |
 | `--private-key-stdin` | Read private key from stdin | false |
 | `--private-key-env <env>` | Read private key from environment variable |  |
@@ -515,7 +516,7 @@ hardkas artifact migrate [options] <path>
 
 ## hardkas artifact verify
 
-Verify an artifact: integrity (offline, every network), and on request its network level (NETWORK_OBSERVED by a node of its network) and consensus level (CONSENSUS_CONFIRMED by the declared confirmation policy; not finality). Mainnet: offline only stable
+Verify an artifact: integrity (offline, every network), and on request its network level (NETWORK_OBSERVED by a node of its network) and consensus level (CONSENSUS_CONFIRMED by the declared confirmation policy; not finality). Mainnet: only a node you name (--url, or the endpoint the workspace declares) stable
 
 ### Usage
 
@@ -530,7 +531,7 @@ hardkas artifact verify [options] <path>
 | `--json` | Output results as JSON | false |
 | `--recursive` | Recursively verify all artifacts in a directory | false |
 | `--strict` | Perform deep semantic and operational safety verification | false |
-| `--network <network>` | Check the artifact's transaction on a node of this network (must be the artifact's own; mainnet is never contacted) |  |
+| `--network <network>` | Check the artifact's transaction on a node of this network (must be the artifact's own; on mainnet only a node you name: --url, or the endpoint the workspace declares) |  |
 | `--url <url>` | Node wRPC (JSON) endpoint for the network check (default: the one the workspace declares for the network; local networks: their local default) |  |
 | `--since <blockHash>` | Virtual-chain cursor for the network check: a chain block before the transaction's acceptance (default: the artifact's own submit point, else the node's pruning point) |  |
 | `--min-confirmations <n>` | Blue-score depth for CONSENSUS_CONFIRMED (default: the HardKAS product policy, 100) |  |
@@ -544,62 +545,6 @@ hardkas artifact verify [options] <path>
 | Argument | Description |
 | :--- | :--- |
 | `path` |  |
-
----
-
-## hardkas chaos
-
-Run the internal Chaos Engine to stress-test the runtime experimental
-
-### Usage
-
-```bash
-hardkas chaos [options] [command]
-```
-
-### Options
-
-| Flag | Description | Default |
-| :--- | :--- | :--- |
-| `--runs <number>` | Number of chaos iterations to run | 300 |
-| `--seed <number>` | Deterministic PRNG seed | 1337 |
-| `--profile <smoke|targeted|full>` | No effect: smoke, targeted and full use the same actor weights | smoke |
-| `--actor <LockHell|RotBot|DriftHunter|HumanChaos>` | Target a specific chaos actor instead of using a profile |  |
-| `--isolate` | Always on: every campaign runs in its own new temporary directory, never in the current one (the flag has no effect) | true |
-| `--unsafe-current-dir` | No effect: a campaign never runs in the current directory; it runs in its own new temporary directory | false |
-| `--force-ci-chaos` | No effect: there is no current-directory run to allow in CI | false |
-| `--force-chaos-destructive` | No effect: there is no current-directory run whose guards could be bypassed | false |
-
-### Arguments
-
-No arguments.
-
-### Subcommands
-
-- [hardkas chaos replay](#hardkas-chaos-replay)
-
----
-
-## hardkas chaos replay
-
-Re-run one chaos run seed in a fresh temporary directory of its own (the actor is derived from the seed, so runs from an --actor campaign are not reproduced)
-
-### Usage
-
-```bash
-hardkas chaos replay [options]
-```
-
-### Options
-
-| Flag | Description | Default |
-| :--- | :--- | :--- |
-| `--run-seed <number>` | The run seed to replay |  |
-| `--isolate` | Always on (the flag has no effect) | true |
-
-### Arguments
-
-No arguments.
 
 ---
 
@@ -1448,7 +1393,7 @@ No arguments.
 
 ## hardkas doctor
 
-Perform a full system diagnostic and health report: local configuration, then the workspace's node (connectivity, network identity, sync, capability for a flow); mainnet is never contacted stable
+Perform a full system diagnostic and health report: local configuration, then the workspace's node (connectivity, network identity, sync, capability for a flow); a public network (a testnet or mainnet) only with the payments' opt-in stable
 
 ### Usage
 
@@ -1461,7 +1406,7 @@ hardkas doctor [options] [module]
 | Flag | Description | Default |
 | :--- | :--- | :--- |
 | `--json` | Output results as stable JSON schema | false |
-| `--network <name>` | Check the node of this network of hardkas.config.ts (default: the workspace's network; mainnet is refused, a public testnet needs the payments' opt-in) |  |
+| `--network <name>` | Check the node of this network of hardkas.config.ts (default: the workspace's network; a public network, a testnet or mainnet, needs the payments' opt-in) |  |
 | `--url <url>` | Check the node at this endpoint, as the node of --network (default: the workspace's network) |  |
 | `--flow <flows>` | Report the node's capability for these flows and fail when one is not ready: payment, silver, covenant (comma-separated) |  |
 | `--timeout <ms>` | Bound the node check: connect and answer within this many milliseconds (default 8000) |  |
@@ -1901,7 +1846,7 @@ hardkas escrow status [options] <id>
 
 ## hardkas evidence
 
-Manage HardKAS Evidence Packages (.hke.json) alpha
+Manage HardKAS Evidence Packages (.hke.json) stable
 
 ### Usage
 
@@ -2155,7 +2100,7 @@ hardkas extension remove [options] <id>
 
 ## hardkas history
 
-The history of an address over a bounded window of a Kaspa node's selected chain: every transaction accepted in it that pays the address or spends an output of it, with its depth; this workspace's own records merged in. The result says what the window covered and what it did not. Read-only; mainnet is refused
+The history of an address over a bounded window of a Kaspa node's selected chain: every transaction accepted in it that pays the address or spends an output of it, with its depth; this workspace's own records merged in. The result says what the window covered and what it did not. Read-only (public endpoints require wss://)
 
 ### Usage
 
@@ -2175,6 +2120,7 @@ hardkas history [options] <address>
 | `--timeout <seconds>` | Deadline for the whole read (default 60, at most 600): a window cut short by it says so |  |
 | `--network <name>` | Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet) |  |
 | `--url <url>` | Node wRPC (JSON) endpoint |  |
+| `--insecure-transport` | Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE) |  |
 | `--no-workspace-records` | Do not merge this workspace's own records (submissions, receipts) into the history |  |
 | `--json` | Output as JSON | false |
 
@@ -2219,7 +2165,7 @@ hardkas init [options] [name]
 
 ## hardkas inspect
 
-Inspect stream sizes and archive segments beta
+Inspect stream sizes and archive segments stable
 
 ### Usage
 
@@ -2376,7 +2322,7 @@ hardkas kaspa wallet create [options] <name>
 
 | Flag | Description | Default |
 | :--- | :--- | :--- |
-| `--network <id>` | Kaspa network ID (simnet, testnet-10; mainnet, in any spelling or through a config alias, is refused while mainnet is locked down: MAINNET_SIGNING_DISABLED, nothing is generated) | simnet |
+| `--network <id>` | Kaspa network ID (simnet, testnet-10; mainnet, in any spelling or through a config alias, is refused: HardKAS makes no mainnet key, MAINNET_SIGNING_DISABLED, nothing is generated) | simnet |
 | `--show-private-key` | Print the new private key once; you keep the only copy (HardKAS stores nothing and cannot recover it). Without it the command refuses before generating anything | false |
 | `--json` | Output as JSON (the private key is included only with --show-private-key) | false |
 
@@ -2439,7 +2385,7 @@ hardkas kaspa wallet send [options] <from> <to>
 
 ## hardkas kcc
 
-KCC-1 covenant ABI and KCC-2 authority schemes (kaspanet/kccs, Final), off chain experimental
+KCC-1 covenant ABI and KCC-2 authority schemes (kaspanet/kccs, Final), off chain preview
 
 ### Usage
 
@@ -2512,7 +2458,7 @@ No arguments.
 
 ## hardkas kcc20
 
-KCC-20 fungible tokens on L1 covenants (kaspanet/kccs, Final): off chain, the state codec, transfer checks and program artifacts; on a node, deploy, transfer and balance through the SDK's v1 engine experimental. Not KRC-20
+KCC-20 fungible tokens on L1 covenants (kaspanet/kccs, Final): off chain, the state codec, transfer checks and program artifacts; on a node, deploy, transfer and balance through the SDK's v1 engine preview. Not KRC-20
 
 ### Usage
 
@@ -2798,7 +2744,7 @@ No arguments.
 
 ## hardkas localnet account create
 
-Create a real simnet account: a random key, stored in plaintext in .hardkas/accounts.real.json alpha
+Create a real simnet account: a random key, stored in plaintext in .hardkas/accounts.real.json stable
 
 ### Usage
 
@@ -2848,7 +2794,7 @@ No arguments.
 
 ## hardkas localnet fund
 
-Fund a local Toccata/simnet account alpha
+Fund a local Toccata/simnet account stable
 
 ### Usage
 
@@ -2878,7 +2824,7 @@ hardkas localnet fund [options] <identifier>
 
 ## hardkas localnet reset
 
-Start the localnet over from an empty chain: stop the Docker toccata-v2 node and its miner and remove this workspace's chain data (.hardkas/kaspad); a running node whose chain is another workspace's is refused; dev accounts, keys and records are kept; needs Docker alpha
+Start the localnet over from an empty chain: stop the Docker toccata-v2 node and its miner and remove this workspace's chain data (.hardkas/kaspad); a running node whose chain is another workspace's is refused; dev accounts, keys and records are kept; needs Docker stable
 
 ### Usage
 
@@ -2903,7 +2849,7 @@ No arguments.
 
 ## hardkas localnet seed
 
-Distribute an exact initial KAS balance to dev accounts from the localnet Treasury (1 -> N; the Treasury key is public by design, the same on every HardKAS localnet, and used on simnet only) alpha
+Distribute an exact initial KAS balance to dev accounts from the localnet Treasury (1 -> N; the Treasury key is public by design, the same on every HardKAS localnet, and used on simnet only) stable
 
 ### Usage
 
@@ -2957,7 +2903,7 @@ No arguments.
 
 ## hardkas localnet snapshot create
 
-Create a deterministic snapshot of current localnet state alpha
+Create a deterministic snapshot of current localnet state stable
 
 ### Usage
 
@@ -2982,7 +2928,7 @@ hardkas localnet snapshot create [options] <name>
 
 ## hardkas localnet snapshot replay
 
-Restore a snapshot's missing artifacts into the workspace; never removes or overwrites one alpha
+Restore a snapshot's missing artifacts into the workspace; never removes or overwrites one stable
 
 ### Usage
 
@@ -3030,7 +2976,7 @@ hardkas localnet snapshot verify [options] <idOrName>
 
 ## hardkas localnet start
 
-Start (or adopt) the Docker rusty-kaspad node for the toccata-v2 profile and create dev accounts alice…erin; needs Docker alpha
+Start (or adopt) the Docker rusty-kaspad node for the toccata-v2 profile and create dev accounts alice…erin; needs Docker stable
 
 ### Usage
 
@@ -3058,7 +3004,7 @@ No arguments.
 
 ## hardkas localnet status
 
-Show localnet status alpha
+Show localnet status stable
 
 ### Usage
 
@@ -3080,7 +3026,7 @@ No arguments.
 
 ## hardkas localnet stop
 
-Stop the Docker rusty-kaspad node of the toccata-v2 profile and its miner; needs Docker alpha
+Stop the Docker rusty-kaspad node of the toccata-v2 profile and its miner; needs Docker stable
 
 ### Usage
 
@@ -3216,225 +3162,6 @@ No options.
 | Argument | Description |
 | :--- | :--- |
 | `name` |  |
-
----
-
-## hardkas programmability
-
-Experimental local programmability tools: inspection and fixture checks of Silver, ZK and vProgs artifacts; no vProgs runtime, no on-chain ZK verification (Outputs JSON by default)
-
-### Usage
-
-```bash
-hardkas programmability [options] [command]
-```
-
-### Options
-
-No options.
-
-### Arguments
-
-No arguments.
-
-### Subcommands
-
-- [hardkas programmability app](#hardkas-programmability-app)
-- [hardkas programmability audit](#hardkas-programmability-audit)
-- [hardkas programmability capabilities](#hardkas-programmability-capabilities)
-- [hardkas programmability corpus](#hardkas-programmability-corpus)
-- [hardkas programmability inspect](#hardkas-programmability-inspect)
-- [hardkas programmability verify](#hardkas-programmability-verify)
-
----
-
-## hardkas programmability app
-
-Plan builder app surfaces
-
-### Usage
-
-```bash
-hardkas programmability app [options] [command]
-```
-
-### Options
-
-No options.
-
-### Arguments
-
-No arguments.
-
-### Subcommands
-
-- [hardkas programmability app plan](#hardkas-programmability-app-plan)
-
----
-
-## hardkas programmability app plan
-
-Return a local app plan for a programmable HardKAS app
-
-### Usage
-
-```bash
-hardkas programmability app plan [options]
-```
-
-### Options
-
-| Flag | Description | Default |
-| :--- | :--- | :--- |
-| `--kind <kind>` | silver, zk, vprog, or full-lab | full-lab |
-| `--template <path>` | Template path |  |
-| `--json` | Output as JSON (always: this command only prints JSON; the flag changes nothing) | false |
-
-### Arguments
-
-No arguments.
-
----
-
-## hardkas programmability audit
-
-Print the fixed list of what this build's programmability layers do not do (on-chain ZK verification, vProgs runtime, L2 bridge and exit, real stable-asset issuer): a static statement that inspects and runs nothing
-
-### Usage
-
-```bash
-hardkas programmability audit [options]
-```
-
-### Options
-
-| Flag | Description | Default |
-| :--- | :--- | :--- |
-| `--json` | Output as JSON | false |
-
-### Arguments
-
-No arguments.
-
----
-
-## hardkas programmability capabilities
-
-Show local programmability capabilities
-
-### Usage
-
-```bash
-hardkas programmability capabilities [options]
-```
-
-### Options
-
-| Flag | Description | Default |
-| :--- | :--- | :--- |
-| `--json` | Output as JSON (always: this command only prints JSON; the flag changes nothing) | false |
-
-### Arguments
-
-No arguments.
-
----
-
-## hardkas programmability corpus
-
-Verify local programmability corpora
-
-### Usage
-
-```bash
-hardkas programmability corpus [options] [command]
-```
-
-### Options
-
-No options.
-
-### Arguments
-
-No arguments.
-
-### Subcommands
-
-- [hardkas programmability corpus verify](#hardkas-programmability-corpus-verify)
-
----
-
-## hardkas programmability corpus verify
-
-Verify the root Toccata programmability corpus
-
-### Usage
-
-```bash
-hardkas programmability corpus verify [options] <path>
-```
-
-### Options
-
-| Flag | Description | Default |
-| :--- | :--- | :--- |
-| `--json` | Output as JSON (always: this command only prints JSON; the flag changes nothing) | false |
-
-### Arguments
-
-| Argument | Description |
-| :--- | :--- |
-| `path` |  |
-
----
-
-## hardkas programmability inspect
-
-Inspect a Silver, ZK, or vProgs artifact: its schema and content hash. It never establishes node evidence for the artifact (artifactEvidence.realNodeEvidence: NOT_ESTABLISHED); the product's claims are in 'programmability capabilities'
-
-### Usage
-
-```bash
-hardkas programmability inspect [options] <path>
-```
-
-### Options
-
-| Flag | Description | Default |
-| :--- | :--- | :--- |
-| `--kind <kind>` | Artifact kind: silver, zk, or vprog |  |
-| `--json` | Output as JSON (always: this command only prints JSON; the flag changes nothing) | false |
-
-### Arguments
-
-| Argument | Description |
-| :--- | :--- |
-| `path` |  |
-
----
-
-## hardkas programmability verify
-
-Verify a local programmability artifact's integrity. It never establishes node evidence for the artifact (artifactEvidence.realNodeEvidence: NOT_ESTABLISHED)
-
-### Usage
-
-```bash
-hardkas programmability verify [options] <path>
-```
-
-### Options
-
-| Flag | Description | Default |
-| :--- | :--- | :--- |
-| `--kind <kind>` | Artifact kind: silver, zk, or vprog |  |
-| `--json` | Output as JSON (always: this command only prints JSON; the flag changes nothing) | false |
-
-### Arguments
-
-| Argument | Description |
-| :--- | :--- |
-| `path` |  |
 
 ---
 
@@ -4203,7 +3930,7 @@ No arguments.
 
 ## hardkas repair
 
-Report an outdated workspace, stale lock files (.hardkas/locks and .hardkas), torn JSONL tails and a corrupt query store; --force repairs them beta
+Report an outdated workspace, stale lock files (.hardkas/locks and .hardkas), torn JSONL tails and a corrupt query store; --force repairs them stable
 
 ### Usage
 
@@ -4301,7 +4028,7 @@ hardkas replay verify [options] [artifact]
 
 ## hardkas rotate
 
-Archive the telemetry stream (.hardkas/telemetry/telemetry.jsonl) once it reaches 10 MiB beta
+Archive the telemetry stream (.hardkas/telemetry/telemetry.jsonl) once it reaches 10 MiB stable
 
 ### Usage
 
@@ -4342,6 +4069,7 @@ No arguments.
 
 ### Subcommands
 
+- [hardkas rpc call](#hardkas-rpc-call)
 - [hardkas rpc compare](#hardkas-rpc-compare)
 - [hardkas rpc dag](#hardkas-rpc-dag)
 - [hardkas rpc doctor](#hardkas-rpc-doctor)
@@ -4349,6 +4077,33 @@ No arguments.
 - [hardkas rpc info](#hardkas-rpc-info)
 - [hardkas rpc mempool](#hardkas-rpc-mempool)
 - [hardkas rpc utxos](#hardkas-rpc-utxos)
+
+---
+
+## hardkas rpc call
+
+Call any RPC method by name on the local node, for methods a CUSTOM node build adds (HARDKAS_KASPAD_IMAGE). Allowed only while the managed localnet runs a verified custom node: with the official node, use the typed commands
+
+### Usage
+
+```bash
+hardkas rpc call [options] <method>
+```
+
+### Options
+
+| Flag | Description | Default |
+| :--- | :--- | :--- |
+| `--params <json>` | The request params as a JSON object (default: {}) |  |
+| `--params-file <path>` | Read the params JSON object from a file instead (what a program calling hardkas uses, so no shell touches the quotes) |  |
+| `--timeout <ms>` | How long to wait for the answer in ms (default: 15000) |  |
+| `--json` | Output as JSON | false |
+
+### Arguments
+
+| Argument | Description |
+| :--- | :--- |
+| `method` |  |
 
 ---
 
@@ -4366,12 +4121,14 @@ hardkas rpc compare [options]
 
 | Flag | Description | Default |
 | :--- | :--- | :--- |
-| `--endpoints <urls...>` | Node wRPC endpoints to read, separated by spaces (two or more) |  |
-| `--network <id>` | The network every node must say it serves (e.g. simnet, testnet-10); a node serving another is not read |  |
-| `--address <addresses...>` | Compare the UTXOs of these addresses |  |
-| `--tx <txId>` | Look at this transaction on every node |  |
+| `--endpoints <urls...>` | Node wRPC endpoints to read, separated by spaces (two or more; wss:// required on public networks) |  |
+| `--network <id>` | The network every node must say it serves (e.g. simnet, testnet-10, mainnet); a node serving another is not read |  |
+| `--address <addresses...>` | Compare the UTXOs of these addresses (privacy note: a batched query links addresses to your IP unless --isolate-addresses is set) |  |
+| `--isolate-addresses` | Query one address per separate node connection instead of batching all addresses together | false |
 | `--since <hash>` | With --tx: a chain block every node holds to look from (default: each node's pruning point) |  |
+| `--tx <txId>` | Look at this transaction on every node |  |
 | `--lag-threshold <daa>` | DAA score behind the most advanced synced node beyond which a node is lagging (default: 100) |  |
+| `--insecure-transport` | Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit) | false |
 | `--json` | Output as JSON | false |
 
 ### Arguments
@@ -4396,6 +4153,7 @@ hardkas rpc dag [options]
 | :--- | :--- | :--- |
 | `--url <url>` | Node wRPC endpoint (default: the canonical localnet, ws://127.0.0.1:18210) |  |
 | `--network <name>` | Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet, unchecked) |  |
+| `--insecure-transport` | Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit) | false |
 | `--json` | Output as JSON | false |
 
 ### Arguments
@@ -4419,6 +4177,7 @@ hardkas rpc doctor [options]
 | Flag | Description | Default |
 | :--- | :--- | :--- |
 | `--endpoints <urls...>` | Endpoints to probe, separated by spaces (commas are not split) |  |
+| `--insecure-transport` | Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit) | false |
 
 ### Arguments
 
@@ -4442,6 +4201,7 @@ hardkas rpc health [options]
 | :--- | :--- | :--- |
 | `--url <url>` | Node wRPC endpoint (default: the canonical localnet, ws://127.0.0.1:18210) |  |
 | `--network <name>` | Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet, unchecked) |  |
+| `--insecure-transport` | Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit) | false |
 | `--wait` | Wait until healthy |  |
 | `--timeout <ms>` | With --wait: how long to wait in ms (default: 60000) |  |
 | `--json` | Output as JSON | false |
@@ -4468,6 +4228,7 @@ hardkas rpc info [options]
 | :--- | :--- | :--- |
 | `--url <url>` | Node wRPC endpoint (default: the canonical localnet, ws://127.0.0.1:18210) |  |
 | `--network <name>` | Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet, unchecked) |  |
+| `--insecure-transport` | Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit) | false |
 | `--json` | Output as JSON | false |
 
 ### Arguments
@@ -4492,6 +4253,7 @@ hardkas rpc mempool [options] [txId]
 | :--- | :--- | :--- |
 | `--url <url>` | Node wRPC endpoint (default: the canonical localnet, ws://127.0.0.1:18210) |  |
 | `--network <name>` | Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet, unchecked) |  |
+| `--insecure-transport` | Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit) | false |
 | `--json` | Output as JSON | false |
 
 ### Arguments
@@ -4518,6 +4280,7 @@ hardkas rpc utxos [options] <address>
 | :--- | :--- | :--- |
 | `--url <url>` | Node wRPC endpoint (default: the canonical localnet, ws://127.0.0.1:18210) |  |
 | `--network <name>` | Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet, unchecked) |  |
+| `--insecure-transport` | Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit) | false |
 | `--json` | Output as JSON | false |
 
 ### Arguments
@@ -4553,31 +4316,6 @@ hardkas run [options] <script>
 | Argument | Description |
 | :--- | :--- |
 | `script` |  |
-
----
-
-## hardkas sandbox
-
-Start a temporary, ephemeral HardKAS local experimentation environment
-
-### Usage
-
-```bash
-hardkas sandbox [options]
-```
-
-### Options
-
-| Flag | Description | Default |
-| :--- | :--- | :--- |
-| `--with-node` | Not supported: the sandbox starts no node (refuses with SANDBOX_WITH_NODE_UNSUPPORTED) |  |
-| `--recipe <name>` | Run an initial recipe/template inside the sandbox |  |
-| `-p, --port <port>` | Port for dev-server API | 3000 |
-| `-H, --host <host>` | Host for dev-server API | localhost |
-
-### Arguments
-
-No arguments.
 
 ---
 
@@ -4690,7 +4428,7 @@ hardkas silver audit [options] <source-or-record>
 
 ## hardkas silver compile
 
-Compile SilverScript with the managed silverc v1.0.0 and record its provenance
+Compile SilverScript with the managed silverc v1.0.0 and record its provenance stable
 
 ### Usage
 
@@ -4717,7 +4455,7 @@ hardkas silver compile [options] <source>
 
 ## hardkas silver covenant
 
-Toccata covenants (transaction v1): genesis and 1:1 auth-bound transitions; start (several outputs) and advance (1:N, N:M with delegates, termination)
+Toccata covenants (transaction v1): genesis and 1:1 auth-bound transitions; start (several outputs) and advance (1:N, N:M with delegates, termination) preview
 
 ### Usage
 
@@ -4745,7 +4483,7 @@ No arguments.
 
 ## hardkas silver covenant advance
 
-Advance a covenant through any transition its declaration allows — one input to several continuations (1:N), several inputs with a leader and delegates (N:M), or none (termination) — planned, checked against the node and the compiler before any key is read, signed and sent by the SDK's v1 engine. <record> is the covenant's compile record (its template); `transition` keeps the 1:1 form and its records
+Advance a covenant through any transition its declaration allows — one input to several continuations (1:N), several inputs with a leader and delegates (N:M), or none (termination) — planned, checked against the node and the compiler before any key is read, signed and sent by the SDK's v1 engine. <record> is the covenant's compile record (its template); `transition` keeps the 1:1 form and its records preview
 
 ### Usage
 
@@ -4792,7 +4530,7 @@ hardkas silver covenant advance [options] <record>
 
 ## hardkas silver covenant genesis
 
-Create a covenant: bind a new output to the covenant id the SDK derives
+Create a covenant: bind a new output to the covenant id the SDK derives preview
 
 ### Usage
 
@@ -4829,7 +4567,7 @@ hardkas silver covenant genesis [options] <record>
 
 ## hardkas silver covenant inspect
 
-A covenant's lineage and state (its id, or one of its covenant records): genesis anchored by its recomputed id, transitions linked by outpoints, the tip checked at the node
+A covenant's lineage and state (its id, or one of its covenant records): genesis anchored by its recomputed id, transitions linked by outpoints, the tip checked at the node preview
 
 ### Usage
 
@@ -4858,7 +4596,7 @@ hardkas silver covenant inspect [options] <covenant>
 
 ## hardkas silver covenant start
 
-Create a covenant with one or more outputs, each holding its own state, all bound to the one covenant id the SDK derives (what an N:M transition spends): planned, checked, signed and sent by the SDK's v1 engine. `genesis` keeps the one-output form and its record
+Create a covenant with one or more outputs, each holding its own state, all bound to the one covenant id the SDK derives (what an N:M transition spends): planned, checked, signed and sent by the SDK's v1 engine. `genesis` keeps the one-output form and its record preview
 
 ### Usage
 
@@ -4895,7 +4633,7 @@ hardkas silver covenant start [options] <record>
 
 ## hardkas silver covenant transition
 
-Advance a 1:1 auth-bound covenant: successor state compiled by silverc, same covenant id
+Advance a 1:1 auth-bound covenant: successor state compiled by silverc, same covenant id preview
 
 ### Usage
 
@@ -4936,7 +4674,7 @@ hardkas silver covenant transition [options] <covenant-record>
 
 ## hardkas silver deploy
 
-Fund a compiled contract's P2SH output on a Kaspa node (the canonical localnet, or the node --url / the workspace names)
+Fund a compiled contract's P2SH output on a Kaspa node (the canonical localnet, or the node --url / the workspace names). As transaction v0, the default: stable; with --tx-version 1, the SDK's v1 engine: preview
 
 ### Usage
 
@@ -4995,7 +4733,7 @@ No arguments.
 
 ## hardkas silver engine
 
-The SDK's v1 engine (sdk.covenants): plan and sign covenant and contract transactions; send them with `hardkas tx send`
+The SDK's v1 engine (sdk.covenants): plan and sign covenant and contract transactions; send them with `hardkas tx send` preview
 
 ### Usage
 
@@ -5021,7 +4759,7 @@ No arguments.
 
 ## hardkas silver engine draft
 
-A v1 plan signed in turns by several parties (not a PSKT): prepare, sign, combine, finalize; send with `hardkas tx send`
+A v1 plan signed in turns by several parties (not a PSKT): prepare, sign, combine, finalize; send with `hardkas tx send` preview
 
 ### Usage
 
@@ -5048,7 +4786,7 @@ No arguments.
 
 ## hardkas silver engine draft combine
 
-Combine drafts signed by different parties: the same transaction and slots, every signature verified (one bad signature refuses all)
+Combine drafts signed by different parties: the same transaction and slots, every signature verified (one bad signature refuses all) preview
 
 ### Usage
 
@@ -5074,7 +4812,7 @@ hardkas silver engine draft combine [options] <drafts...>
 
 ## hardkas silver engine draft finalize
 
-Finalize a fully signed draft into the signed transaction (checked against the node and the compiler again, every signature verified)
+Finalize a fully signed draft into the signed transaction (checked against the node and the compiler again, every signature verified) preview
 
 ### Usage
 
@@ -5100,7 +4838,7 @@ hardkas silver engine draft finalize [options] <draft>
 
 ## hardkas silver engine draft prepare
 
-Prepare a draft of a v1 plan (its path or artifact id): checked against the node and the compiler now, its signature slots unsigned
+Prepare a draft of a v1 plan (its path or artifact id): checked against the node and the compiler now, its signature slots unsigned preview
 
 ### Usage
 
@@ -5126,7 +4864,7 @@ hardkas silver engine draft prepare [options] <plan>
 
 ## hardkas silver engine draft sign
 
-Sign one account's slots of a draft with its local key (the draft checked first; each signature verified before it is kept)
+Sign one account's slots of a draft with its local key (the draft checked first; each signature verified before it is kept) preview
 
 ### Usage
 
@@ -5156,7 +4894,7 @@ hardkas silver engine draft sign [options] <draft>
 
 ## hardkas silver engine plan
 
-Plan a v1 transaction (genesis, transition, multi-transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings
+Plan a v1 transaction (genesis, transition, multi-transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings preview
 
 ### Usage
 
@@ -5182,7 +4920,7 @@ hardkas silver engine plan [options] <operation> <spec>
 
 ## hardkas silver engine sign
 
-Sign a v1 plan (its path or artifact id) with the SDK's engine: checked against the node and the compiler first, no key read for a plan it refuses
+Sign a v1 plan (its path or artifact id) with the SDK's engine: checked against the node and the compiler first, no key read for a plan it refuses preview
 
 ### Usage
 
@@ -5267,7 +5005,7 @@ hardkas silver preflight [options] <source-or-record>
 
 ## hardkas silver spend
 
-Spend a deployed contract output through one of its entries
+Spend a deployed contract output through one of its entries. As transaction v0, the default: stable; with --tx-version 1, the SDK's v1 engine: preview
 
 ### Usage
 
@@ -5308,7 +5046,7 @@ hardkas silver spend [options] <deploy-record>
 
 ## hardkas silver test
 
-Run a compiled contract's tests on the SilverScript runner (cli-debugger) experimental (script engine on scenario transactions, verdict level SCRIPT_VM; not transaction validity), or with --on-node on a Kaspa node (each case's real transaction, verdict level CONSENSUS_SIMNET on simnet; a case no real transaction reproduces is NOT_REPRODUCIBLE, never a pass). Exit codes: 0 every test passed; 1 a test failed (SILVER_TEST_FAILED) or the runner gave no verdict (SILVER_RUNNER_FAILED, _START_FAILED, _CHANGED, _TIMEOUT, _OUTPUT_UNRECOGNIZED, _PROTOCOL_ERROR or _INTERNAL_ERROR), with --on-node a case without a node verdict (SILVER_TEST_INCONCLUSIVE, SILVER_TEST_NOT_REPRODUCIBLE) or a run the node setup or a send stopped (SILVER_TEST_FUNDING_FAILED, SILVER_SUBMIT_NOT_SENT, SILVER_SUBMIT_OUTCOME_UNKNOWN, SILVER_CONFIRMATION_TIMEOUT); 2 usage; 3 runner refused by the trust policy (SILVER_RUNNER_UNVERIFIED), or a network refused by policy; 4 tampered compile record
+Run a compiled contract's tests. On the SilverScript runner (cli-debugger), the default: experimental (script engine on scenario transactions, verdict level SCRIPT_VM; not transaction validity). With --on-node, on a Kaspa node: preview, proven on simnet and exercised on Testnet-10 (each case's real transaction, verdict level CONSENSUS_SIMNET on simnet and CONSENSUS_NODE elsewhere; a case no real transaction reproduces is NOT_REPRODUCIBLE, never a pass). Exit codes: 0 every test passed; 1 a test failed (SILVER_TEST_FAILED) or the runner gave no verdict (SILVER_RUNNER_FAILED, _START_FAILED, _CHANGED, _TIMEOUT, _OUTPUT_UNRECOGNIZED, _PROTOCOL_ERROR or _INTERNAL_ERROR), with --on-node a case without a node verdict (SILVER_TEST_INCONCLUSIVE, SILVER_TEST_NOT_REPRODUCIBLE) or a run the node setup or a send stopped (SILVER_TEST_FUNDING_FAILED, SILVER_SUBMIT_NOT_SENT, SILVER_SUBMIT_OUTCOME_UNKNOWN, SILVER_CONFIRMATION_TIMEOUT); 2 usage; 3 runner refused by the trust policy (SILVER_RUNNER_UNVERIFIED), or a network refused by policy; 4 tampered compile record
 
 ### Usage
 
@@ -5346,7 +5084,7 @@ hardkas silver test [options] <record>
 
 ## hardkas silver verify
 
-Reproduce a compile record with the managed silverc (byte-for-byte)
+Reproduce a compile record with the managed silverc (byte-for-byte) stable
 
 ### Usage
 
@@ -5519,7 +5257,7 @@ No arguments.
 
 ## hardkas task
 
-Execute an evidence-aware custom task
+Execute an evidence-aware custom task stable
 
 ### Usage
 
@@ -5686,7 +5424,7 @@ hardkas test [options] [files...]
 
 ## hardkas toolchain
 
-Install and verify the upstream toolchains HardKAS pins (official Kaspa release assets; an installed extension adds its own, e.g. the l2 extension's foundry)
+Install and verify the upstream toolchains HardKAS pins (official Kaspa release assets; an installed extension adds its own, e.g. the l2 extension's foundry) stable
 
 ### Usage
 
@@ -5750,82 +5488,6 @@ hardkas toolchain status [options]
 | Flag | Description | Default |
 | :--- | :--- | :--- |
 | `--json` | Output as JSON | false |
-
-### Arguments
-
-No arguments.
-
----
-
-## hardkas torture
-
-HardKAS Semantic Torture Testing Suite
-
-### Usage
-
-```bash
-hardkas torture [options] [command]
-```
-
-### Options
-
-No options.
-
-### Arguments
-
-No arguments.
-
-### Subcommands
-
-- [hardkas torture matrix](#hardkas-torture-matrix)
-- [hardkas torture replay](#hardkas-torture-replay)
-
----
-
-## hardkas torture matrix
-
-Execute the deterministic chaos-and-mutation torture matrix alpha
-
-### Usage
-
-```bash
-hardkas torture matrix [options]
-```
-
-### Options
-
-| Flag | Description | Default |
-| :--- | :--- | :--- |
-| `--iterations <number>` | Number of torture cases to execute | 300 |
-| `--seed <seed>` | Seed value for deterministic inputs or 'random' | random |
-| `--report [path]` | Optional custom JSON output filepath for findings report |  |
-| `--bucket <name>` | Optional target bucket name to execute exclusively |  |
-| `--profile <name>` | Optional profile name to execute |  |
-| `--debug-stack` | Print raw stacktraces when cases fail | false |
-
-### Arguments
-
-No arguments.
-
----
-
-## hardkas torture replay
-
-Replay and debug a specific failed case from a torture run alpha
-
-### Usage
-
-```bash
-hardkas torture replay [options]
-```
-
-### Options
-
-| Flag | Description | Default |
-| :--- | :--- | :--- |
-| `--seed <number>` | Original global seed of the failed matrix run |  |
-| `--case <caseId>` | Failed case ID, e.g. case-001 |  |
-| `--profile <name>` | Original profile filter of the failed matrix run |  |
 
 ### Arguments
 
@@ -5943,6 +5605,7 @@ hardkas tx plan [options] [from] [to]
 | `--lock-time-daa <n>` | Absolute lock time as a DAA score (below 500000000000): the transaction is valid only once the node's virtual DAA score is above it; `tx send` refuses to broadcast it earlier (LOCK_TIME_NOT_REACHED, nothing sent). Not with --lock-time-ms; not on the simulator |  |
 | `--lock-time-ms <t>` | Absolute lock time as milliseconds since the epoch (at or above 500000000000): valid only once the node's past median time is above it; `tx send` refuses to broadcast it earlier. Not with --lock-time-daa; not on the simulator |  |
 | `--confirm-distant-lock-time` | Plan a lock time more than about a day past the node's position (864000 DAA, or 86400000 ms); refused without it (LOCK_TIME_DISTANT_UNCONFIRMED) | false |
+| `--allow-new-payment-after-unknown` | Plan this payment although an earlier submission of the same payment (same sender, recipient and amount) recorded in this workspace has an unknown outcome: you state that a separate second payment is intended. Without it such a plan is refused (PAYMENT_OUTCOME_UNRESOLVED), because the node may hold the first transaction: check `hardkas tx status <txId>` first. Node networks only | false |
 | `--provider <type>` | Provider mode (auto, rpc, simulated) | auto |
 | `--url <url>` | Node wRPC URL (default: the network's rpcUrl in hardkas.config.ts; without one, ws://127.0.0.1:18210 for simnet and ws://127.0.0.1:18610 for devnet) |  |
 | `--out <path>` | Save plan as artifact JSON |  |
@@ -6110,6 +5773,7 @@ hardkas tx status [options] <txIdOrPath>
 | `--since <chainBlockHash>` | Scan the node's virtual chain from this chain block (64 hex; it must precede the tx's acceptance) — for a tx sent outside this workspace |  |
 | `--address <address>` | Locate the transaction first through the history of an address it pays or spends from (a bounded window of the node's selected chain: from --since, else the last --lookback chain blocks); found, the new look scans from the chain block before its acceptance (also when its outputs were spent since) |  |
 | `--lookback <chainBlocks>` | With --address and no --since: the history's window, in chain blocks back from the node's sink (default 1000, at most 100000) |  |
+| `--insecure-transport` | Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE) | false |
 | `--json` | Output as JSON | false |
 
 ### Arguments
@@ -6166,6 +5830,7 @@ hardkas tx wait [options] <txId>
 | `--since <chainBlockHash>` | Scan the node's virtual chain from this chain block (64 hex; it must precede the tx's acceptance) on the first look — for a tx sent outside this workspace |  |
 | `--address <address>` | An address the tx pays (repeatable), for a tx sent outside this workspace with no --since: the scan starts at the node's sink when the wait starts; an output of the tx listed there before that point makes the wait walk back along the node's selected chain (--lookback) and scan from there, else it ends (TX_WAIT_ACCEPTED_BEFORE_CURSOR); the UTXO view is checked there |  |
 | `--lookback <chainBlocks>` | With --address: chain blocks the wait may walk back from the node's sink (getBlock, selected parent) to find a tx accepted before it started (default 1000, at most 10000, 0 = never); the acceptance is the node's own virtual-chain answer from there. Given explicitly, the wait starts at the sink even when this workspace stored looks at the txId |  |
+| `--insecure-transport` | Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE) | false |
 | `--json` | Output as JSON | false |
 
 ### Arguments
@@ -6245,100 +5910,6 @@ No arguments.
 
 ---
 
-## hardkas vprogs
-
-vProgs inspect-only builder surface (Outputs JSON by default)
-
-### Usage
-
-```bash
-hardkas vprogs [options] [command]
-```
-
-### Options
-
-No options.
-
-### Arguments
-
-No arguments.
-
-### Subcommands
-
-- [hardkas vprogs capabilities](#hardkas-vprogs-capabilities)
-- [hardkas vprogs inspect](#hardkas-vprogs-inspect)
-- [hardkas vprogs status](#hardkas-vprogs-status)
-
----
-
-## hardkas vprogs capabilities
-
-Show vProgs inspect capabilities
-
-### Usage
-
-```bash
-hardkas vprogs capabilities [options]
-```
-
-### Options
-
-| Flag | Description | Default |
-| :--- | :--- | :--- |
-| `--json` | Output as JSON | false |
-
-### Arguments
-
-No arguments.
-
----
-
-## hardkas vprogs inspect
-
-Inspect a local vProgs artifact without runtime claims
-
-### Usage
-
-```bash
-hardkas vprogs inspect [options] <artifact>
-```
-
-### Options
-
-| Flag | Description | Default |
-| :--- | :--- | :--- |
-| `--json` | Output as JSON | false |
-
-### Arguments
-
-| Argument | Description |
-| :--- | :--- |
-| `artifact` |  |
-
----
-
-## hardkas vprogs status
-
-Show vProgs inspect status
-
-### Usage
-
-```bash
-hardkas vprogs status [options]
-```
-
-### Options
-
-| Flag | Description | Default |
-| :--- | :--- | :--- |
-| `--json` | Output as JSON | false |
-
-### Arguments
-
-No arguments.
-
----
-
 ## hardkas wallet
 
 Wallets kept in the workspace
@@ -6365,7 +5936,7 @@ No arguments.
 
 ## hardkas wallet hd
 
-Recoverable HD wallets: a BIP39 recovery phrase (12 or 24 English words) and Kaspa's BIP32 derivation (m/44'/111111'/<account>'/<0 receive|1 change>/<index>), encrypted in .hardkas/wallets/; they receive on many addresses and spend from all of them. Mainnet is refused while it is locked down experimental
+Recoverable HD wallets: a BIP39 recovery phrase (12 or 24 English words) and Kaspa's BIP32 derivation (m/44'/111111'/<account>'/<0 receive|1 change>/<index>), encrypted in .hardkas/wallets/; they receive on many addresses and spend from all of them. Mainnet is refused for a wallet with keys: HardKAS keys never sign on mainnet (MAINNET_SIGNING_DISABLED) preview
 
 ### Usage
 
@@ -6397,7 +5968,7 @@ No arguments.
 
 ## hardkas wallet hd address
 
-Show a receive (or --change) address. Without --index: the next unused one, and the wallet's index advances. An HD wallet is opened with its password first, so the address comes from its authenticated keys experimental
+Show a receive (or --change) address. Without --index: the next unused one, and the wallet's index advances. An HD wallet is opened with its password first, so the address comes from its authenticated keys preview
 
 ### Usage
 
@@ -6427,7 +5998,7 @@ hardkas wallet hd address [options] <wallet>
 
 ## hardkas wallet hd balance
 
-Scan the wallet's receive and change addresses on the node (gap limit) and show what they hold: every address the wallet's index handed out (zero where emptied) and any funded one past it. Mainnet is refused: MAINNET_CONNECTION_DISABLED experimental
+Scan the wallet's receive and change addresses on the node (gap limit) and show what they hold: every address the wallet's index handed out (zero where emptied) and any funded one past it. On mainnet (watch-only wallets only) it needs experimental + network.allowPublic and a node endpoint declared in the config (wss:// for a remote node unless --insecure-transport) preview
 
 ### Usage
 
@@ -6445,6 +6016,7 @@ hardkas wallet hd balance [options] <wallet>
 | `--password-env <env>` | Read the wallet password from this environment variable (optional: the scan then uses the authenticated keys; without it the result says verified: false) |  |
 | `--password-stdin` | Read the wallet password from stdin | false |
 | `--passphrase-env <env>` | Read the wallet's BIP39 passphrase (the optional "25th word") from this environment variable; never stored |  |
+| `--insecure-transport` | Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE) | false |
 | `--json` | Output as JSON | false |
 
 ### Arguments
@@ -6457,7 +6029,7 @@ hardkas wallet hd balance [options] <wallet>
 
 ## hardkas wallet hd change-password
 
-Re-encrypt the wallet under a new password (the recovery phrase and the addresses do not change) experimental
+Re-encrypt the wallet under a new password (the recovery phrase and the addresses do not change) preview
 
 ### Usage
 
@@ -6484,7 +6056,7 @@ hardkas wallet hd change-password [options] <wallet>
 
 ## hardkas wallet hd create
 
-Create a wallet with a new random recovery phrase, encrypted under its password (the phrase is not printed: back it up with 'wallet hd reveal') experimental
+Create a wallet with a new random recovery phrase, encrypted under its password (the phrase is not printed: back it up with 'wallet hd reveal') preview
 
 ### Usage
 
@@ -6512,7 +6084,7 @@ No arguments.
 
 ## hardkas wallet hd import
 
-Recover a wallet from its BIP39 recovery phrase (12 or 24 English words) and, if it had one, its passphrase experimental
+Recover a wallet from its BIP39 recovery phrase (12 or 24 English words) and, if it had one, its passphrase preview
 
 ### Usage
 
@@ -6542,7 +6114,7 @@ No arguments.
 
 ## hardkas wallet hd import-watch-only
 
-Add a watch-only wallet from an account's extended public key (kpub/ktub of m/44'/111111'/<account>'): addresses and balance, no keys, nothing to sign with experimental
+Add a watch-only wallet from an account's extended public key (kpub/ktub of m/44'/111111'/<account>'): addresses and balance, no keys, nothing to sign with preview
 
 ### Usage
 
@@ -6556,7 +6128,7 @@ hardkas wallet hd import-watch-only [options]
 | :--- | :--- | :--- |
 | `--name <name>` | Wallet name: 1 to 64 letters, digits, _ and - |  |
 | `--xpub <kpub>` | The account-level extended public key (a master key is refused: HD_WALLET_XPUB_INVALID) |  |
-| `--network <network>` | Network the wallet is declared on (as for create). Mainnet is refused: MAINNET_CONNECTION_DISABLED |  |
+| `--network <network>` | Network the wallet is declared on (simnet, devnet, testnet-<n>, mainnet, or a workspace alias) |  |
 | `--json` | Output as JSON | false |
 
 ### Arguments
@@ -6567,7 +6139,7 @@ No arguments.
 
 ## hardkas wallet hd list
 
-List the workspace's HD wallets (public header only; nothing is decrypted) experimental
+List the workspace's HD wallets (public header only; nothing is decrypted) preview
 
 ### Usage
 
@@ -6589,7 +6161,7 @@ No arguments.
 
 ## hardkas wallet hd reveal
 
-Print the wallet's recovery phrase (SECRET: anyone who reads it owns the funds). Needs the password and --yes experimental
+Print the wallet's recovery phrase (SECRET: anyone who reads it owns the funds). Needs the password and --yes preview
 
 ### Usage
 
@@ -6616,7 +6188,7 @@ hardkas wallet hd reveal [options] <wallet>
 
 ## hardkas wallet hd send
 
-Pay from the wallet: one plan over the UTXOs of all its addresses (the payment planner), change to its next unused change address, each input signed with its own address's key, sent through the same send path as 'tx send' (synced node, one submission per txId, records). Mainnet is refused: MAINNET_BROADCAST_DISABLED, before the password is read; off simnet it needs --yes, as 'tx send' experimental
+Pay from the wallet: one plan over the UTXOs of all its addresses (the payment planner), change to its next unused change address, each input signed with its own address's key, sent through the same send path as 'tx send' (synced node, one submission per txId, records). Mainnet is refused: MAINNET_SIGNING_DISABLED (HardKAS keys never sign on mainnet), before the password is read; off simnet it needs --yes, as 'tx send' preview
 
 ### Usage
 
@@ -6652,7 +6224,7 @@ hardkas wallet hd send [options] <wallet>
 
 ## hardkas watch
 
-Watch an address's UTXOs on a Kaspa node: one line per event (outputs added, removed, matured; a resync after every reconnect; errors), covenant outputs labelled. Read-only; mainnet is refused
+Watch an address's UTXOs on a Kaspa node: one line per event (outputs added, removed, matured; a resync after every reconnect; errors), covenant outputs labelled. Read-only; requires wss:// on public networks
 
 ### Usage
 
@@ -6666,6 +6238,7 @@ hardkas watch [options] <address>
 | :--- | :--- | :--- |
 | `--network <name>` | Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet) |  |
 | `--url <url>` | Node wRPC (JSON) endpoint |  |
+| `--insecure-transport` | Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE) | false |
 | `--timeout <seconds>` | Stop after this many seconds (default: until interrupted) |  |
 | `--until <n>` | Stop after n events (added, removed, matured or resync) |  |
 | `--json` | JSON lines: one compact JSON document per event (snapshot first, end last) | false |
@@ -6710,7 +6283,7 @@ hardkas why [options] [artifact]
 
 ## hardkas workflow
 
-Programmable deterministic workflows and agent orchestration alpha
+Programmable deterministic workflows and agent orchestration stable
 
 ### Usage
 
@@ -6796,7 +6369,7 @@ hardkas workflow run [options] <file>
 | Flag | Description | Default |
 | :--- | :--- | :--- |
 | `--dry-run` | Simulate the workflow without mutating the filesystem | false |
-| `--network <net>` | Target network (e.g. simulated, simnet, testnet-10; mainnet is blocked) |  |
+| `--network <net>` | Target network (e.g. simulated, simnet, testnet-10; on mainnet no workflow step signs or sends) |  |
 | `--offline` | Force offline execution (rejects real RPC connections) | false |
 | `--timeout <ms>` | Maximum execution time in milliseconds |  |
 | `--json` | Output the final workflow artifact as JSON | false |
@@ -7041,7 +6614,7 @@ No arguments.
 
 ## hardkas zk toccata build-scripts
 
-Build P2SH redeem and signature scripts for a RISC Zero Groth16 receipt (the receipt's claim is cross-checked against imageId/journalHash). Modes: proof-only (default; the lock binds the image id only: any holder of a valid receipt spends) or proof-and-output-bound (the redeem script also enforces the payout/change outputs by introspection). Simnet address only unless public networks are requested (proof-only also needs the acknowledgement)
+Build P2SH redeem and signature scripts for a RISC Zero Groth16 receipt (the receipt's claim is cross-checked against imageId/journalHash). Modes: proof-and-output-bound (default; the redeem script enforces the payout/change outputs by introspection, requiring --payout-address and --payout-amount) or proof-only (blocked unless --mode proof-only --ack-image-id-only-lock are passed; the lock binds the image id only, so anyone holding a valid receipt can spend or front-run). Simnet address only unless public networks are requested
 
 ### Usage
 
@@ -7056,14 +6629,14 @@ hardkas zk toccata build-scripts [options]
 | `--image-id <hex>` | 32-byte hex Image ID |  |
 | `--journal-hash <hex>` | 32-byte hex Journal Hash |  |
 | `--receipt <pathOrHex>` | Path to receipt file (.hex) or raw receipt hex string |  |
-| `--mode <mode>` | Binding mode: 'proof-only' (unbound outputs) or 'proof-and-output-bound' (consensus output introspection) | proof-only |
+| `--mode <mode>` | Binding mode: 'proof-and-output-bound' (default, consensus output introspection) or 'proof-only' (unbound outputs; requires --ack-image-id-only-lock) | proof-and-output-bound |
 | `--payout-address <address>` | Consensus-bound recipient address (required if mode is proof-and-output-bound) |  |
 | `--payout-amount <sompi>` | Consensus-bound payout amount in sompi (required if mode is proof-and-output-bound) |  |
 | `--change-address <address>` | Optional consensus-bound change address |  |
 | `--change-amount <sompi>` | Optional consensus-bound change amount in sompi |  |
 | `--max-fee <sompi>` | proof-and-output-bound: the most the lock may pay as fee; a UTXO above the bound outputs plus this stays locked (default 50000000) |  |
-| `--address-network <networks>` | Also return the P2SH address for testnet-10; proof-only needs --ack-image-id-only-lock, and is never built for a public test program (an output-bound lock of one is, with a warning: anyone can trigger its payout). mainnet (any spelling) is refused while mainnet is locked down (MAINNET_SIGNING_DISABLED): nothing is built |  |
-| `--ack-image-id-only-lock` | Acknowledge that a proof-only lock binds only the image id (anyone with a valid receipt can spend, replay or front-run) | false |
+| `--address-network <networks>` | Also return the P2SH address for testnet-10; proof-only is never built for a public test program (an output-bound lock of one is, with a warning: anyone can trigger its payout). mainnet (any spelling) is refused (MAINNET_SIGNING_DISABLED): ZK stays off mainnet, so nothing is built |  |
+| `--ack-image-id-only-lock` | Required explicit opt-in for --mode proof-only: acknowledge that the lock binds only the image id (anyone with a valid receipt can spend, replay or front-run) | false |
 | `--json` | Output as JSON | false |
 
 ### Arguments
@@ -7140,7 +6713,7 @@ hardkas zk toccata spend [options]
 | `--scripts <file>` | The lock's record: the JSON 'zk toccata build-scripts --json' printed (its parameters are used; its scripts must be the ones the receipt rebuilds) |  |
 | `--image-id <hex>` | Without --scripts: the lock's 32-byte hex Image ID |  |
 | `--journal-hash <hex>` | Without --scripts: the lock's 32-byte hex Journal Hash |  |
-| `--mode <mode>` | Without --scripts: the lock's binding mode, 'proof-only' (default) or 'proof-and-output-bound' |  |
+| `--mode <mode>` | Without --scripts: the lock's binding mode, 'proof-and-output-bound' (default) or 'proof-only' (requires --ack-image-id-only-lock) |  |
 | `--payout-address <address>` | Without --scripts, proof-and-output-bound: the lock's bound payout address |  |
 | `--payout-amount <sompi>` | Without --scripts, proof-and-output-bound: the lock's bound payout amount in sompi |  |
 | `--change-address <address>` | Without --scripts, proof-and-output-bound: the lock's bound change address |  |
@@ -7149,7 +6722,7 @@ hardkas zk toccata spend [options]
 | `--to <address>` | proof-only: where the UTXO minus the fee goes (required); proof-and-output-bound: the bound payout (default; another address is refused) |  |
 | `--fee <sompi>` | proof-only: the fee in sompi (default: the recommended fee for the measured spend); proof-and-output-bound: implied by the lock (a different one is refused) |  |
 | `--compute-budget <n>` | The input's compute budget (default 1600; at least what the verifier needs) |  |
-| `--ack-image-id-only-lock` | testnet-10, proof-only: acknowledge that the lock binds only the image id (whoever sees the proof in the mempool can redirect the spend) | false |
+| `--ack-image-id-only-lock` | Required explicit opt-in for proof-only: acknowledge that the lock binds only the image id (whoever sees the proof in the mempool can redirect the spend) | false |
 | `--network <name>` | Network: simnet or testnet-10 (default: the workspace's, else simnet). mainnet is refused; testnet-10 needs experimental + network.allowPublic in the config |  |
 | `--url <url>` | Node wRPC (JSON) endpoint (default: the one the workspace declares for the network; simnet: the canonical localnet) |  |
 | `--yes` | Confirm the broadcast. Required unless the network is simnet: without it the spend is refused (NOT EXECUTED, exit 3) and nothing is written | false |

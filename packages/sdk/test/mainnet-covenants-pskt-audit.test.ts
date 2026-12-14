@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { loadManagedKaspaWasmSync, systemRuntimeContext, type PsktRuntimeAdapter, type PortableSigningSession } from "@hardkas/core";
+import { loadManagedKaspaWasmSync, systemRuntimeContext, MAINNET_TRANSACTIONS_ENABLED, type PsktRuntimeAdapter, type PortableSigningSession } from "@hardkas/core";
 import { calculateContentHash, CURRENT_HASH_VERSION, HARDKAS_VERSION, createV1TxPlanArtifact } from "@hardkas/artifacts";
 import { buildV1WasmTransaction, V1_TX_DRAFT_SCHEMA, type V1TxDraft } from "@hardkas/accounts";
 import { HardkasCovenants } from "../src/covenants.js";
@@ -84,23 +84,22 @@ describe("Priority 1 · Mainnet lockdown in covenants.signDraft and pskt operati
     expect(privateKeyOf).not.toHaveBeenCalled();
   });
 
-  it("pskt createSession, mergeSessions, finalizeSession, migrateRuntime, and extractSession refuse mainnet before invoking adapter", async () => {
+  // Mainnet signing and sending are off in this release: these tests run in the internal validation profile (node scripts/mainnet-sends-validation.mjs).
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("pskt createSession, mergeSessions, finalizeSession, migrateRuntime, and extractSession allow Phase 2 orchestration while pskt.signSession refuses mainnet", async () => {
     const spyId = "audit-spy-pskt-adapter";
-    const exportPlan = vi.fn(async () => {
-      throw new Error("should not call exportPlan");
-    });
-    const combine = vi.fn(async () => {
-      throw new Error("should not call combine");
-    });
-    const finalize = vi.fn(async () => {
-      throw new Error("should not call finalize");
-    });
-    const importPayload = vi.fn(async () => {
-      throw new Error("should not call importPayload");
-    });
-    const extract = vi.fn(async () => {
-      throw new Error("should not call extract");
-    });
+    const dummyPayload = {
+      format: "pskt-binary-base64" as const,
+      encoding: "base64" as const,
+      data: "AAAA",
+      byteLength: 3,
+      payloadHash: ""
+    };
+    dummyPayload.payloadHash = pskt.computePayloadHash(dummyPayload);
+    const exportPlan = vi.fn(async () => dummyPayload);
+    const combine = vi.fn(async () => dummyPayload);
+    const finalize = vi.fn(async () => dummyPayload);
+    const importPayload = vi.fn(async () => ({ unsignedTransactionId: "plan-m", partialSignatures: [] as any[] }));
+    const extract = vi.fn(async () => ({ format: "tx-json" as const, data: "{}" }));
 
     const spyCaps = {
       adapterId: spyId,
@@ -160,17 +159,21 @@ describe("Priority 1 · Mainnet lockdown in covenants.signDraft and pskt operati
       base.integrityHash = pskt.computeIntegrityHash(base);
       const mainnetSession = base as PortableSigningSession;
 
-      expect(await codeOf(() => pskt.createSession({ networkId: "mainnet", planId: "p" } as any, spyId))).toBe("MAINNET_SIGNING_DISABLED");
-      expect(await codeOf(() => pskt.mergeSessions([mainnetSession]))).toBe("MAINNET_SIGNING_DISABLED");
-      expect(await codeOf(() => pskt.finalizeSession(mainnetSession))).toBe("MAINNET_SIGNING_DISABLED");
-      expect(await codeOf(() => pskt.migrateRuntime(mainnetSession, { targetAdapterId: spyId }))).toBe("MAINNET_SIGNING_DISABLED");
-      expect(await codeOf(() => pskt.extractSession(mainnetSession))).toBe("MAINNET_SIGNING_DISABLED");
+      // Phase 2 Option B allows portable PSKT session orchestration (create/merge/finalize/migrate/extract) on mainnet
+      // for external hardware/extension wallets, while keeping local/in-process `pskt.signSession` blocked on mainnet.
+      const created = await pskt.createSession({ networkId: "mainnet", planId: "p" } as any, spyId);
+      expect(created.networkId).toBe("mainnet");
+      await expect(pskt.mergeSessions([mainnetSession])).resolves.toBeTruthy();
+      await expect(pskt.finalizeSession(mainnetSession)).resolves.toBeTruthy();
+      await expect(pskt.migrateRuntime(mainnetSession, { targetAdapterId: spyId })).resolves.toBeTruthy();
+      await expect(pskt.extractSession(mainnetSession)).resolves.toBeTruthy();
 
-      expect(exportPlan).not.toHaveBeenCalled();
-      expect(combine).not.toHaveBeenCalled();
-      expect(finalize).not.toHaveBeenCalled();
-      expect(importPayload).not.toHaveBeenCalled();
-      expect(extract).not.toHaveBeenCalled();
+      expect(await codeOf(() => pskt.signSession(mainnetSession, { participantId: "p1", inputIndexes: [0], keyMaterial: {} as any }, { networkId: "mainnet" }))).toBe("MAINNET_SIGNING_DISABLED");
+
+      expect(exportPlan).toHaveBeenCalledTimes(1);
+      expect(combine).toHaveBeenCalledTimes(1);
+      expect(finalize).toHaveBeenCalledTimes(1);
+      expect(extract).toHaveBeenCalledTimes(1);
     } finally {
       pskt.adapterRegistry.unregister(spyId);
     }

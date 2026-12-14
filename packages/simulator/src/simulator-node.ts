@@ -1,6 +1,6 @@
 import { UtxoLedger } from "./ledger/utxo-ledger.js";
-import { Mempool, DEFAULT_MIN_FEE_RATE, computeTransactionId } from "./mempool/mempool.js";
-import { DagChain, DEFAULT_BLOCK_REWARD_SOMPI } from "./dag/dag-chain.js";
+import { Mempool, DEFAULT_MIN_FEE_RATE } from "./mempool/mempool.js";
+import { DagChain, type SubmittedBlock } from "./dag/dag-chain.js";
 import { SimulatorRpcClient } from "./rpc/simulator-rpc.js";
 import { SnapshotManager } from "./snapshots.js";
 import {
@@ -11,10 +11,9 @@ import {
 } from "./crypto/accounts.js";
 import { decodeKaspaAddress } from "./crypto/bech32.js";
 import { KaspaHasher, bytesToHex } from "./crypto/kaspa-sighash.js";
-import { extractAddressFromScriptPublicKey } from "./ledger/script-engine.js";
 import { measureTransactionMass, minimumRelayFee } from "./mass.js";
 import { CONSENSUS_COINBASE_MATURITY } from "./params.js";
-import type { DevAccount, NetworkId, SimulatorConfig, KaspaRpcTransaction, SimulatorBlock, SimulatorUtxo } from "./types.js";
+import type { DevAccount, NetworkId, SimulatorConfig, KaspaRpcTransaction, SimulatorBlock } from "./types.js";
 
 export const SOMPI_PER_KAS = 100_000_000n;
 
@@ -41,14 +40,6 @@ export function scriptPublicKeyForAddress(address: string, networkId: NetworkId)
   if (dec.version === 1 && dec.payload.length === 33) return `21${payload}ab`;
   if (dec.version === 8 && dec.payload.length === 32) return `aa20${payload}87`;
   throw simulatorError("SIMULATOR_ADDRESS_UNSUPPORTED", `'${address}' (version ${dec.version}, ${dec.payload.length} bytes) has no standard script`);
-}
-
-function hexToBytes(s: string): Uint8Array {
-  const bytes = new Uint8Array(s.length / 2);
-  for (let i = 0; i < bytes.length; i++) {
-    bytes[i] = parseInt(s.substring(i * 2, i * 2 + 2), 16);
-  }
-  return bytes;
 }
 
 export class KaspaSimulatorNode {
@@ -81,13 +72,22 @@ export class KaspaSimulatorNode {
     this.ledger = new UtxoLedger(coinbaseMaturity);
 
     const feeRate = config?.defaultFeeRate ?? DEFAULT_MIN_FEE_RATE;
-    this.mempool = new Mempool(feeRate);
+    // `unsafeRpc` as kaspad's --unsaferpc: only then does submitTransaction's allowOrphan reach the orphan pool
+    this.mempool = new Mempool(feeRate, { unsafeRpc: config?.unsafeRpc ?? false });
 
     this.dag = new DagChain({
       ...(config?.k !== undefined ? { k: config.k } : {}),
       networkId: this.networkId,
-      initialDaaScore: config?.initialDaaScore ?? 1n,
-      blockRewardSompi: config?.defaultBlockRewardSompi ?? DEFAULT_BLOCK_REWARD_SOMPI
+      // the genesis DAA score (0, as a real simnet's); the virtual's DAA score derives from the DAG from there
+      ...(config?.initialDaaScore !== undefined ? { initialDaaScore: config.initialDaaScore } : {}),
+      ...(config?.clock ? { now: config.clock } : {}),
+      // the node's subsidy (calc_block_subsidy) unless the config overrides it explicitly
+      ...(config?.defaultBlockRewardSompi !== undefined ? { blockRewardSompi: config.defaultBlockRewardSompi } : {}),
+      ...(config?.mergeDepth !== undefined ? { mergeDepth: config.mergeDepth } : {}),
+      ...(config?.finalityDepth !== undefined ? { finalityDepth: config.finalityDepth } : {}),
+      ...(config?.difficultyWindowSize !== undefined ? { difficultyWindowSize: config.difficultyWindowSize } : {}),
+      ...(config?.minDifficultyWindowSize !== undefined ? { minDifficultyWindowSize: config.minDifficultyWindowSize } : {}),
+      ...(config?.difficultySampleRate !== undefined ? { difficultySampleRate: config.difficultySampleRate } : {})
     });
 
     const automine = config?.automine ?? true;
@@ -178,6 +178,36 @@ export class KaspaSimulatorNode {
     return blocks;
   }
 
+  /**
+   * Adds a block whose transactions the caller chooses (a miner's own block: the node's submitBlock), validated as the
+   * node validates a submitted block (DagChain.submitBlock). Its coinbase is built for the miner (the dev miner by
+   * default) unless the transactions start with one. Transactions invalid in UTXO context are kept in the block, not
+   * accepted, and disqualify it from the chain, as on the node.
+   */
+  public submitBlock(params: {
+    transactions: ReadonlyArray<KaspaRpcTransaction>;
+    parents?: ReadonlyArray<string>;
+    minerAddress?: string;
+    minerScriptPublicKey?: string;
+  }): SimulatorBlock {
+    const block: SubmittedBlock = {
+      parents: params.parents ?? this.dag.getVirtualParents(),
+      transactions: params.transactions,
+      minerAddress: params.minerAddress ?? this.accounts.miner.address,
+      minerScriptPublicKey: params.minerScriptPublicKey ?? this.accounts.miner.scriptPublicKey
+    };
+    const b = this.dag.submitBlock(block, this.ledger);
+    // mining/src/mempool/handle_new_block_transactions.rs
+    this.mempool.handleNewBlockTransactions(b.transactions, b.header.daaScore, {
+      ledger: this.ledger,
+      virtualDaaScore: this.dag.getVirtualDaaScore(),
+      pastMedianTimeMs: this.dag.getPastMedianTimeMs(),
+      seqCommit: this.dag.seqCommitAccessor(this.dag.getSink())
+    });
+    this.rpc.notifyBlockMined(b);
+    return b;
+  }
+
   public startMiner(intervalMs: number = 25): void {
     if (this.minerTimer) return;
     this.minerTimer = setInterval(() => {
@@ -214,90 +244,24 @@ export class KaspaSimulatorNode {
   }
 
   /**
-   * Reorganizes the simulator state to a specific DAG tip.
-   * Rebuilds the UTXO ledger along the selected chain from the base snapshot to targetTipHash.
-   * Any transactions on competing/abandoned branches that are not on this selected chain are reverted.
+   * Test convenience: makes the simulator behave as a node that knows only past(target) ∪ {target} (see
+   * DagChain.reorganizeToTip); the sink is still chosen by the node's rule over the known blocks, and the ledger becomes
+   * that virtual's UTXO set. Transactions of blocks off that past are reverted; transactions of blocks the target merges
+   * stay accepted (a double spend keeps the node's winner), and UTXOs funded outside the DAG (`fund`) are kept. The
+   * mempool is cleared. `_baseSnapshotId` is no longer needed (the DAG undoes its own diffs) and is ignored.
    */
-  public reorganizeToTip(targetTipHash: string, baseSnapshotId?: string): boolean {
-    const snapId = baseSnapshotId ?? this.baseSnapshotId;
-    const targetBlock = this.dag.getBlock(targetTipHash);
-    if (!targetBlock) return false;
-
-    // 1. Restore UTXO ledger to base state (without wiping dag blocks)
-    if (snapId) {
-      const snap = this.snapshots.getSnapshot(snapId);
-      if (snap) {
-        this.ledger.restoreFrom(snap.utxos);
-      }
-    } else {
-      this.ledger.clear();
-    }
+  public reorganizeToTip(targetTipHash: string, _baseSnapshotId?: string): boolean {
+    if (!this.dag.getBlock(targetTipHash)) return false;
     this.mempool.clear();
-
-    // 2. Obtain selected chain from target tip back to Genesis
-    const selectedChain = this.dag.getSelectedChain(targetTipHash);
-
-    // 3. Re-apply blocks along the selected chain to ledger
-    const prefix = getNetworkPrefix(this.networkId);
-    for (const block of selectedChain) {
-      for (const [txIndex, tx] of block.transactions.entries()) {
-        if (tx.payload === "coinbase" || tx.inputs.length === 0) {
-          for (let i = 0; i < tx.outputs.length; i++) {
-            const out = tx.outputs[i]!;
-            const spk = out.scriptPublicKey.scriptPublicKey;
-            const addr = (out as any).address || extractAddressFromScriptPublicKey(spk, prefix) || "";
-            const cbUtxo: SimulatorUtxo = {
-              transactionId: bytesToHex(
-                new KaspaHasher("TransactionID")
-                  .u64(block.header.daaScore)
-                  .bytes(hexToBytes(block.header.hash))
-                  .digest()
-              ),
-              index: i,
-              address: addr,
-              amountSompi: BigInt(out.amount),
-              scriptPublicKey: spk,
-              blockDaaScore: block.header.daaScore,
-              isCoinbase: true
-            };
-            this.ledger.addUtxo(cbUtxo);
-          }
-        } else {
-          for (const inp of tx.inputs) {
-            this.ledger.spendUtxo(inp.previousOutpoint.transactionId, inp.previousOutpoint.index);
-          }
-          // the id the block recorded when it was mined (the one its outputs were indexed under)
-          const txId = block.transactionIds?.[txIndex] ?? computeTransactionId(tx);
-          for (let i = 0; i < tx.outputs.length; i++) {
-            const out = tx.outputs[i]!;
-            const spk = out.scriptPublicKey.scriptPublicKey;
-            const addr = (out as any).address || extractAddressFromScriptPublicKey(spk, prefix) || "";
-            this.ledger.addUtxo({
-              transactionId: txId,
-              index: i,
-              address: addr,
-              amountSompi: BigInt(out.amount),
-              scriptPublicKey: spk,
-              blockDaaScore: block.header.daaScore,
-              isCoinbase: false,
-              ...(out.scriptPublicKey.version ? { scriptPublicKeyVersion: Number(out.scriptPublicKey.version) } : {}),
-              ...((out as any).covenant ? { covenant: (out as any).covenant } : {})
-            });
-          }
-        }
-      }
+    const done = this.dag.reorganizeToTip(targetTipHash, this.ledger);
+    // that node never saw the transactions of the blocks it does not know: they can be submitted again
+    const hidden = new Set(this.dag.captureAcceptanceState().hidden ?? []);
+    const known = new Set<string>();
+    for (const b of this.dag.getAllBlocks()) {
+      if (!hidden.has(b.header.hash)) for (const id of (b.transactionIds ?? []).slice(1)) known.add(id.toLowerCase());
     }
-
-    // 4. Update virtual DAA score to tip DAA score + 1
-    (this.dag as any).virtualDaaScore = targetBlock.header.daaScore + 1n;
-
-    // 5. Ensure target tip is the primary sink
-    const currentTips = [...this.dag.getTipHashes()];
-    const filteredTips = currentTips.filter((t) => t !== targetTipHash);
-    filteredTips.unshift(targetTipHash);
-    (this.dag as any).tipHashes = filteredTips;
-
-    return true;
+    this.mempool.retainAcceptedTransactions((id) => known.has(id));
+    return done;
   }
 
   public setAutomine(enabled: boolean): void {

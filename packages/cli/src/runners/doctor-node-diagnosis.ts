@@ -3,8 +3,10 @@
 //
 // What it contacts, and when:
 //  - nothing when no node is declared (the simulator, no workspace), when the check runs offline (`ci verify`), for
-//    mainnet (refused before any connection, whatever the endpoint) and for a public testnet without the payments'
-//    opt-in (experimental: true and network.allowPublic: true) — each is a typed SKIP and the diagnosis is PARTIAL;
+//    mainnet while MAINNET_CONNECTIONS_ENABLED is off (refused before any connection, whatever the endpoint; on in this
+//    build, so mainnet is checked as a public network) and for a public network (a testnet, mainnet) without the
+//    payments' opt-in (experimental: true and network.allowPublic: true) — each is a typed SKIP and the diagnosis is
+//    PARTIAL;
 //  - the canonical localnet only when it is the workspace's node (a simnet whose endpoint is the canonical one) and
 //    Docker reports its container running; never because it happens to exist on this machine;
 //  - otherwise ONE getServerInfo on the declared endpoint, with a bounded timeout (connect and answer), and nothing
@@ -232,9 +234,10 @@ async function resolveNode(opts: DoctorNodeOptions, timeoutMs: number): Promise<
       stop: { code: "SIMULATOR_HAS_NO_NODE", status: "skip", message: `'${name}' is the HardKAS simulator: it executes in this process and has no node. Nothing was contacted.` }
     };
   }
-  // never mainnet, whatever the endpoint: refused before any connection (not even a read). MAINNET TOTAL LOCKDOWN: the
-  // one typed code every layer uses (it was MAINNET_NOT_CONTACTED here)
-  if (core.isMainnetNetworkId(network) || core.isMainnetNetworkId(name)) {
+  // while MAINNET_CONNECTIONS_ENABLED is off, never mainnet, whatever the endpoint: refused before any connection (not
+  // even a read). MAINNET POLICY: the one typed code every layer uses (it was MAINNET_NOT_CONTACTED here). The switch is
+  // on in this build: mainnet goes on to the public-network opt-in below
+  if (!core.MAINNET_CONNECTIONS_ENABLED && (core.isMainnetNetworkId(network) || core.isMainnetNetworkId(name))) {
     return {
       node,
       simulatedWorkspace,
@@ -266,7 +269,7 @@ async function resolveNode(opts: DoctorNodeOptions, timeoutMs: number): Promise<
         code: "PUBLIC_NETWORK_BLOCKED",
         status: "skip",
         message: `${network} is a public network: HardKAS contacts it only with the payments' opt-in (experimental: true and network.allowPublic: true in hardkas.config.ts). Nothing was contacted.`,
-        suggestion: "Set experimental: true and network.allowPublic: true in hardkas.config.ts to use a public testnet."
+        suggestion: "Set experimental: true and network.allowPublic: true in hardkas.config.ts to use a public network (a testnet or mainnet)."
       }
     };
   }
@@ -320,9 +323,14 @@ export async function diagnoseNode(opts: DoctorNodeOptions): Promise<DoctorNodeD
     const status: DoctorCheckStatus = v.ready ? "pass" : requested(flow) ? "fail" : v.evaluated ? "warn" : "skip";
     add({ name: label, section: "capability", code: v.code, status, message: v.message, ...(flow !== "payment" ? { details: { capability: FLOW_CAPABILITY[flow] } } : {}) });
   };
-  const policyBlock = (network: string | undefined): FlowVerdict | undefined => {
+  const policyBlock = (network: string | undefined, flow: DoctorFlow): FlowVerdict | undefined => {
     if (network && core.isMainnetNetworkId(network)) {
-      return { ready: false, evaluated: true, code: "MAINNET_TRANSACTIONS_DISABLED", message: "HardKAS does not sign or send on mainnet in this release" };
+      if (flow !== "payment") {
+        return { ready: false, evaluated: true, code: "SILVERSCRIPT_MAINNET_NOT_ENABLED", message: "SilverScript / v1 covenant signing stays disabled on mainnet" };
+      }
+      if (!core.MAINNET_TRANSACTIONS_ENABLED) {
+        return { ready: false, evaluated: true, code: "MAINNET_TRANSACTIONS_DISABLED", message: "HardKAS does not sign or send on mainnet in this release" };
+      }
     }
     return undefined;
   };
@@ -334,7 +342,7 @@ export async function diagnoseNode(opts: DoctorNodeOptions): Promise<DoctorNodeD
     add({ name: identityName, section: "network-identity", code: "NODE_NOT_CHECKED", status: "skip", message: `not checked: ${stop.code}` });
     add({ name: "Node sync", section: "sync", code: "NODE_NOT_CHECKED", status: "skip", message: `not checked: ${stop.code}` });
     for (const flow of flows) {
-      const blocked = policyBlock(node.network);
+      const blocked = policyBlock(node.network, flow);
       if (blocked) flowCheck(flow, blocked);
       else if (stop.code === "PUBLIC_NETWORK_BLOCKED") flowCheck(flow, { ready: false, evaluated: true, code: "PUBLIC_NETWORK_BLOCKED", message: stop.message });
       else if (flow === "payment" && (stop.code === "NO_NODE_CONFIGURED" || stop.code === "SIMULATOR_HAS_NO_NODE") && resolved.simulatedWorkspace && !opts.network) {
@@ -386,8 +394,9 @@ export async function diagnoseNode(opts: DoctorNodeOptions): Promise<DoctorNodeD
 
   // ------------------------------------------------------------------ connectivity
   if (!server) {
-    // MAINNET TOTAL LOCKDOWN (lockdown oracle O8): the node answered its one identity question with mainnet and the transport
-    // closed it there — the headline and the identity check are that refusal, never "the identity could not be read"
+    // MAINNET POLICY (lockdown oracle O8): the node answered its one identity question with mainnet and the transport
+    // closed it there — the headline and the identity check are that refusal, never "the identity could not be read".
+    // The transport does that only while MAINNET_CONNECTIONS_ENABLED is off (on in this build)
     const said = probe.error ?? record.problems.join("; ");
     if (core.isMainnetConnectionDisabledError(probe.error) || /MAINNET_CONNECTION_DISABLED/.test(String((said as any)?.message ?? said))) {
       const message = `MAINNET_CONNECTION_DISABLED: ${node.url} says it serves mainnet (its one identity answer, getServerInfo); HardKAS closed the connection and asked nothing else`;
@@ -525,7 +534,7 @@ export async function diagnoseNode(opts: DoctorNodeOptions): Promise<DoctorNodeD
   };
   let silverReadiness: import("@hardkas/sdk").SilverReadiness | undefined;
   for (const flow of flows) {
-    const blocked = policyBlock(network) ?? nodeBlock();
+    const blocked = policyBlock(network, flow) ?? nodeBlock();
     if (blocked) {
       flowCheck(flow, blocked);
       continue;
@@ -534,7 +543,10 @@ export async function diagnoseNode(opts: DoctorNodeOptions): Promise<DoctorNodeD
       if (probe.hasUtxoIndex === false) {
         flowCheck(flow, { ready: false, evaluated: true, code: "NODE_NO_UTXO_INDEX", message: "the node keeps no UTXO index (--utxoindex): HardKAS cannot read the UTXOs a payment spends" });
       } else {
-        flowCheck(flow, { ready: true, evaluated: true, code: "FLOW_READY", message: `tx plan/sign/send/wait can use this node for ${network}` });
+        const msg = core.isMainnetNetworkId(network)
+          ? `tx plan and external-wallet tx send (no local HardKAS keys) can use this node for ${network}`
+          : `tx plan/sign/send/wait can use this node for ${network}`;
+        flowCheck(flow, { ready: true, evaluated: true, code: "FLOW_READY", message: msg });
       }
       continue;
     }

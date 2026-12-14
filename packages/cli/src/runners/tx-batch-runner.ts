@@ -115,9 +115,11 @@ export async function runTxBatch(options: any) {
   }
 
   const loaded = await loadHardkasConfig({ cwd: workspace });
-  // MAINNET TOTAL LOCKDOWN: the mainnet refusal comes first, with or without --one-transaction, before the file is
-  // read, any payer is resolved or any keystore is opened (MAINNET_BROADCAST_DISABLED). Without this, a batch on
-  // mainnet unlocked an encrypted payer's keystore before its plan step refused mainnet.
+  // MAINNET POLICY: while MAINNET_BROADCAST_ENABLED is off, the mainnet refusal comes first, with or without
+  // --one-transaction, before the file is read, any payer is resolved or any keystore is opened
+  // (MAINNET_BROADCAST_DISABLED). Without this, a batch on mainnet unlocked an encrypted payer's keystore before its plan
+  // step refused mainnet. The switch is off in this release, so this refuses; with it on, mainnet is refused just below instead, still before the file is
+  // read, by requireBroadcastConfirmation (MAINNET_CONFIRMATION_REQUIRED, whatever --yes says).
   {
     const { refuseMainnetBroadcast } = await import("../mainnet-guard.js");
     refuseMainnetBroadcast(loaded.config as any, [network], options.oneTransaction ? "tx batch --one-transaction" : "tx batch");
@@ -306,7 +308,8 @@ async function batchPayers(payments: any[], config: HardkasConfig, workspaceRoot
  * R4-T · `tx batch --one-transaction`: every payment of the file in ONE transaction — one payer, one payment output per
  * payment in the file's order (output i pays payment i), one change output and one fee — planned, signed and sent by the
  * runners of `tx plan`, `tx sign` and `tx send` (the SDK's send machinery: one submission recorded). Refused before
- * anything is planned, signed or sent: mainnet (MAINNET_BROADCAST_DISABLED, in runTxBatch before the file is read), an
+ * anything is planned, signed or sent: mainnet (in runTxBatch before the file is read: MAINNET_CONFIRMATION_REQUIRED in
+ * this build, MAINNET_BROADCAST_DISABLED while MAINNET_BROADCAST_ENABLED is off), an
  * empty file (TX_BATCH_EMPTY), a payment without from/to/amount (TX_BATCH_PAYMENT_INVALID), payments from more than one
  * payer (TX_BATCH_MULTIPLE_PAYERS: a transaction has one payer), and, by the planner, more recipients than fit in one
  * standard transaction (TOO_MANY_OUTPUTS, which names how many fit). A failed step fails the whole batch: no payment of

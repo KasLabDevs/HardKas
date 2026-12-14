@@ -1,19 +1,30 @@
 import { WalletManagerImpl, WalletStateStoreJson, AddressManager } from '@hardkas/accounts';
-import { WalletQuery, WalletQueryProvider, readAddressHistory, type AddressHistoryCoverage, type AddressHistoryResult } from '@hardkas/query';
-import { covenantIdOf, toTxBuilderUtxo, TxPlanService, assertFeeWithinLimitInForce, DEFAULT_MAX_FEE_SOMPI, type UtxoProvider, type Utxo } from '@hardkas/tx-builder';
-import { WalletUtxoApi } from './utxos.js';
+import { WalletQuery, WalletQueryProvider, readAddressHistory, type AddressHistoryCoverage, type AddressHistoryResult, type Utxo as QueryUtxo } from '@hardkas/query';
+import {
+    covenantIdOf,
+    toTxBuilderUtxo,
+    TxPlanService,
+    assertFeeWithinLimitInForce,
+    DEFAULT_MAX_FEE_SOMPI,
+    MINIMUM_RELAY_FEE_RATE_SOMPI_PER_GRAM,
+    measureRelayFee,
+    type UtxoProvider,
+    type Utxo
+} from '@hardkas/tx-builder';
+import { WalletUtxoApi, type PlannedSpend, type WalletUtxoPlanner } from './utxos.js';
 import { UtxoControlStore } from './stores/utxo-control-store.js';
 import { logger, metrics, tracer } from '@hardkas/observability';
 import { UtxoWatchEngine, type WalletWatchHandle, type WalletWatchListener } from './watch.js';
 import { calculateDynamicFeeRate, FeePriority } from './fee-estimator.js';
-import { assertMainnetTransactionsDisabled, assertMainnetConnectionsDisabled, HardkasError, networkTypeOf, isMainnetNetworkId, isSimnetNetworkId, parseMaxFeeSompi } from '@hardkas/core';
+import { assertMainnetTransactionsDisabled, assertMainnetConnectionsDisabled, assertNoHardkasKeyOnMainnet, HardkasError, MAINNET_CONFIRMATION_REQUIRED, networkTypeOf, isMainnetNetworkId, isSimnetNetworkId, parseMaxFeeSompi } from '@hardkas/core';
 import {
     assertBroadcastNodeIdentity,
     canonicalNetworkId,
     isNodeNetworkIdentityError,
-    isRpcRequestNotSentError
+    isRpcRequestNotSentError,
+    officialTxIdOf
 } from '@hardkas/kaspa-rpc';
-import { submitOutcomeOf } from '@hardkas/artifacts';
+import { CURRENT_HASH_VERSION, calculateContentHash, checkSignedAgainstPlan, submitOutcomeOf } from '@hardkas/artifacts';
 
 metrics.register({
     name: "wallet_tx_generated_total",
@@ -53,6 +64,14 @@ export interface WalletToolkitOptions {
     maxFeeSompi?: bigint | number | string;
     /** CA-TX-01: upper bound on the node's fee-rate estimate, sompi per gram (FEE_RATE_ABOVE_BOUND above it); default 10,000. */
     maxFeeRate?: bigint;
+    /**
+     * NOT READ (MAINNET-ONE-DOOR-1). It used to stand for "a person confirmed" while being a value the program sets.
+     * WalletToolkit does not spend on mainnet at all, with or without it (MAINNET_BROADCAST_DISABLED); the field stays
+     * only so that code which still passes it compiles.
+     * @deprecated not read; a mainnet transaction goes out with `hardkas tx send <signed.json>`, which checks its plan and
+     * asks the person at the computer's console.
+     */
+    mainnetConfirmed?: boolean;
 }
 
 /** R3-D · the window of a node wallet's history (see `WalletToolkit.history`); ignored by a wallet with a query provider. */
@@ -83,7 +102,8 @@ export type WalletHistory = any[] & {
  * estimateFee, send, payMany, sweep, consolidate, split). It is not BIP39/BIP32, it recovers no Kaspa wallet, and a
  * spend needs an injected `signer`, which is a DIFFERENT identity: a spend from this wallet's own address cannot be
  * signed by it. A development facade, never custody. For funds on a public network use a real account
- * (`hardkas accounts real generate`) and the tx plan / sign / send path.
+ * (`hardkas accounts real generate`; refused on mainnet, where only an external wallet signs) and the tx plan / sign /
+ * send path.
  */
 export class WalletToolkit {
     private walletManager: WalletManagerImpl;
@@ -167,7 +187,14 @@ export class WalletToolkit {
             },
             async () => this.receive(),
             async (inputs: number, outputs: number) => BigInt(inputs * 1000 + outputs * 1000), // Dummy fee estimation
-            utxoStore
+            utxoStore,
+            // UTXO-PLANS-REAL-FEE: the utxos API's plans are planned by this wallet's own planners, not priced by the estimate above
+            {
+                sweep: (args) => this.planSweepPreview(args),
+                consolidate: (args) => this.planConsolidationPreview(args),
+                merge: (args) => this.planMergePreview(args),
+                split: (args) => this.planSplitPreview(args)
+            }
         );
     }
 
@@ -217,8 +244,8 @@ export class WalletToolkit {
             "WALLET_SYNTHETIC_NETWORK_BLOCKED",
             `WalletToolkit.${operation}: this wallet's identity is synthetic (its private keys are computable from its name) ` +
                 `and exists on simnet only; it cannot receive or spend on ${network}. No address was derived; nothing was ` +
-                `signed or sent. For a public network use a real account: hardkas accounts real generate --network <id> ` +
-                `--password-env <VAR>, then tx plan, tx sign and tx send.`,
+                `signed or sent. For a testnet or devnet use a real account: hardkas accounts real generate --network <id> ` +
+                `--password-env <VAR>, then tx plan, tx sign and tx send (on mainnet HardKAS makes no key: MAINNET_SIGNING_DISABLED).`,
             { metadata: { network, identity: "legacy-synthetic", derivationModel: "deterministic-simulated-v1" } }
         );
     }
@@ -334,7 +361,10 @@ export class WalletToolkit {
         return this.nodeHistory(addr, options);
     }
 
-    /** R3-D · the node path of history(): refuses mainnet first, then reads the bounded window (@hardkas/query). */
+    /**
+     * R3-D · the node path of history(): refuses mainnet first while MAINNET_CONNECTIONS_ENABLED is off (on in this
+     * build; receive() has already refused every network but simnet), then reads the bounded window (@hardkas/query).
+     */
     private async nodeHistory(addr: string, options: WalletHistoryOptions): Promise<AddressHistoryResult> {
         // the identity exists on simnet only (receive() refused anything else), so the network read is the declared one
         const networkId = this.options.networkId ?? "simnet";
@@ -385,8 +415,10 @@ export class WalletToolkit {
             (err as any).code = "WALLET_WATCH_REQUIRES_NODE";
             throw err;
         }
-        // MAINNET TOTAL LOCKDOWN: a wallet declared on mainnet never connects (MAINNET_CONNECTION_DISABLED); and the
-        // wallet's identity is checked BEFORE the node is contacted (it used to be asked only after connecting)
+        // MAINNET POLICY: a wallet declared on mainnet never connects — MAINNET_CONNECTION_DISABLED while
+        // MAINNET_CONNECTIONS_ENABLED is off; with it on (this build), the identity check below refuses it
+        // (WALLET_SYNTHETIC_NETWORK_BLOCKED, simnet only); and the wallet's identity is checked BEFORE the node is
+        // contacted (it used to be asked only after connecting)
         assertMainnetConnectionsDisabled([this.options.networkId, this.options.network], "WalletToolkit.watch");
         this.assertSyntheticIdentityNetwork("watch");
         if (!this._watch) {
@@ -507,7 +539,9 @@ export class WalletToolkit {
         };
         const fromId = this.options.networkId;
         const fromNetwork = this.options.network as string | undefined;
-        // mainnet in ANY declaration refuses first (SDK-MAINNET-BROADCAST-GUARD-1)
+        // mainnet in ANY declaration refuses first while MAINNET_BROADCAST_ENABLED is off
+        // (SDK-MAINNET-BROADCAST-GUARD-1), as in this release; with it on, a mainnet spend network is refused below
+        // (MAINNET_BROADCAST_DISABLED: no option lifts it)
         assertMainnetTransactionsDisabled("broadcast", [fromNetwork, fromId], ctx);
         let expected: string | undefined;
         if (fromId !== undefined) {
@@ -545,7 +579,22 @@ export class WalletToolkit {
                 `${ctx}: no network is declared for this wallet (networkId); the toolkit does not sign or send on whatever network a node announces. Nothing was signed or sent.`
             );
         }
-        if (isMainnetNetworkId(expected)) assertMainnetTransactionsDisabled("broadcast", [expected], ctx);
+        if (isMainnetNetworkId(expected)) {
+            if (!this.options.signer || (this.options.signer as any).isHardkasLocalKey === true) {
+                assertNoHardkasKeyOnMainnet([expected], ctx);
+            }
+            // MAINNET-ONE-DOOR-1 (review of the mainnet branch, R-4): no option lifts this. `mainnetConfirmed: true` was a
+            // value the program sets, not a person's confirmation, and it is no longer read. A mainnet transaction goes out
+            // only through sdk.tx.send's door, which checks the plan and asks the person at the computer's console for
+            // that exact transaction (and HardKAS's RPC clients never submit to mainnet).
+            throw new HardkasError(
+                "MAINNET_BROADCAST_DISABLED",
+                `${ctx}: WalletToolkit does not spend on mainnet, and no option lifts this (mainnetConfirmed is not read). ` +
+                    "A mainnet transaction goes out only through `hardkas tx send <signed.json>`, which checks its plan and asks the " +
+                    "person at the computer's console for that exact transaction: plan it, sign it with the external wallet and send it there. " +
+                    "Nothing was signed or sent."
+            );
+        }
         return expected;
     }
 
@@ -571,22 +620,16 @@ export class WalletToolkit {
         }
         // TX-05 / CA-TX-01: the planned fee is within the wallet's limit (`maxFeeSompi`, else HardKAS's default) before
         // anything is signed — the toolkit used to have no fee limit at all
-        assertFeeWithinLimitInForce(
-            BigInt(plan.estimatedFeeSompi),
-            this.options.maxFeeSompi !== undefined
-                ? { maxFeeSompi: parseMaxFeeSompi(this.options.maxFeeSompi, "WalletToolkit maxFeeSompi"), source: "plan" }
-                : { maxFeeSompi: DEFAULT_MAX_FEE_SOMPI, source: "default" },
-            "sign",
-            this.options.networkId
-        );
+        assertFeeWithinLimitInForce(BigInt(plan.estimatedFeeSompi), this.feeLimitInForce(), "sign", this.options.networkId);
         // P0-TX-SAFETY-1B: the identity is read again right before signing — nothing is signed for a node that does not
         // say, now, that it serves the declared network
         const network = await this.verifySpendNetwork("signAndBroadcast");
 
         const addr = await this.receive();
-        const fakeArtifact = {
+        const fakeArtifact: any = {
             schema: "hardkas.txPlan",
             planId: "wallet-toolkit-inline",
+            hashVersion: CURRENT_HASH_VERSION,
             // the verified network, never a default (the signer's own mainnet check decides on this value)
             networkId: network,
             mode: "real",
@@ -598,31 +641,55 @@ export class WalletToolkit {
             outputs: plan.outputs,
             change: plan.change,
         };
+        fakeArtifact.contentHash = calculateContentHash(fakeArtifact, CURRENT_HASH_VERSION);
 
         const result = await (this.options.signer.signTxPlan
             ? this.options.signer.signTxPlan({ planArtifact: fakeArtifact })
             : this.options.signer.signTransaction(fakeArtifact));
+        // MB-04 · Verify signed transaction against the planned inputs/outputs/change/fee and recompute official txId.
+        const planCheck = checkSignedAgainstPlan(result?.signedTransaction, fakeArtifact);
+        if (!planCheck.ok) {
+            throw new HardkasError(
+                "SIGNED_PLAN_MISMATCH",
+                `Refusing to broadcast: the signer returned a transaction that does not match the planned transaction (${planCheck.reason}). Nothing was sent.`
+            );
+        }
         const rawTx = JSON.parse(result.signedTransaction.payload);
+        let expectedTxId: string;
+        try {
+            expectedTxId = officialTxIdOf(rawTx);
+        } catch (e) {
+            throw new HardkasError(
+                "SIGNED_TXID_UNVERIFIABLE",
+                `Refusing to broadcast: could not compute official txId of signer payload (${e instanceof Error ? e.message : String(e)}). Nothing was sent.`
+            );
+        }
+        if (typeof result?.txId === "string" && result.txId !== "" && result.txId !== expectedTxId) {
+            throw new HardkasError(
+                "SIGNED_TXID_MISMATCH",
+                `Refusing to broadcast: signer reported txId ${result.txId}, but transaction payload hashes to ${expectedTxId}. Nothing was sent.`
+            );
+        }
         // ... and right before submitting (the node may change what it says between the two)
         await this.verifySpendNetwork("signAndBroadcast");
         let submitRes: any;
         try {
             // ONE submit; never retried here
-            submitRes = await this.options.rpc.submitTransaction(rawTx);
+            submitRes = await this.options.rpc.submitTransaction(rawTx, { expectedTxId });
         } catch (e) {
             // refused by the transport before anything left: typed, and nothing was sent
             if (isNodeNetworkIdentityError(e) || isRpcRequestNotSentError(e)) throw e;
             metrics.inc("wallet_tx_failed_total");
             const message = e instanceof Error ? e.message : String(e);
             if (submitOutcomeOf({ accepted: false, error: message }) === "rejected") {
-                throw new HardkasError("WALLET_SUBMIT_REJECTED", `The node rejected transaction ${result.txId}: ${message}`, { cause: e, metadata: { txId: result.txId } });
+                throw new HardkasError("WALLET_SUBMIT_REJECTED", `The node rejected transaction ${expectedTxId}: ${message}`, { cause: e, metadata: { txId: expectedTxId } });
             }
             // a timeout or a lost connection AFTER the request may have left: never reported as "not sent"
             throw new HardkasError(
                 "WALLET_SUBMIT_OUTCOME_UNKNOWN",
-                `The submit of transaction ${result.txId} got no answer (${message}): the node may have received it. It was not `+
+                `The submit of transaction ${expectedTxId} got no answer (${message}): the node may have received it. It was not ` +
                     `sent again; observe it before paying again.`,
-                { cause: e, metadata: { txId: result.txId } }
+                { cause: e, metadata: { txId: expectedTxId } }
             );
         }
 
@@ -633,38 +700,38 @@ export class WalletToolkit {
             metrics.inc("wallet_tx_failed_total");
             const message = answerError ?? "the node answered accepted: false";
             if (submitOutcomeOf({ accepted: false, error: answerError }) === "rejected") {
-                throw new HardkasError("WALLET_SUBMIT_REJECTED", `The node rejected transaction ${result.txId}: ${message}`, { metadata: { txId: result.txId, answer: submitRes } });
+                throw new HardkasError("WALLET_SUBMIT_REJECTED", `The node rejected transaction ${expectedTxId}: ${message}`, { metadata: { txId: expectedTxId, answer: submitRes } });
             }
             throw new HardkasError(
                 "WALLET_SUBMIT_OUTCOME_UNKNOWN",
-                `The node's answer for transaction ${result.txId} does not establish its outcome (${message}): it may have it. It was not sent again.`,
-                { metadata: { txId: result.txId, answer: submitRes } }
+                `The node's answer for transaction ${expectedTxId} does not establish its outcome (${message}): it may have it. It was not sent again.`,
+                { metadata: { txId: expectedTxId, answer: submitRes } }
             );
         }
         const answeredTxId = typeof submitRes?.transactionId === "string" && submitRes.transactionId !== "" ? submitRes.transactionId : undefined;
-        if (answeredTxId !== undefined && typeof result.txId === "string" && answeredTxId !== result.txId) {
+        if (answeredTxId !== undefined && answeredTxId !== expectedTxId) {
             metrics.inc("wallet_tx_failed_total");
             throw new HardkasError(
                 "WALLET_SUBMIT_OUTCOME_UNKNOWN",
-                `The node answered transaction ${answeredTxId} for the submit of ${result.txId}: what it accepted is not what was signed. It was not sent again; observe both.`,
-                { metadata: { txId: result.txId, answeredTxId } }
+                `The node answered transaction ${answeredTxId} for the submit of ${expectedTxId}: what it accepted is not what was signed. It was not sent again; observe both.`,
+                { metadata: { txId: expectedTxId, answeredTxId } }
             );
         }
         if (answeredTxId === undefined && submitRes?.accepted !== true) {
             metrics.inc("wallet_tx_failed_total");
             throw new HardkasError(
                 "WALLET_SUBMIT_OUTCOME_UNKNOWN",
-                `The node's answer for transaction ${result.txId} names no transaction and does not say it was accepted: its outcome is unknown. It was not sent again.`,
-                { metadata: { txId: result.txId, answer: submitRes } }
+                `The node's answer for transaction ${expectedTxId} names no transaction and does not say it was accepted: its outcome is unknown. It was not sent again.`,
+                { metadata: { txId: expectedTxId, answer: submitRes } }
             );
         }
 
         metrics.inc("wallet_tx_submitted_total");
-        logger.info("Wallet tx submitted successfully", { txId: answeredTxId ?? result.txId });
+        logger.info("Wallet tx submitted successfully", { txId: answeredTxId ?? expectedTxId });
 
         // Return full artifact/evidence format
         return {
-            txId: answeredTxId ?? result.txId,
+            txId: answeredTxId ?? expectedTxId,
             plan
         };
     }
@@ -765,6 +832,8 @@ export class WalletToolkit {
         feeRate: bigint;
         networkId: string | undefined;
         insufficient: string;
+        /** SWEEPPLAN-REAL-FEE: receives the planner's warnings (the coinbase outputs it left out); the plan stays the return value. */
+        warnings?: string[];
     }) {
         const service = new TxPlanService({ async getUtxos() { return []; } }, this.options.coinbaseMaturity !== undefined ? { coinbaseMaturity: this.options.coinbaseMaturity } : {});
         // HK-10: the consolidation planner leaves immature coinbases out; it needs the virtual DAA score to tell
@@ -778,7 +847,7 @@ export class WalletToolkit {
             }
         }
         try {
-            const { plan } = await service.planConsolidation({
+            const { plan, utxoSelection } = await service.planConsolidation({
                 fromAddress: params.fromAddress,
                 selectedUtxos: params.utxos.map((u) => toTxBuilderUtxo(u)),
                 toAddress: params.toAddress,
@@ -786,20 +855,318 @@ export class WalletToolkit {
                 ...(virtualDaaScore !== undefined ? { virtualDaaScore } : {}),
                 ...(params.networkId !== undefined ? { networkId: params.networkId } : {})
             });
+            if (params.warnings && utxoSelection.warnings) params.warnings.push(...utxoSelection.warnings);
             return plan;
         } catch (e: any) {
-            if (e?.code === "INSUFFICIENT_FUNDS_UPSTREAM") throw new Error(params.insufficient);
+            // SWEEP-ONE-UTXO: typed, with the planner's figures (it used to be a plain Error without a code)
+            if (e?.code === "INSUFFICIENT_FUNDS_UPSTREAM") {
+                const total: bigint | undefined = typeof e.totalSompi === "bigint" ? e.totalSompi : undefined;
+                const fee: bigint | undefined = typeof e.feeSompi === "bigint" ? e.feeSompi : undefined;
+                throw new HardkasError(
+                    "INSUFFICIENT_FUNDS_UPSTREAM",
+                    params.insufficient +
+                        (total !== undefined
+                            ? `: the spendable UTXOs hold ${total} sompi` + (fee !== undefined ? ` and the network fee is ${fee} sompi` : ", less than the network fee")
+                            : "") +
+                        ". Nothing was signed or sent.",
+                    {
+                        cause: e,
+                        metadata: { ...(total !== undefined ? { totalSompi: total.toString() } : {}), ...(fee !== undefined ? { feeSompi: fee.toString() } : {}) }
+                    }
+                );
+            }
             throw e;
         }
     }
 
+    /** TX-05 / CA-TX-01: the fee limit of this wallet's spends: its `maxFeeSompi`, else HardKAS's default. */
+    private feeLimitInForce() {
+        return this.options.maxFeeSompi !== undefined
+            ? { maxFeeSompi: parseMaxFeeSompi(this.options.maxFeeSompi, "WalletToolkit maxFeeSompi"), source: "plan" as const }
+            : { maxFeeSompi: DEFAULT_MAX_FEE_SOMPI, source: "default" as const };
+    }
+
+    /**
+     * UTXO-PLANS-REAL-FEE · the fee rate a preview is planned at: the one given, else the node's estimate for the priority,
+     * as the spends take it. Without an estimate (the relay minimum), `warnings` says so.
+     */
+    private async previewFeeRate(feeRate: bigint | undefined, priority: FeePriority | undefined, warnings: string[], again: string): Promise<bigint> {
+        if (feeRate) return feeRate;
+        const rate = await this.feeRateFor(priority);
+        if (rate.evidence !== "dynamic") {
+            warnings.push(`No fee estimate from the node: planned at the relay minimum (${rate.feeRate} sompi/gram)${again}.`);
+        }
+        return rate.feeRate;
+    }
+
+    /** UTXO-PLANS-REAL-FEE · the plan's inputs, back on the UTXOs the wallet listed (the planners work on tx-builder UTXOs). */
+    private listedInputs(listed: readonly QueryUtxo[], planInputs: readonly Utxo[], planner: string): QueryUtxo[] {
+        const byKey = new Map(listed.map((u) => [`${u.transactionId.toLowerCase()}:${u.outputIndex}`, u] as const));
+        return planInputs.map((i) => {
+            const u = byKey.get(`${i.outpoint.transactionId.toLowerCase()}:${i.outpoint.index}`);
+            if (!u) {
+                throw new HardkasError(
+                    "GENERATOR_PLAN_INCONSISTENT",
+                    `the ${planner} planner spent ${i.outpoint.transactionId}:${i.outpoint.index}, which the wallet did not list. Nothing was planned.`
+                );
+            }
+            return u;
+        });
+    }
+
+    /**
+     * UTXO-PLANS-REAL-FEE · what spending one input of this wallet alone pays at `feeRate` (one input, a payment output and
+     * the change), for `estimatedSavings`: the rule the planners price with (the relay minimum on the compute mass, or the
+     * rate above it), on the masses the SDK measures for that shape (tx-builder `measureRelayFee`).
+     */
+    private oneInputSpendFee(addr: string, input: QueryUtxo, feeRate: bigint, networkId: string): bigint {
+        const shape = measureRelayFee({
+            networkId,
+            inputs: [{ amountSompi: 0n, scriptPublicKey: (input as { scriptPublicKey?: unknown }).scriptPublicKey }],
+            outputs: [{ amountSompi: 0n, address: addr }, { amountSompi: 0n, address: addr }]
+        });
+        const rate = feeRate > MINIMUM_RELAY_FEE_RATE_SOMPI_PER_GRAM ? feeRate : MINIMUM_RELAY_FEE_RATE_SOMPI_PER_GRAM;
+        const priced = rate * shape.computeMass;
+        return priced > shape.relayFeeSompi ? priced : shape.relayFeeSompi;
+    }
+
+    /**
+     * consolidate()'s default `maxUtxos` (CONSOLIDATE-DEFAULT-MAX-UTXOS, 2026-12-03): what one standard transaction holds,
+     * with room to spare. 70 Schnorr P2PK inputs into one output weigh 78,766 grams and pay 7,876,600 sompi at the relay
+     * minimum, inside the default fee limit (0.1 KAS) up to 126 sompi/gram. The default was 100, which do not fit in one
+     * transaction: consolidate() with no options refused any wallet holding 100 UTXOs or more (MULTI_TRANSACTION_PLAN_REQUIRED).
+     */
+    private static readonly CONSOLIDATION_DEFAULT_MAX_UTXOS = 70;
+
+    /** consolidate()'s selection: the smallest UTXOs first, at most `maxUtxos` (default 70). */
+    private static consolidationSelection<T extends { amountSompi: unknown }>(utxos: readonly T[], maxUtxos: number | undefined): T[] {
+        const sorted = [...utxos].sort((a, b) => {
+            const diff = BigInt(a.amountSompi as bigint) - BigInt(b.amountSompi as bigint);
+            return diff < 0n ? -1 : diff > 0n ? 1 : 0;
+        });
+        return sorted.slice(0, maxUtxos || WalletToolkit.CONSOLIDATION_DEFAULT_MAX_UTXOS);
+    }
+
+    /**
+     * SWEEPPLAN-REAL-FEE (2026-12-03) · `wallet.utxos.sweepPlan()`: the plan sweep() would hand the signer, from the same
+     * planner (planSweep → TxPlanService.planConsolidation, the kaspa-wasm Generator), at the same fee rate, with the same
+     * refusals and the same fee limit. It used to be priced by the placeholder estimate (1000 sompi per input and per
+     * output: 2,000 sompi for one UTXO, whose sweep pays 203,600 at the relay minimum). Nothing is signed, sent or
+     * recorded, so no signer is needed; the node's identity is checked by sweep() itself, before planning and again
+     * before signing. The other previews below follow the same steps.
+     */
+    private async planSweepPreview(args: Parameters<WalletUtxoPlanner["sweep"]>[0]): Promise<PlannedSpend> {
+        // the network sweep() plans on: declared, never adopted from the node; mainnet refused (no I/O)
+        const networkId = this.declaredSpendNetwork("utxos.sweepPlan");
+        const addr = await this.receive();
+        if (args.utxos.length === 0) {
+            throw new HardkasError("NO_SPENDABLE_UTXOS", `No UTXOs to sweep: ${addr} holds none (frozen UTXOs are left out unless includeFrozen). Nothing was planned.`, {
+                metadata: { address: addr }
+            });
+        }
+        const warnings: string[] = [];
+        const feeRate = await this.previewFeeRate(args.feeRate, args.priority, warnings, "; wallet.sweep() asks the node again");
+        const plan = await this.planSweep({
+            fromAddress: addr,
+            utxos: args.utxos,
+            toAddress: args.destinationAddress,
+            feeRate,
+            networkId,
+            insufficient: "Insufficient funds to cover sweep fee",
+            warnings
+        });
+        // the limit sweep() applies before signing (signAndBroadcast)
+        assertFeeWithinLimitInForce(BigInt(plan.estimatedFeeSompi), this.feeLimitInForce(), "plan", this.options.networkId);
+        return {
+            inputs: this.listedInputs(args.utxos, plan.inputs, "sweep"),
+            outputs: plan.outputs.map((o) => ({ address: o.address, amount: BigInt(o.amountSompi) })),
+            fee: BigInt(plan.estimatedFeeSompi),
+            feeRate,
+            warnings
+        };
+    }
+
+    /**
+     * UTXO-PLANS-REAL-FEE (2026-12-03) · `wallet.utxos.consolidate()` (and `plan({ strategy: "consolidation" })`): the plan
+     * consolidate() would hand the signer: its selection (the smallest first, at most `maxUtxos`, default 70), its planner
+     * (planSweep), fee rate, refusals and fee limit, to `to` or the wallet itself. It used to take at most 84 UTXOs and
+     * price them with the placeholder estimate.
+     */
+    private async planConsolidationPreview(args: Parameters<WalletUtxoPlanner["consolidate"]>[0]): Promise<PlannedSpend> {
+        const networkId = this.declaredSpendNetwork("utxos.consolidate");
+        const addr = await this.receive();
+        if (args.utxos.length === 0) {
+            throw new HardkasError("NO_SPENDABLE_UTXOS", `No UTXOs to consolidate: ${addr} holds none (frozen UTXOs are left out unless includeFrozen). Nothing was planned.`, {
+                metadata: { address: addr }
+            });
+        }
+        const selected = WalletToolkit.consolidationSelection(args.utxos, args.maxUtxos);
+        const warnings: string[] = [];
+        const feeRate = await this.previewFeeRate(args.feeRate, args.priority, warnings, "; wallet.consolidate() asks the node again");
+        const plan = await this.planSweep({
+            fromAddress: addr,
+            utxos: selected,
+            toAddress: args.to || addr,
+            feeRate,
+            networkId,
+            insufficient: "Insufficient funds to cover consolidate fee",
+            warnings
+        });
+        // the limit consolidate() applies before signing (signAndBroadcast)
+        assertFeeWithinLimitInForce(BigInt(plan.estimatedFeeSompi), this.feeLimitInForce(), "plan", this.options.networkId);
+        const inputs = this.listedInputs(args.utxos, plan.inputs, "consolidation");
+        return {
+            inputs,
+            outputs: plan.outputs.map((o) => ({ address: o.address, amount: BigInt(o.amountSompi) })),
+            fee: BigInt(plan.estimatedFeeSompi),
+            feeRate,
+            warnings,
+            oneInputSpendFee: this.oneInputSpendFee(addr, inputs[0]!, feeRate, networkId)
+        };
+    }
+
+    /**
+     * UTXO-PLANS-REAL-FEE (2026-12-03) · `wallet.utxos.mergePlan()`: exactly the named UTXOs into one output to the wallet,
+     * planned as consolidate() plans (planSweep), at the wallet's fee rate, with its refusals and fee limit. It used to be
+     * priced with the placeholder estimate.
+     */
+    private async planMergePreview(args: Parameters<WalletUtxoPlanner["merge"]>[0]): Promise<PlannedSpend> {
+        const networkId = this.declaredSpendNetwork("utxos.mergePlan");
+        const addr = await this.receive();
+        const warnings: string[] = [];
+        const feeRate = await this.previewFeeRate(args.feeRate, args.priority, warnings, "");
+        const plan = await this.planSweep({
+            fromAddress: addr,
+            utxos: args.utxos,
+            toAddress: addr,
+            feeRate,
+            networkId,
+            insufficient: "Insufficient funds to cover merge fee",
+            warnings
+        });
+        assertFeeWithinLimitInForce(BigInt(plan.estimatedFeeSompi), this.feeLimitInForce(), "plan", this.options.networkId);
+        const inputs = this.listedInputs(args.utxos, plan.inputs, "merge");
+        return {
+            inputs,
+            outputs: plan.outputs.map((o) => ({ address: o.address, amount: BigInt(o.amountSompi) })),
+            fee: BigInt(plan.estimatedFeeSompi),
+            feeRate,
+            warnings,
+            oneInputSpendFee: this.oneInputSpendFee(addr, inputs[0]!, feeRate, networkId)
+        };
+    }
+
+    /**
+     * UTXO-PLANS-REAL-FEE (2026-12-03) · `wallet.utxos.splitPlan()`: the named UTXO, the only candidate of the wallet's
+     * payment planner (planUpstream → TxPlanService.planTransactionUpstream, the kaspa-wasm Generator), paying outputs to the
+     * wallet with the change back to it. With `outputs`, those amounts. With `intoCount` (N), the Generator is asked for the
+     * fee of N outputs first (N − 1 payments and the change), then each payment is the UTXO's value less that fee over N and
+     * the change is the last part. It used to be priced with the placeholder estimate.
+     */
+    private async planSplitPreview(args: Parameters<WalletUtxoPlanner["split"]>[0]): Promise<PlannedSpend> {
+        const networkId = this.declaredSpendNetwork("utxos.splitPlan");
+        const addr = await this.receive();
+        const target = args.utxo;
+        const key = `${target.transactionId}:${target.outputIndex}`;
+        // COVENANT-UTXO-PAYMENT-FILTER-1: a covenant's UTXO is never a payment input (spending it would end the covenant)
+        if (covenantIdOf(target) !== undefined) {
+            throw new HardkasError(
+                "COVENANT_UTXO_NOT_PAYMENT_INPUT",
+                `UTXO ${key} belongs to a covenant: a split never spends one (it would end the covenant). Nothing was planned.`
+            );
+        }
+        const warnings: string[] = [];
+        const feeRate = await this.previewFeeRate(args.feeRate, args.priority, warnings, "");
+        // the virtual DAA score, for the planner's coinbase maturity rule (as payMany reads it)
+        let virtualDaaScore: bigint | undefined;
+        if (this.options.rpc?.getBlockDagInfo) {
+            try {
+                const v = (await this.options.rpc.getBlockDagInfo())?.virtualDaaScore;
+                if (v !== undefined && v !== null) virtualDaaScore = BigInt(v);
+            } catch {
+                virtualDaaScore = undefined;
+            }
+        }
+        const value = BigInt(target.amountSompi);
+        const pay = async (amounts: bigint[], asked: string) => {
+            try {
+                const { plan } = await this.planUpstream({
+                    fromAddress: addr,
+                    availableUtxos: [toTxBuilderUtxo(target)],
+                    outputs: amounts.map((amountSompi) => ({ address: addr, amountSompi })),
+                    feeRate,
+                    ...(virtualDaaScore !== undefined ? { virtualDaaScore } : {}),
+                    networkId,
+                    changeAddress: addr
+                });
+                return plan;
+            } catch (e: any) {
+                if (e?.code === "INSUFFICIENT_FUNDS_UPSTREAM") {
+                    throw new HardkasError(
+                        "INSUFFICIENT_FUNDS_UPSTREAM",
+                        `Insufficient funds to split ${key}: its ${value} sompi do not cover ${asked} and the network fee. Nothing was planned.`,
+                        { cause: e, metadata: { totalSompi: value.toString() } }
+                    );
+                }
+                // the planner's maturity rule left the only candidate out (a covenant's UTXO was refused above)
+                if (e?.code === "NO_SPENDABLE_UTXOS") {
+                    throw new HardkasError(
+                        "NO_SPENDABLE_UTXOS",
+                        `UTXO ${key} is a coinbase output that is not provably mature yet` +
+                            (virtualDaaScore === undefined ? " (the virtual DAA score could not be read)" : "") +
+                            ": it cannot be split now. Nothing was planned.",
+                        { cause: e }
+                    );
+                }
+                throw e;
+            }
+        };
+        let plan: Awaited<ReturnType<typeof pay>>;
+        if (args.outputs !== undefined) {
+            plan = await pay(args.outputs, `the outputs (${args.outputs.reduce((s, a) => s + a, 0n)} sompi)`);
+        } else {
+            const parts = BigInt(args.intoCount!);
+            const asked = `${parts} parts`;
+            const sized = await pay(Array.from({ length: Number(parts) - 1 }, () => value / parts), asked);
+            const part = (value - BigInt(sized.estimatedFeeSompi)) / parts;
+            plan = await pay(Array.from({ length: Number(parts) - 1 }, () => part), asked);
+            if (!plan.change) {
+                throw new HardkasError("GENERATOR_PLAN_INCONSISTENT", `the split of ${key} into ${parts} parts left no change for its last part. Nothing was planned.`);
+            }
+        }
+        assertFeeWithinLimitInForce(BigInt(plan.estimatedFeeSompi), this.feeLimitInForce(), "plan", this.options.networkId);
+        return {
+            inputs: this.listedInputs([target], plan.inputs, "split"),
+            outputs: [
+                ...plan.outputs.map((o) => ({ address: o.address, amount: BigInt(o.amountSompi) })),
+                ...(plan.change ? [{ address: plan.change.address, amount: BigInt(plan.change.amountSompi) }] : [])
+            ],
+            fee: BigInt(plan.estimatedFeeSompi),
+            feeRate,
+            warnings
+        };
+    }
+
+    /**
+     * Sends every spendable UTXO of the wallet (frozen ones are left out) to `to` in one transaction, planned and priced
+     * by the kaspa-wasm Generator; the network fee comes out of what is sent. Immature coinbase outputs are left out
+     * (CONSOLIDATION_IMMATURE_ONLY when nothing else is left). A wallet holding one UTXO is swept too: one output of its
+     * value less the fee (SWEEP-ONE-UTXO). Refusals: NO_SPENDABLE_UTXOS (nothing to sweep), INSUFFICIENT_FUNDS_UPSTREAM
+     * (the UTXOs do not cover the fee), OUTPUT_BELOW_STANDARD_AMOUNT (what is left after the fee is too small for a
+     * standard output), CONSOLIDATION_NOT_REQUIRED (one UTXO swept to the address that holds it). Preview without signing:
+     * `wallet.utxos.sweepPlan({ destinationAddress: to })`.
+     */
     public async sweep(opts: { to: string; priority?: FeePriority; feeRate?: bigint }) {
         // WALLET-HD-0.1 · declared network → wallet identity → node identity (see payMany)
         this.declaredSpendNetwork("sweep");
         const addr = await this.receive();
         const verifiedNetwork = await this.verifySpendNetwork("sweep");
         const availableUtxos = await this.utxos.list();
-        if (availableUtxos.length === 0) throw new Error("No UTXOs to sweep");
+        if (availableUtxos.length === 0) {
+            throw new HardkasError("NO_SPENDABLE_UTXOS", `No UTXOs to sweep: ${addr} holds none (frozen UTXOs are left out). Nothing was signed or sent.`, {
+                metadata: { address: addr }
+            });
+        }
 
         let finalFeeRate = opts.feeRate;
         if (!finalFeeRate) {
@@ -827,25 +1194,32 @@ export class WalletToolkit {
         return this.signAndBroadcast(plan);
     }
 
+    /**
+     * Spends the wallet's smallest spendable UTXOs (at most `maxUtxos`, default 70, what one standard transaction holds;
+     * frozen ones are left out) into one output at `to` (default: the wallet itself), planned and priced by the kaspa-wasm
+     * Generator. More inputs than one transaction holds (a larger `maxUtxos` can select them) are refused
+     * (MULTI_TRANSACTION_PLAN_REQUIRED). A single UTXO left to
+     * spend (the only one, or the only mature one, or `maxUtxos: 1`) is the planner's to decide, the same in every case:
+     * to the address that holds it, CONSOLIDATION_NOT_REQUIRED (nothing is signed); to another address, one output of its
+     * value less the fee (SWEEP-ONE-UTXO). Refusals as for `sweep()`.
+     */
     public async consolidate(opts: { to?: string; priority?: FeePriority; feeRate?: bigint; maxUtxos?: number }) {
         // WALLET-HD-0.1 · declared network → wallet identity → node identity (see payMany)
         this.declaredSpendNetwork("consolidate");
         const addr = await this.receive();
         const verifiedNetwork = await this.verifySpendNetwork("consolidate");
         const availableUtxos = await this.utxos.list();
-        const maxUtxos = opts.maxUtxos || 100;
 
-        if (availableUtxos.length <= 1) {
-            throw new Error("Not enough UTXOs to consolidate");
+        // SWEEP-ONE-UTXO: one UTXO used to be refused here, untyped ("Not enough UTXOs to consolidate"), while one left by
+        // the planner's coinbase filter or by maxUtxos went to the planner; it now goes to the planner too
+        if (availableUtxos.length === 0) {
+            throw new HardkasError("NO_SPENDABLE_UTXOS", `No UTXOs to consolidate: ${addr} holds none (frozen UTXOs are left out). Nothing was signed or sent.`, {
+                metadata: { address: addr }
+            });
         }
 
-        // Sort by smallest first to consolidate dust
-        const sortedUtxos = [...availableUtxos].sort((a: any, b: any) => {
-            const diff = BigInt(a.amountSompi) - BigInt(b.amountSompi);
-            return diff < 0n ? -1 : diff > 0n ? 1 : 0;
-        });
-
-        const selectedUtxos = sortedUtxos.slice(0, maxUtxos);
+        // Smallest first to consolidate dust, at most maxUtxos (default 70); utxos.consolidate() previews the same selection
+        const selectedUtxos = WalletToolkit.consolidationSelection(availableUtxos, opts.maxUtxos);
         const toAddress = opts.to || addr;
 
         let finalFeeRate = opts.feeRate;

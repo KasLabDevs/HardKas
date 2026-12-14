@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import pc from "picocolors";
 import { getOutput } from "../output.js";
-import { HardkasCliError, HardkasExitCode } from "../cli-errors.js";
+import { HardkasCliError, HardkasExitCode, isPolicyRefusalBeforeTransport } from "../cli-errors.js";
 import { recordModeOf } from "./l1-node-target.js";
 import { writeSilverRecord } from "./silver-records.js";
 import { exactValuesText, readExactTestsJson } from "../commands/silver-dev-framework.js";
@@ -135,20 +135,35 @@ interface CaseRun {
   notes: string[];
 }
 
-/** One send through HardKAS's send machinery, as a verdict, a refusal before the broadcast, or a stop of the run. */
-async function sendForVerdict(
+/**
+ * One send through HardKAS's send machinery, as a verdict, a refusal before the broadcast, or a stop of the run.
+ * @internal exported for its tests (TX-SEND-STAGE-1)
+ */
+export async function sendForVerdict(
   send: () => Promise<any>,
   expectedTxId: string,
   label: string
 ): Promise<{ kind: "accepted"; txId: string } | { kind: "rejected"; txId: string; message: string } | { kind: "refused"; code: string; message: string }> {
   const { submitOutcomeOf } = await import("@hardkas/artifacts");
   const { isNodeNetworkIdentityError, isRpcRequestNotSentError } = await import("@hardkas/kaspa-rpc");
+  const { txSendFailureStage } = await import("@hardkas/sdk");
   let r: any;
   try {
     r = await send();
   } catch (e: unknown) {
     const code = codeOf(e);
     const message = messageOf(e);
+    // TX-SEND-STAGE-1: where tx.send stood decides first. After its submit call started only the node's own refusal is a
+    // rejection; any other error may follow a broadcast, whatever its code or text says: no verdict.
+    const stage = txSendFailureStage(e);
+    if (stage === "may-have-reached-node" || (stage === "node-rejected" && code !== "TX_SUBMISSION_REJECTED")) {
+      return fail(
+        "SILVER_SUBMIT_OUTCOME_UNKNOWN",
+        `${label}: ${code ? `${code}: ` : ""}${message}. The error left tx.send after its submit call started, so it does not say whether transaction ${expectedTxId} left: it was not re-submitted, and the run stopped without a verdict.`
+      );
+    }
+    // P4: a policy refusal before the transport (nothing was sent) stops the run under its own code
+    if (isPolicyRefusalBeforeTransport(e)) throw e;
     if (code === "SUBMIT_NOT_SENT" || isRpcRequestNotSentError(e) || isNodeNetworkIdentityError(e)) {
       return fail("SILVER_SUBMIT_NOT_SENT", `${label}: nothing was sent (${message}); the run stopped without a verdict for this case`);
     }
@@ -156,7 +171,12 @@ async function sendForVerdict(
     if (code !== undefined && code !== "EVENT_LEDGER_APPEND_FAILED" && code !== "TX_ALREADY_SUBMITTED" && /nothing was sent/i.test(message)) {
       return { kind: "refused", code, message };
     }
-    // anything else: HardKAS cannot tell from the error whether the transaction left (fail closed: never a verdict)
+    // anything else: HardKAS cannot tell from the error whether the transaction left (fail closed: never a verdict),
+    // unless tx.send threw TX_SUBMISSION_REJECTED because MB-13 failed on a node rejection.
+    if (code === "TX_SUBMISSION_REJECTED") {
+      const rejectionError = (e as any)?.metadata?.submission?.submitResult?.error;
+      return { kind: "rejected", txId: expectedTxId, message: String(rejectionError ?? message) };
+    }
     return fail(
       "SILVER_SUBMIT_OUTCOME_UNKNOWN",
       `${label}: ${code ? `${code}: ` : ""}${message}. This error does not say whether transaction ${expectedTxId} left: it was not re-submitted, and the run stopped without a verdict.`
@@ -375,7 +395,7 @@ export async function runSilverTestOnNode(file: string, opts: any, kit: Kit): Pr
           const signed: any = await sdk.tx.sign(p, { account: String(opts.from), ...(keys.password !== undefined ? { keystorePassword: keys.password } : {}) });
           const fundingTxId = String(signed.txId).toLowerCase();
           const label = group.length === 1 ? `${group[0]!.run.name}: funding` : `the funding of ${group.length} cases (${group.map((r) => r.run.name).join(", ")})`;
-          const sent = await sendForVerdict(() => sdk.tx.send(signed), fundingTxId, label);
+          const sent = await sendForVerdict(() => sdk.tx.send(signed, { resolveOnFailure: true }), fundingTxId, label);
           if (sent.kind !== "accepted") {
             fail("SILVER_TEST_FUNDING_FAILED", `${label}: the funding transaction was ${sent.kind === "rejected" ? "refused by the node" : "refused before the broadcast"}: ${short(sent.message)}`);
           }
@@ -433,7 +453,7 @@ export async function runSilverTestOnNode(file: string, opts: any, kit: Kit): Pr
             const finalized = accounts.finalizeSilverSpend(draft, artifact, draftArgsOf(c), signatures);
             const wrapped = await wrapV0Spend(sdk, network, plan.address, draft, finalized);
             expectedTxId = String(finalized.txId).toLowerCase();
-            send = () => sdk.tx.send(wrapped.signed);
+            send = () => sdk.tx.send(wrapped.signed, { resolveOnFailure: true });
           } else {
             const ref = kit.engineRecordRef(compileRecord, file, workspaceRoot);
             const contractRef = { compileRecord: ref, contract: name, constructorArgs: v1ConstructorArgs };
@@ -454,7 +474,7 @@ export async function runSilverTestOnNode(file: string, opts: any, kit: Kit): Pr
             const s = await sdk.covenants.sign(v1Plan, signOptions);
             expectedTxId = String(s.txId).toLowerCase();
             run.notes.push(`v1 input compute budget ${String(v1Plan.inputs?.[0]?.computeBudget)} (${typeof computeBudget === "number" ? "certified for this entry" : "rusty-kaspa's estimate"})`);
-            send = () => sdk.covenants.send(s.signed, signOptions);
+            send = () => sdk.covenants.send(s.signed, { ...signOptions, resolveOnFailure: true });
           }
         } catch (e) {
           if (e instanceof HardkasCliError) throw e;

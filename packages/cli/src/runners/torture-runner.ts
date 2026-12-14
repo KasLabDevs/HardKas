@@ -539,6 +539,14 @@ export async function runTortureMatrix(options: TortureMatrixOptions) {
     removeTortureRunDir(runDir);
   } else {
     UI.info(`  Run directory kept for inspection: ${pc.cyan(runDir)}`);
+    // A failed case is a failed run: the command exits 1, after the report is written, so a CI job that runs the
+    // matrix fails with it. (It used to return normally whatever the cases did.)
+    const { HardkasCliError } = await import("../cli-errors.js");
+    throw new HardkasCliError(
+      "TORTURE_MATRIX_FAILED",
+      `${failedCount} of ${results.length} torture cases failed.`,
+      { exitCode: 1 }
+    );
   }
 }
 

@@ -118,7 +118,11 @@ describe("D-02 · evidence does not expire: age is a warning, never an integrity
     for (const schema of ["hardkas.txReceipt", "hardkas.txSubmission.v1", "hardkas.txObservation.v1"]) {
       expect(checkExecutionFreshness({ schema, createdAt: CREATED }, "send", at(400)).ok, schema).toBe(true);
     }
-    // no createdAt: nothing to judge
-    expect(checkExecutionFreshness({ schema: "hardkas.txPlan" }, "sign", at(400)).ok).toBe(true);
+    // MA-05 fail-closed freshness: an executable plan/signedTx missing createdAt is refused (STALE_ARTIFACT_REFUSED)
+    const missingTs = checkExecutionFreshness({ schema: "hardkas.txPlan" }, "sign", at(400));
+    expect(missingTs.ok).toBe(false);
+    if (!missingTs.ok) expect(missingTs.code).toBe("STALE_ARTIFACT_REFUSED");
+    // non-executable record without createdAt remains valid
+    expect(checkExecutionFreshness({ schema: "hardkas.txReceipt" }, "send", at(400)).ok).toBe(true);
   });
 });

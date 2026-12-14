@@ -7,7 +7,7 @@ async function run() {
         dataDir: '.hardkas-data'
     });
 
-    // 2. Watch an address for activity (a simnet address: mainnet is blocked in this release)
+    // 2. Watch an address for activity (a simnet address)
     const store = 'kaspasim:qr...my-store';
     await indexer.watch(store);
 

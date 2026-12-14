@@ -14,4 +14,4 @@ description: "Where transaction v1 (Toccata) stands in HardKAS: planning, signin
 ## Intentional Boundaries
 - **Standard Payments Stay V0:** Plain payments, batches, and consolidations use transaction `v0` by design.
 - **Simulated Mode Refuses V1 Signing:** `hardkas.tx.sign()` in `simulated` mode refuses `v1` plans with `TX_V1_SIMULATION_UNSUPPORTED`; validate `v1` transactions against a real `rusty-kaspad` `v2.1.0` `simnet` node.
-- **Mainnet Refused:** Mainnet signing and broadcast remain blocked by policy across all transaction versions (`MAINNET_SIGNING_DISABLED`, `MAINNET_BROADCAST_DISABLED`).
+- **Mainnet Refused for V1:** Version-1 transactions (covenants, SilverScript v1, KCC-20) are refused on mainnet by policy (`SILVERSCRIPT_MAINNET_NOT_ENABLED`, `MAINNET_SIGNING_DISABLED`, `MAINNET_BROADCAST_DISABLED`). HardKAS's experimental mainnet support covers reads only: HardKAS 1.0.2 signs and sends no transaction on mainnet, v0 or v1.

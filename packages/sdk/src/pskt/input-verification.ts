@@ -1,6 +1,6 @@
 import {
   HardkasError,
-  assertMainnetTransactionsDisabled,
+  assertNoHardkasKeyOnMainnet,
   covenantIdOfUtxo,
   redactUrlCredentialsInText,
   scriptPublicKeyToAddress
@@ -40,10 +40,10 @@ const refuse = (code: string, message: string, metadata?: Record<string, unknown
  * network, mainnet on either side. Pure: reads no key, contacts nothing.
  */
 export function assertPsktSignerNetwork(sessionNetworkId: unknown, context: PsktSignContext | undefined, where = "pskt.signSession"): string {
-  // MAINNET TOTAL LOCKDOWN first: the session's label, then the caller's network
-  assertMainnetTransactionsDisabled("sign", [sessionNetworkId], where);
+  // MA-04 permanent ban on own-key / in-process PSKT signing on mainnet: the session's label, then the caller's network
+  assertNoHardkasKeyOnMainnet([sessionNetworkId], where);
   const caller = context?.networkId;
-  assertMainnetTransactionsDisabled("sign", [caller], `${where} (the caller's network)`);
+  assertNoHardkasKeyOnMainnet([caller], `${where} (the caller's network)`);
   if (typeof caller !== "string" || caller.trim() === "") {
     throw refuse(
       "PSKT_SIGNER_NETWORK_REQUIRED",

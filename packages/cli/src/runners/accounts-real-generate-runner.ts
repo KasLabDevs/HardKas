@@ -36,29 +36,28 @@ export async function runAccountsRealGenerate(
   accounts: RealDevAccount[];
   formatted: string;
 }> {
-  // ESCALÓN 4 · P36 · MAINNET TOTAL LOCKDOWN: no mainnet key is made while mainnet is locked down. Kaspa's sighash does
+  // ESCALÓN 4 · P36 · MAINNET POLICY: no mainnet key is ever made (the permanent own-key ban). Kaspa's sighash does
   // not commit to the network, so a mainnet key in the store could sign a manipulated plan. Refused with the signing code
   // first, before any name, password or SDK is touched: every spelling (`mainnet`, `mainnet-<n>`, `kaspa`,
   // `kaspa-mainnet`, any case) and every config entry that declares one (an alias such as `prod`).
-  const { refuseMainnetSigning, workspaceConfigForGuard } = await import("../mainnet-guard.js");
+  const { refuseMainnetOwnKeys, workspaceConfigForGuard } = await import("../mainnet-guard.js");
   const guardConfig = await workspaceConfigForGuard(options.workspaceRoot);
-  refuseMainnetSigning(guardConfig, [options.networkId], "accounts real generate: no mainnet key is made while mainnet is locked down");
+  refuseMainnetOwnKeys(guardConfig, [options.networkId], "accounts real generate: HardKAS own mainnet keys are permanently prohibited");
   const generator = new KaspaSdkKeyGenerator(
     options.networkId ? { networkId: options.networkId } : {}
   );
   const count = options.count || 1;
 
   // AUD-20: a mainnet key is never written in plaintext; refused before anything is generated. A6 (audit 2026-11-13): every
-  // mainnet spelling and every config alias that declares mainnet, not the literal "mainnet" only, so the refusal still
-  // holds the day the signing lockdown above (which answers first today) is lifted.
-  const { isMainnetNetworkId, declaredNetworkIdOf } = await import("@hardkas/core");
+  // mainnet spelling and every config alias that declares mainnet, not the literal "mainnet" only, so the refusal holds
+  // on its own (the permanent own-key ban above answers first).
+  const { assertMainnetNoPlaintext, declaredNetworkIdOf } = await import("@hardkas/core");
   const plaintextNetwork = options.networkId ?? "simnet";
-  if (options.unsafePlaintext && (isMainnetNetworkId(plaintextNetwork) || isMainnetNetworkId(declaredNetworkIdOf(guardConfig, plaintextNetwork)))) {
-    const { HardkasCliError, HardkasExitCode } = await import("../cli-errors.js");
-    throw new HardkasCliError(
-      "PLAINTEXT_MAINNET_FORBIDDEN",
-      "Plaintext storage is refused for mainnet keys. Nothing was generated; generate an encrypted account (--password-env <VAR> or --password-stdin).",
-      { exitCode: HardkasExitCode.USAGE_ERROR }
+  if (options.unsafePlaintext) {
+    assertMainnetNoPlaintext(
+      [plaintextNetwork, options.networkId, declaredNetworkIdOf(guardConfig, plaintextNetwork)],
+      true,
+      "accounts real generate"
     );
   }
 

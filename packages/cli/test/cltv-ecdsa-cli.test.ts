@@ -92,10 +92,10 @@ describe("CLTV · tx plan / tx send lock-time options", () => {
     expect(r.dialled, r.brief).toEqual([]);
   });
 
-  it("mainnet is refused first, with a valid lock time, nothing contacted (tx plan and tx send)", () => {
+  it("mainnet refuses mismatched simnet account on plan and non-interactive --yes on send, nothing contacted", () => {
     const plan = hk("mainnet-plan", ["tx", "plan", "--network", "mainnet", "--from", bob(), "--to", bob(), "--amount", "1", "--lock-time-daa", "5", "--json"]);
     expect(plan.status, plan.brief).not.toBe(0);
-    expect(plan.out, plan.brief).toMatch(/MAINNET_/);
+    expect(plan.out, plan.brief).toMatch(/ACCOUNT_NETWORK_MISMATCH|MAINNET_/);
     expect(plan.dialled, plan.brief).toEqual([]);
     const send = hk("mainnet-send", ["tx", "send", "--network", "mainnet", "--from", bob(), "--to", bob(), "--amount", "1", "--lock-time-daa", "5", "--yes", "--json"]);
     expect(send.status, send.brief).not.toBe(0);

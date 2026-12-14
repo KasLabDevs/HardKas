@@ -6,7 +6,7 @@
 
 # Interface: BrowserWalletSession
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:92](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L92)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:253
 
 ## Properties
 
@@ -14,7 +14,7 @@ Defined in: [packages/sdk/src/wallets/browser-signer.ts:92](https://github.com/K
 
 > `readonly` **active**: `boolean`
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:102](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L102)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:263
 
 false once the session was dropped (account or network changed, closed).
 
@@ -24,7 +24,7 @@ false once the session was dropped (account or network changed, closed).
 
 > `readonly` **address**: `string`
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:94](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L94)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:255
 
 ***
 
@@ -32,7 +32,7 @@ Defined in: [packages/sdk/src/wallets/browser-signer.ts:94](https://github.com/K
 
 > `readonly` `optional` **droppedReason?**: `string`
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:103](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L103)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:264
 
 ***
 
@@ -40,7 +40,7 @@ Defined in: [packages/sdk/src/wallets/browser-signer.ts:103](https://github.com/
 
 > `readonly` **kind**: [`BrowserWalletKind`](../type-aliases/BrowserWalletKind.md)
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:93](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L93)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:254
 
 ***
 
@@ -48,7 +48,7 @@ Defined in: [packages/sdk/src/wallets/browser-signer.ts:93](https://github.com/K
 
 > `readonly` **networkEvidence**: `"wallet"` \| `"connect"` \| `"address-prefix"`
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:98](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L98)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:259
 
 How the wallet's network was established: its own answer, the id it was connected with, or its address prefix only.
 
@@ -58,7 +58,7 @@ How the wallet's network was established: its own answer, the id it was connecte
 
 > `readonly` **networkId**: `string`
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:96](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L96)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:257
 
 The HardKAS network id the session is for.
 
@@ -68,7 +68,7 @@ The HardKAS network id the session is for.
 
 > `readonly` `optional` **statedPublicKey?**: `string`
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:100](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L100)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:261
 
 The public key the wallet states, if it states one (informational: HardKAS verifies against the address's key).
 
@@ -78,7 +78,7 @@ The public key the wallet states, if it states one (informational: HardKAS verif
 
 > **close**(): `void`
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:115](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L115)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:279
 
 Drops the session and its event listeners.
 
@@ -92,7 +92,7 @@ Drops the session and its event listeners.
 
 > **refresh**(): `Promise`\<`void`\>
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:105](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L105)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:266
 
 Reads the wallet's active address and network again; refuses (and drops the session) when they are not the session's.
 
@@ -106,7 +106,7 @@ Reads the wallet's active address and network again; refuses (and drops the sess
 
 > **signMessage**(`message`): `Promise`\<[`WalletSignedMessage`](WalletSignedMessage.md)\>
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:113](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L113)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:277
 
 Asks the wallet to sign a text message (`signMessage(message)`, one argument) and normalizes its answer (one of the
 three shapes of message-signature.ts). The signature is NOT verified here: verify it with
@@ -126,17 +126,22 @@ three shapes of message-signature.ts). The signature is NOT verified here: verif
 
 ### signTransaction()
 
-> **signTransaction**(`request`): `Promise`\<[`WalletSignedTransaction`](WalletSignedTransaction.md)\>
+> **signTransaction**(`request`, `options?`): `Promise`\<[`WalletSignedTransaction`](WalletSignedTransaction.md)\>
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:107](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L107)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:271
 
-Asks the wallet to sign exactly the request's inputs, then checks what came back (see the header).
+Asks the wallet to sign exactly the request's inputs, then checks what came back (see the header). R1-5: when the
+page knows what the person asked for, `options.expect` holds the transaction to it before the wallet is asked.
 
 #### Parameters
 
 ##### request
 
 [`WalletSignRequest`](WalletSignRequest.md)
+
+##### options?
+
+[`WalletSignOptions`](WalletSignOptions.md)
 
 #### Returns
 

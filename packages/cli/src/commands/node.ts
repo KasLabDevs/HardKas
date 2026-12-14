@@ -21,7 +21,7 @@ export function registerNodeCommands(program: Command) {
 
   nodeCmd
     .command("start")
-    .description(`Start local node ${UI.maturity("stable")}`)
+    .description("Start local node (deprecated: use 'hardkas localnet start')")
     .option("--image <image>", "Docker image, pinned by digest: <repository>[:tag]@sha256:<64 hex> (default: the pinned rusty-kaspad); an image without a digest is refused (NODE_IMAGE_DIGEST_REQUIRED)")
     .option(
       "--allow-floating-image",
@@ -62,7 +62,7 @@ export function registerNodeCommands(program: Command) {
 
   nodeCmd
     .command("stop")
-    .description(`Stop local node ${UI.maturity("stable")}`)
+    .description("Stop local node (deprecated: use 'hardkas localnet stop')")
     .option("--wait-lock", "Wait for workspace lock if held", false)
     .option("--lock-timeout <ms>", "Lock wait timeout in ms", "30000")
     .option("--json", "Output results as JSON", false)
@@ -95,7 +95,7 @@ export function registerNodeCommands(program: Command) {
 
   nodeCmd
     .command("restart")
-    .description(`Restart local node ${UI.maturity("stable")}`)
+    .description("Restart local node (deprecated: use 'hardkas localnet reset' or stop/start)")
     .option("--wait-lock", "Wait for workspace lock if held", false)
     .option("--lock-timeout <ms>", "Lock wait timeout in ms", "30000")
     .option("--json", "Output results as JSON", false)

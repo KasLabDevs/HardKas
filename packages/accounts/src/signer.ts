@@ -50,8 +50,9 @@ export async function signTxPlanArtifact(input: {
   authorizers?: Readonly<Record<number, TxInputAuthorizer>>;
   config?: HardkasConfig;
   /**
-   * @deprecated HK-12: has no effect. Mainnet signing is decided by @hardkas/core `MAINNET_TRANSACTIONS_ENABLED` (false
-   * in this release line) on every route, a direct library call included (MAINNET_SIGNING_DISABLED).
+   * @deprecated HK-12: never lifts the ban on HardKAS's own keys on mainnet (MAINNET_SIGNING_DISABLED on every route, a
+   * direct library call included). With MAINNET_WALLET_SIGNING_ENABLED on (the internal validation profile; off in this release), `true` is passed to the
+   * signer, which then lets a mainnet plan through when external authorizers sign every input.
    */
   allowMainnet?: boolean;
   /** The password of the account's keystore, in memory only: never stored, logged or echoed. */
@@ -100,13 +101,36 @@ export async function signTxPlanArtifact(input: {
     );
   }
 
-  // SDK-MAINNET-BROADCAST-GUARD-1 / HK-12: the product's mainnet policy, typed (MAINNET_SIGNING_DISABLED), from the plan's
-  // network, the target's, and the account's. Enforced before execution compatibility or simulator signing.
-  assertMainnetTransactionsDisabled(
-    "sign",
-    [planArtifact.networkId, (planArtifact as any).execution?.network, input.target?.network, (input.account as any)?.network],
-    "accounts signer"
-  );
+  // MA-04 + Phase 2 split: HardKAS own-key signing on mainnet is permanently disabled (`MAINNET_OWN_KEY_SIGNING_ENABLED = false`).
+  // External-wallet authorizers (`input.authorizers` with no local private key) pass through `assertMainnetTransactionsDisabled`
+  // when `MAINNET_WALLET_SIGNING_ENABLED = true`.
+  const hasExternalAuthorizers =
+    Boolean(input.authorizers && Object.keys(input.authorizers).length > 0) &&
+    typeof (account as any)?.kind !== "string";
+  const signNetworks = [planArtifact.networkId, (planArtifact as any).execution?.network, input.target?.network, (input.account as any)?.network];
+  if (!hasExternalAuthorizers) {
+    const { assertNoHardkasKeyOnMainnet } = await import("@hardkas/core");
+    assertNoHardkasKeyOnMainnet(signNetworks, "accounts signer");
+  } else {
+    assertMainnetTransactionsDisabled("sign", signNetworks, "accounts signer");
+  }
+
+  // MA-07: low-level signTxPlanArtifact enforces canonical u64 amounts and header-output consistency on real plans.
+  const inputsArr = Array.isArray((planArtifact as any).inputs) ? (planArtifact as any).inputs : [];
+  const outputsArr = Array.isArray((planArtifact as any).outputs) ? (planArtifact as any).outputs : [];
+  if (planArtifact.mode !== "simulator") {
+    const { canonicalSompiOf } = await import("@hardkas/core");
+    for (const inp of inputsArr) {
+      if (canonicalSompiOf(inp?.amountSompi) === undefined) {
+        throw new HardkasError("TX_AMOUNT_NOT_CANONICAL", "Non-canonical input amountSompi in plan artifact. Nothing was signed.");
+      }
+    }
+    for (const out of outputsArr) {
+      if (canonicalSompiOf(out?.amountSompi) === undefined) {
+        throw new HardkasError("TX_AMOUNT_NOT_CANONICAL", "Non-canonical output amountSompi in plan artifact. Nothing was signed.");
+      }
+    }
+  }
 
   // ENFORCE EXECUTION COMPATIBILITY BEFORE ANY SIGNER UNLOCK
   const { assertExecutionCompatibility } = await import("@hardkas/core");
@@ -154,6 +178,10 @@ export async function signTxPlanArtifact(input: {
       );
     }
 
+    if (inputsArr.length === 0 || outputsArr.length === 0) {
+      throw new HardkasError("TX_PLAN_INVALID", "Transaction plan must contain at least one input and one output. Nothing was signed.");
+    }
+
     const signerOptions: any = {
       account: account as HardkasKaspaAccount,
       allowMainnet: input.allowMainnet
@@ -173,7 +201,10 @@ export async function signTxPlanArtifact(input: {
       ...(input.authorizers ? { authorizers: input.authorizers } : {})
     });
 
-    const artifact: any = {
+      const primaryOutput = Array.isArray((planArtifact as any).outputs) ? (planArtifact as any).outputs[0] : undefined;
+      const derivedToAddress = typeof primaryOutput?.address === "string" && primaryOutput.address !== "" ? primaryOutput.address : planArtifact.to?.address;
+      const derivedAmountSompi = primaryOutput?.amountSompi !== undefined ? String(primaryOutput.amountSompi) : planArtifact.amountSompi;
+      const artifact: any = {
       schema: "hardkas.signedTx",
       hardkasVersion: HARDKAS_VERSION,
       version: "1.0.0-alpha",
@@ -185,8 +216,8 @@ export async function signTxPlanArtifact(input: {
       networkId: planArtifact.networkId,
       mode: planArtifact.mode,
       from: { address: planArtifact.from.address },
-      to: { address: planArtifact.to.address },
-      amountSompi: planArtifact.amountSompi,
+      to: { address: derivedToAddress },
+      amountSompi: derivedAmountSompi,
       signedTransaction: {
         format: result.signedTransaction?.format === "hex" ? "hex" : "unknown",
         payload: result.signedTransaction?.payload || ""

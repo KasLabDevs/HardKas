@@ -11,7 +11,7 @@ export function registerRepairCommand(program: Command) {
   program
     .command("repair")
     .description(
-      `Report an outdated workspace, stale lock files (.hardkas/locks and .hardkas), torn JSONL tails and a corrupt query store; --force repairs them ${UI.maturity("beta")}`
+      `Report an outdated workspace, stale lock files (.hardkas/locks and .hardkas), torn JSONL tails and a corrupt query store; --force repairs them ${UI.maturity("stable")}`
     )
     .option("--json", "Output results as stable JSON schema", false)
     .option(

@@ -1,0 +1,41 @@
+# The RISC Zero succinct receipt verifier of rusty-kaspa v2.1.0 (OpZkPrecompile tag 0x21), compiled to WebAssembly
+# for @hardkas/simulator. src/zk_precompiles/risc0/{rcpt,merkle,receipt_claim,error}.rs are byte-for-byte copies of
+# rusty-kaspa v2.1.0 crypto/txscript/src/zk_precompiles/risc0/ (checked by test/r0-succinct-provenance.test.ts); mod.rs keeps
+# upstream's parsers and verify_zk body without the data stack (the simulator pops the items). The risc0 crates are
+# pinned exactly as rusty-kaspa v2.1.0's workspace pins them, and Cargo.lock started from rusty-kaspa v2.1.0's own
+# lockfile, so every transitive version is the node's. Build: scripts/build.mjs (Docker, official Rust image).
+
+[package]
+name = "hardkas-risc0-succinct-verifier"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91.0"
+publish = false
+license = "ISC"
+description = "rusty-kaspa v2.1.0 RISC Zero succinct receipt verification (OpZkPrecompile 0x21) as a WebAssembly module"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+# rusty-kaspa v2.1.0 Cargo.toml [workspace.dependencies], same versions and features.
+borsh = { version = "1.5.1", features = ["derive", "rc"], default-features = false }
+risc0-binfmt = "=3.0.4"
+risc0-circuit-recursion = { version = "=4.0.4", default-features = false }
+risc0-core = "=3.0.1"
+risc0-zkp = "=3.0.4"
+serde = { version = "1.0.190", features = ["derive", "rc", "alloc"], default-features = false }
+thiserror = { version = "2.0.18", default-features = false }
+# Stand-in for kaspa-txscript-errors (only its TxScriptError name is used by error.rs; the simulator pops the stack).
+kaspa-txscript-errors = { path = "shim/kaspa-txscript-errors" }
+
+[dev-dependencies]
+hex = "0.4.3"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

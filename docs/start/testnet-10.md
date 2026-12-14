@@ -7,8 +7,9 @@ description: "How to point HardKAS at Kaspa Testnet-10 with test funds: the expl
 # Kaspa Testnet-10 (experimental)
 
 HardKAS can plan, sign and send on Kaspa Testnet-10, the public test network, behind an explicit, experimental opt-in
-and with test funds only. Its release claims are proven on a local simnet: Testnet-10 use is not claimed as ready, and
-mainnet stays locked whatever the configuration says.
+and with test funds only. Its release claims are proven on a local simnet: Testnet-10 use is not claimed as ready.
+Mainnet is not part of this page: its support is experimental and read-only (HardKAS 1.0.2 signs and sends nothing
+there).
 
 Get your workflow working on your own simnet node first ([Run your own simnet node](simnet-node.md)), then move it to
 Testnet-10 to see it on a public network.
@@ -29,6 +30,10 @@ export default {
 
 `allowPublic` without `experimental` is refused when the config loads (`HARDKAS_CONFIG_ERROR`). The other fields are in
 [Configuration](configuration.md#a-public-testnet).
+
+A node on another machine needs `wss://` (a rule new in 1.0.2). A remote `ws://`
+endpoint is refused (`INSECURE_TRANSPORT_FORBIDDEN`); read commands accept `--insecure-transport`, but `tx plan`,
+`tx send` and the other send-side commands have no working opt-out yet. Use `wss://`, or a node on this machine.
 
 ## 2. Make an account
 
@@ -62,13 +67,23 @@ through all three ([Browser wallets](browser-wallets.md)).
 
 ## What was exercised on Testnet-10
 
-With 0.13.0-rc.1 from npm, against a public Testnet-10 node: payments, a batch, a consolidation, a double spend (the
-second rejected by the node), SilverScript deploy and spend, covenants and an escrow. The details, and what is verified
-only on simnet, are in [What works in this release](what-works.md).
+Dated maintainer runs with test funds against a public Testnet-10 node. They are not release checks: no check of a
+release runs on Testnet-10.
+
+- **2026-11-11, with 0.13.0-rc.1 from npm:** payments, a batch, a consolidation of four coins, a double spend (the
+  second rejected by the node), SilverScript deploy and spend, covenants and an escrow.
+- **2026-11-21 to 2026-11-24, with the tree after 0.13.0-rc.3 and, on the last day, with 1.0.0:** covenant shapes
+  other than 1:1 and the v1 engine from the CLI, a KCC-20 deploy and transfer, `silver test --on-node`, HD wallets, a
+  batch in one transaction, escrow release and rescue, a ZK lock spend, and payments signed by KasWare and Kaspire.
+
+No run used a version later than 1.0.0. The transactions are in the
+[evidence index](../community/rc-0.13.0-rc.1/EVIDENCE_INDEX.md); the details, and what is verified only on simnet, are
+in [What works in this release](what-works.md).
 
 ## What stays off
 
-- **Mainnet** is locked down: no connection to a mainnet node, reads included (`MAINNET_CONNECTION_DISABLED`), no
-  signing and no broadcast. `allowPublic` does not lift it.
+- **Mainnet** support is experimental and read-only: HardKAS 1.0.2 signs and sends nothing there, and never signs
+  there with a key of its own, so the account of this page cannot pay on mainnet
+  ([security model](../concepts/security-model.md#mainnet)).
 - HardKAS makes no claim that Testnet-10 behaves like mainnet, and the boundaries of this release are listed in
   [Limitations and Boundaries](../status/limitations.md).

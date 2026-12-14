@@ -53,6 +53,30 @@ describe("Priority 7 · PluginManager & HardkasSilver.p2sh hardening", () => {
     }
   });
 
+  it("P3a (review of 2026-12-06) · a plugin that says it is not mainnet ready is refused on mainnet under any spelling, and under a config alias that declares it", async () => {
+    const sdk: any = await Hardkas.create({ cwd: ws, network: "simulated", autoBootstrap: true });
+    const plugins = [{ name: "not-on-mainnet", version: "1.0.0", capabilities: { claims: { mainnetReady: false } } }];
+    sdk.sdkConfig.plugins = plugins;
+    const loadOn = (network: string, config?: Record<string, unknown>): string => {
+      Object.defineProperty(sdk, "network", { get: () => network, configurable: true });
+      // the config the instance reads its plugins from too (sdkConfig is config.config)
+      if (config !== undefined) Object.defineProperty(sdk, "config", { value: { config: { ...config, plugins } }, configurable: true, writable: true });
+      expect(sdk.sdkConfig.plugins).toBe(plugins);
+      try {
+        sdk.plugins.loadPlugins();
+        return "loaded";
+      } catch (e: any) {
+        return String(e?.code);
+      }
+    };
+    for (const spelling of ["mainnet", "MAINNET", "kaspa-mainnet", "mainnet-1"]) {
+      expect({ spelling, outcome: loadOn(spelling) }).toEqual({ spelling, outcome: "POLICY_VIOLATION" });
+    }
+    expect(loadOn("main", { networks: { main: { kind: "kaspa-rpc", network: "mainnet" } } })).toBe("POLICY_VIOLATION");
+    // another network, even under a name that sounds like mainnet, loads it
+    expect(loadOn("main", { networks: { main: { kind: "kaspa-rpc", network: "testnet-10" } } })).toBe("loaded");
+  });
+
   it("silver.p2sh supports testnet-10 while still rejecting mainnet", async () => {
     const sdk = await Hardkas.create({ cwd: ws, network: "simnet", autoBootstrap: true });
     const silver = new HardkasSilver(sdk);

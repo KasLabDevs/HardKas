@@ -66,10 +66,13 @@ describe("SIM-15 / SIM-16 / maturity · funding, networks and parameters", () =>
   it("uses the consensus coinbase maturity (1000 DAA scores at 10 BPS)", () => {
     expect(CONSENSUS_COINBASE_MATURITY).toBe(1000n);
     const sim = createKaspaSimulator({ automine: false });
-    const cb = sim.mine(1)[0]!;
-    const utxo = sim.ledger.getUtxosByAddress(sim.accounts.miner.address).find((u) => u.blockDaaScore === cb.header.daaScore)!;
-    expect(sim.ledger.isSpendable(utxo, cb.header.daaScore + 999n)).toBe(false);
-    expect(sim.ledger.isSpendable(utxo, cb.header.daaScore + 1000n)).toBe(true);
+    // the second block's coinbase pays the first block's miner (the first one's pays the non-DAA genesis: no output)
+    const cb = sim.mine(2)[1]!;
+    // as on the node, the coinbase UTXO carries the DAA score of what accepted it (here the virtual: block's + 1)
+    const utxo = sim.ledger.getUtxo(cb.transactionIds![0]!, 0)!;
+    expect(utxo.blockDaaScore).toBe(sim.dag.getVirtualDaaScore());
+    expect(sim.ledger.isSpendable(utxo, utxo.blockDaaScore + 999n)).toBe(false);
+    expect(sim.ledger.isSpendable(utxo, utxo.blockDaaScore + 1000n)).toBe(true);
     sim.close();
   });
 });

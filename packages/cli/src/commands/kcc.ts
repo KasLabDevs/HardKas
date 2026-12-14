@@ -110,7 +110,7 @@ export function registerKccCommands(program: Command) {
   // ------------------------------------------------------------------ kcc
   const kcc = program
     .command("kcc")
-    .description(`KCC-1 covenant ABI and KCC-2 authority schemes (kaspanet/kccs, Final), off chain ${UI.maturity("experimental")}`);
+    .description(`KCC-1 covenant ABI and KCC-2 authority schemes (kaspanet/kccs, Final), off chain ${UI.maturity("preview")}`);
 
   kcc
     .command("dispatch <signature>")
@@ -145,7 +145,7 @@ export function registerKccCommands(program: Command) {
   const kcc20 = program
     .command("kcc20")
     .description(
-      `KCC-20 fungible tokens on L1 covenants (kaspanet/kccs, Final): off chain, the state codec, transfer checks and program artifacts; on a node, deploy, transfer and balance through the SDK's v1 engine ${UI.maturity("experimental")}. Not KRC-20`
+      `KCC-20 fungible tokens on L1 covenants (kaspanet/kccs, Final): off chain, the state codec, transfer checks and program artifacts; on a node, deploy, transfer and balance through the SDK's v1 engine ${UI.maturity("preview")}. Not KRC-20`
     );
 
   kcc20
@@ -576,7 +576,7 @@ function ownerAmounts(specs: readonly string[], option: string): Array<{ owner: 
 }
 
 /**
- * MAINNET TOTAL LOCKDOWN · the KCC-20 node commands refuse mainnet first — the name asked for, the workspace's network and
+ * MAINNET POLICY · the KCC-20 node commands refuse mainnet first — the name asked for, the workspace's network and
  * what its config entry declares (any spelling or alias) — before any record, key or node: a signing command
  * MAINNET_SIGNING_DISABLED, a read MAINNET_CONNECTION_DISABLED.
  */
@@ -594,8 +594,10 @@ async function refuseMainnetFirst(explicit: string | undefined, operation: "sign
     // no workspace config to read: the name asked for only (the target resolution reports the rest)
   }
   try {
-    if (operation === "sign") core.assertMainnetTransactionsDisabled("sign", names, context);
-    else core.assertMainnetConnectionsDisabled(names, context);
+    if (operation === "sign") {
+      core.assertNoHardkasKeyOnMainnet(names, context);
+      core.assertMainnetFeatureDisabled("sign", names, context);
+    } else core.assertMainnetFeatureDisabled("connect", names, context);
   } catch (e: any) {
     const code = String(e?.code ?? core.MAINNET_CONNECTION_DISABLED);
     fail(code, String(e?.message ?? e).replace(`${code}: `, ""), HardkasExitCode.POLICY_DENIED);

@@ -6,7 +6,7 @@
 
 # Interface: GeneratorPlanOutcome
 
-Defined in: [packages/tx-builder/src/generator-plan.ts:58](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/generator-plan.ts#L58)
+Defined in: packages/tx-builder/src/generator-plan.ts:71
 
 ## Properties
 
@@ -14,7 +14,7 @@ Defined in: [packages/tx-builder/src/generator-plan.ts:58](https://github.com/Ka
 
 > `readonly` **changeSompi**: `bigint`
 
-Defined in: [packages/tx-builder/src/generator-plan.ts:62](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/generator-plan.ts#L62)
+Defined in: packages/tx-builder/src/generator-plan.ts:76
 
 What the transaction sends to `changeAddress` (all of it, for a consolidation).
 
@@ -24,7 +24,7 @@ What the transaction sends to `changeAddress` (all of it, for a consolidation).
 
 > `readonly` **feeSompi**: `bigint`
 
-Defined in: [packages/tx-builder/src/generator-plan.ts:63](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/generator-plan.ts#L63)
+Defined in: packages/tx-builder/src/generator-plan.ts:77
 
 ***
 
@@ -32,7 +32,7 @@ Defined in: [packages/tx-builder/src/generator-plan.ts:63](https://github.com/Ka
 
 > `readonly` **inputs**: readonly [`Utxo`](Utxo.md)[]
 
-Defined in: [packages/tx-builder/src/generator-plan.ts:59](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/generator-plan.ts#L59)
+Defined in: packages/tx-builder/src/generator-plan.ts:72
 
 ***
 
@@ -40,7 +40,7 @@ Defined in: [packages/tx-builder/src/generator-plan.ts:59](https://github.com/Ka
 
 > `readonly` **mass**: `bigint`
 
-Defined in: [packages/tx-builder/src/generator-plan.ts:64](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/generator-plan.ts#L64)
+Defined in: packages/tx-builder/src/generator-plan.ts:78
 
 ***
 
@@ -48,4 +48,6 @@ Defined in: [packages/tx-builder/src/generator-plan.ts:64](https://github.com/Ka
 
 > `readonly` **outputs**: readonly `object`[]
 
-Defined in: [packages/tx-builder/src/generator-plan.ts:60](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/generator-plan.ts#L60)
+Defined in: packages/tx-builder/src/generator-plan.ts:74
+
+The payment outputs; with `feeFromOutput`, what the built output carries (its value less the fee).

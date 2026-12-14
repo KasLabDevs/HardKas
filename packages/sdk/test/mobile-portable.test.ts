@@ -338,20 +338,53 @@ describe("@hardkas/sdk/mobile · portable React Native / Expo / WebView runtime"
     expect(utxos[0]!.outpoint.transactionId).toBe(OUTPOINT_0);
     await rpc.close();
 
-    // Direct mainnet refusal before socket opens
+    // Remote plaintext mainnet ws:// refused pre-connect by MB-06
+    const insecureMainRpc = new mobile.MobileKaspaRpcClient("ws://mainnet.example:16110", {
+      expectedNetworkId: "mainnet",
+      WebSocketImpl: WebSocket as any
+    });
+    expect(await codeOf(() => insecureMainRpc.connect())).toBe("INSECURE_TRANSPORT_FORBIDDEN");
+
+    // Loopback node serving simnet when mainnet was expected -> rejected as NODE_NETWORK_MISMATCH
     const mainRpc = new mobile.MobileKaspaRpcClient(simnetNode.url, {
       expectedNetworkId: "mainnet",
       WebSocketImpl: WebSocket as any
     });
-    expect(await codeOf(() => mainRpc.connect())).toBe("MAINNET_CONNECTION_DISABLED");
+    expect(await codeOf(() => mainRpc.connect())).toBe("NODE_NETWORK_MISMATCH");
 
-    // Node lying that it is mainnet -> rejected and disconnected immediately
+    // Node serving mainnet when simnet was expected -> rejected and disconnected immediately
     const lyingRpc = new mobile.MobileKaspaRpcClient(mainnetLyingNode.url, {
       expectedNetworkId: "simnet",
       WebSocketImpl: WebSocket as any
     });
-    expect(await codeOf(() => lyingRpc.connect())).toBe("MAINNET_CONNECTION_DISABLED");
+    expect(await codeOf(() => lyingRpc.connect())).toBe("NODE_NETWORK_MISMATCH");
     await lyingRpc.close();
+
+    // Loopback mainnet read works in Phase 1 while broadcast remains disabled
+    const mainnetReadRpc = new mobile.MobileKaspaRpcClient(mainnetLyingNode.url, {
+      expectedNetworkId: "mainnet",
+      WebSocketImpl: WebSocket as any
+    });
+    await mainnetReadRpc.connect();
+    expect((await mainnetReadRpc.getBlockDagInfo()).network).toBe("mainnet");
+    expect(
+      await codeOf(() =>
+        mainnetReadRpc.submitTransaction({ version: 0, inputs: [], outputs: [], lockTime: "0", subnetworkId: "00".repeat(20), gas: "0", payload: "" })
+      )
+    ).toBe("MAINNET_BROADCAST_DISABLED");
+    // MAINNET-CONFIRMATION-1 (R-4): no option lifts it — the old `mainnetConfirmed: true` is not read — nothing reaches
+    // the node, and the client opened for mainnet keeps reading after the refusal
+    expect(
+      await codeOf(() =>
+        mainnetReadRpc.submitTransaction(
+          { version: 0, inputs: [], outputs: [], lockTime: "0", subnetworkId: "00".repeat(20), gas: "0", payload: "" },
+          { mainnetConfirmed: true } as any
+        )
+      )
+    ).toBe("MAINNET_BROADCAST_DISABLED");
+    expect(mainnetLyingNode.methods.filter((m) => /^submitTransaction/.test(m))).toEqual([]);
+    expect((await mainnetReadRpc.getBlockDagInfo()).network).toBe("mainnet");
+    await mainnetReadRpc.close();
 
     // Unsynced node refuses submitTransaction
     const unsyncedRpc = new mobile.MobileKaspaRpcClient(unsyncedNode.url, {

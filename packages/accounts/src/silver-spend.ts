@@ -1,5 +1,6 @@
 import {
   assertMainnetTransactionsDisabled,
+  assertNoHardkasKeyOnMainnet,
   encodeSilverEntryArgs,
   getSilContract,
   loadManagedKaspaWasmSync,
@@ -161,7 +162,7 @@ const PLACEHOLDER_SIG: SilArtifactValue = { kind: "bytes", value: new Uint8Array
  */
 export function buildSilverSweep(request: SilverSweepRequest): SilverSpendResult {
   // CA-TX-05 / HK-12: this constructor signs; the product's mainnet policy decides first (MAINNET_SIGNING_DISABLED)
-  assertMainnetTransactionsDisabled("sign", [request?.networkId], "buildSilverSweep");
+  assertNoHardkasKeyOnMainnet([request?.networkId], "buildSilverSweep");
   const k = loadManagedKaspaWasmSync();
   const { name: contractName, contract } = getSilContract(request.artifact, request.contractName);
   const bytecode = silContractBytecodeHex(contract);
@@ -466,9 +467,9 @@ export function prepareSilverSpend(request: SilverSpendDraftRequest): SilverSpen
 
 /** One signer's `sig` value (65-byte hex) for a draft, from the SDK's input signature. */
 export function signSilverSpend(draft: SilverSpendDraft, privateKey: string): string {
-  if (draft?.schema !== SILVER_SPEND_DRAFT_SCHEMA) throw spendError("SILVER_SPEND_DRAFT_INVALID", "not a SilverScript spend draft");
   // CA-TX-05 / HK-12: no signature for a mainnet draft (MAINNET_SIGNING_DISABLED)
-  assertMainnetTransactionsDisabled("sign", [draft.networkId], "signSilverSpend");
+  assertNoHardkasKeyOnMainnet([draft?.networkId], "signSilverSpend");
+  if (draft?.schema !== SILVER_SPEND_DRAFT_SCHEMA) throw spendError("SILVER_SPEND_DRAFT_INVALID", "not a SilverScript spend draft");
   const k = loadManagedKaspaWasmSync();
   const unsigned = draftTx(k, draft, "", draft.networkId);
   if (String(unsigned.id) !== draft.unsignedTxId) throw spendError("SILVER_SPEND_DRAFT_INVALID", "the draft does not rebuild to the transaction it describes");
@@ -481,8 +482,8 @@ export function signSilverSpend(draft: SilverSpendDraft, privateKey: string): st
  * browser wallet: the same transaction `signSilverSpend` signs. No key is read.
  */
 export function silverSpendUnsignedTransaction(draft: SilverSpendDraft): any {
+  assertNoHardkasKeyOnMainnet([draft?.networkId], "silverSpendUnsignedTransaction");
   if (draft?.schema !== SILVER_SPEND_DRAFT_SCHEMA) throw spendError("SILVER_SPEND_DRAFT_INVALID", "not a SilverScript spend draft");
-  assertMainnetTransactionsDisabled("sign", [draft.networkId], "silverSpendUnsignedTransaction");
   const k = loadManagedKaspaWasmSync();
   const unsigned = draftTx(k, draft, "", draft.networkId);
   if (String(unsigned.id) !== draft.unsignedTxId) throw spendError("SILVER_SPEND_DRAFT_INVALID", "the draft does not rebuild to the transaction it describes");
@@ -499,8 +500,8 @@ export function finalizeSilverSpend(
   args: readonly SilverDraftArg[],
   signatures: Readonly<Record<string, string>>
 ): { readonly rpcTransaction: any; readonly txId: string; readonly signatureScriptHex: string } {
+  assertNoHardkasKeyOnMainnet([draft?.networkId], "finalizeSilverSpend");
   if (draft?.schema !== SILVER_SPEND_DRAFT_SCHEMA) throw spendError("SILVER_SPEND_DRAFT_INVALID", "not a SilverScript spend draft");
-  assertMainnetTransactionsDisabled("sign", [draft.networkId], "finalizeSilverSpend");
   const k = loadManagedKaspaWasmSync();
   const lock = silverP2shLock(silContractBytecodeHex(getSilContract(artifact, draft.contractName).contract));
   if (lock.script !== draft.input.scriptPublicKey.script) throw spendError("SILVER_SPEND_LOCK_MISMATCH", "the artifact is not the contract the draft spends");

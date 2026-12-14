@@ -92,8 +92,8 @@ describe("P37 · buildR0Groth16Scripts builds no mainnet lock (MAINNET TOTAL LOC
     expect(outcomeOf(() => zk.toccata.buildScripts({ ...base, addressNetworks: ["mainnet"], acknowledgeImageIdOnlyLock: true }))).toBe("MAINNET_SIGNING_DISABLED");
   });
 
-  it("control: simnet still builds the node-accepted lock; testnet-10 keeps its issue-based answers; devnet stays unsupported", () => {
-    const sim = buildR0Groth16Scripts(base);
+  it("control: simnet still builds the node-accepted lock (proof-and-output-bound by default, or explicit proof-only with ack); testnet-10 keeps its issue-based answers; devnet stays unsupported", () => {
+    const sim = buildR0Groth16Scripts({ ...base, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     expect(sim.ok).toBe(true);
     expect(sim.p2shAddresses.simnet).toMatch(/^kaspasim:p/);
     expect(sim.sigScript.length).toBeGreaterThan(0);
@@ -101,9 +101,9 @@ describe("P37 · buildR0Groth16Scripts builds no mainnet lock (MAINNET TOTAL LOC
     expect(bound.ok).toBe(true);
     expect(bound.consensusEnforced).toBe(true);
     // testnet-10 is decided by the HK-16 issues, never by the mainnet guard (and the public vector gets no testnet address)
-    const tnNoAck = buildR0Groth16Scripts({ ...base, addressNetworks: ["testnet-10"] });
+    const tnNoAck = buildR0Groth16Scripts({ ...base, bindingPolicy: { mode: "proof-only" }, addressNetworks: ["testnet-10"] });
     expect(codes(tnNoAck)).toContain("ZK_IMAGE_ID_ONLY_LOCK_NOT_ACKNOWLEDGED");
-    const tnAck = buildR0Groth16Scripts({ ...base, addressNetworks: ["testnet-10"], acknowledgeImageIdOnlyLock: true });
+    const tnAck = buildR0Groth16Scripts({ ...base, bindingPolicy: { mode: "proof-only" }, addressNetworks: ["testnet-10"], acknowledgeImageIdOnlyLock: true });
     expect(codes(tnAck)).toContain("ZK_PUBLIC_VECTOR_PUBLIC_NETWORK_REFUSED");
     expect(tnAck.p2shAddresses.testnet10).toBeUndefined();
     const tnBound = buildR0Groth16Scripts({
@@ -111,11 +111,11 @@ describe("P37 · buildR0Groth16Scripts builds no mainnet lock (MAINNET TOTAL LOC
       bindingPolicy: { mode: "proof-and-output-bound", payout: { address: addr("11", "testnet-10"), amountSompi: 100000000n } }
     });
     expect(tnBound.ok).toBe(true);
-    expect(codes(buildR0Groth16Scripts({ ...base, addressNetworks: ["devnet" as any] }))).toContain("ZK_ADDRESS_NETWORK_UNSUPPORTED");
+    expect(codes(buildR0Groth16Scripts({ ...base, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true, addressNetworks: ["devnet" as any] }))).toContain("ZK_ADDRESS_NETWORK_UNSUPPORTED");
   });
 
   it("control: the spend guard (H5) is untouched: a mainnet spend of a simnet lock still throws MAINNET_SIGNING_DISABLED", () => {
-    const sim = buildR0Groth16Scripts(base);
+    const sim = buildR0Groth16Scripts({ ...base, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     expect(
       outcomeOf(() =>
         buildR0Groth16Transaction({

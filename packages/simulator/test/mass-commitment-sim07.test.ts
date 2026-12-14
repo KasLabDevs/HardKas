@@ -130,7 +130,7 @@ describe("SIM-07 point 9 · storage-mass commitment (WrongMass) as rusty-kaspad 
     expect(checkMassCommitment(tx, [utxo])).toMatchObject({ ok: false, code: "WrongMass", committed: 0n });
   });
 
-  it("a block whose transaction commits a wrong mass is not mined (WrongMass); ledger, mempool and DAG stay as they were", async () => {
+  it("a mempool transaction committing a wrong mass is left out of the block template (WrongMass) and removed from the mempool", async () => {
     const sim = createKaspaSimulator({ networkId: "simnet", automine: false, bootstrapDevAccounts: true });
     const { alice, bob } = sim.accounts;
     const utxo = sim.ledger.getUtxosByAddress(alice.address)[0]!;
@@ -139,21 +139,37 @@ describe("SIM-07 point 9 · storage-mass commitment (WrongMass) as rusty-kaspad 
     const { transactionId } = await sim.rpc.submitTransaction(tx);
     const entry = sim.mempool.getTransaction(transactionId)! as { transaction: KaspaRpcTransaction };
     const calculated = BigInt(entry.transaction.mass!);
-    // a corrupted mempool entry (the node's mempool cannot produce one): block validation must catch it
+    // a corrupted mempool entry (the node's mempool cannot produce one): the block template validates every candidate in
+    // UTXO context, mass commitment included (processor.rs validate_block_template_transaction), and the mining manager
+    // removes an invalid one from the mempool (mining/src/manager.rs, InvalidInBlockTemplate)
     entry.transaction = { ...entry.transaction, mass: calculated + 1n };
 
     const blocksBefore = sim.dag.getAllBlocks().length;
-    const utxosBefore = sim.ledger.getAllUtxos().length;
-    expect(() => sim.mine(1)).toThrow(
-      `WrongMass: calculated contextual mass (including storage mass) ${calculated} is not equal to the committed mass field ${calculated + 1n}`
-    );
-    expect(sim.dag.getAllBlocks().length).toBe(blocksBefore);
-    expect(sim.ledger.getAllUtxos().length).toBe(utxosBefore);
+    const [block] = sim.mine(1);
+    expect(sim.dag.getAllBlocks().length).toBe(blocksBefore + 1);
+    expect(block!.transactionIds).toHaveLength(1); // the coinbase only
+    expect(block!.transactionIds).not.toContain(transactionId);
+    expect(sim.mempool.hasTransaction(transactionId)).toBe(false);
     expect(sim.ledger.getUtxo(utxo.transactionId, utxo.index)).toBeDefined();
-    expect(sim.mempool.hasTransaction(transactionId)).toBe(true);
   });
 
-  it("a child spending its parent's output in the same block is checked against the parent's output", async () => {
+  it("a submitted block carrying a wrong mass is added but the transaction is not accepted and the block is not a chain block", async () => {
+    const sim = createKaspaSimulator({ networkId: "simnet", automine: false, bootstrapDevAccounts: true });
+    const { alice, bob } = sim.accounts;
+    const utxo = sim.ledger.getUtxosByAddress(alice.address)[0]!;
+    const calculated = measureTransactionMass(payment(alice, bob, utxo, 20_000_000n), [utxo]).storageMass;
+    const tx = payment(alice, bob, utxo, 20_000_000n, calculated + 1n);
+    signInputForAccount(alice, tx, 0, utxo);
+    const block = sim.submitBlock({ transactions: [tx] });
+    // check_mass_commitment fails in UTXO context: not accepted by the virtual, and the block cannot be a chain block
+    expect(sim.ledger.getUtxo(utxo.transactionId, utxo.index)).toBeDefined();
+    sim.mine(1);
+    expect(sim.dag.isDisqualifiedFromChain(block.header.hash)).toBe(true);
+    expect(sim.dag.isChainBlock(block.header.hash)).toBe(false);
+    expect(sim.ledger.getUtxo(utxo.transactionId, utxo.index)).toBeDefined();
+  });
+
+  it("a child spending its parent's output (mined in the next block) commits the mass of the parent's output", async () => {
     const sim = createKaspaSimulator({ networkId: "simnet", automine: false, bootstrapDevAccounts: true });
     const { alice, bob } = sim.accounts;
     const utxo = sim.ledger.getUtxosByAddress(alice.address)[0]!;
@@ -172,8 +188,11 @@ describe("SIM-07 point 9 · storage-mass commitment (WrongMass) as rusty-kaspad 
     const child = payment(bob, alice, parentOut, 10n * SOMPI_PER_KAS);
     signInputForAccount(bob, child, 0, parentOut);
     const c = await sim.rpc.submitTransaction(child);
-    const [block] = sim.mine(1);
-    expect(block!.transactionIds).toEqual(expect.arrayContaining([p.transactionId, c.transactionId]));
+    // no chained transactions in one block (ChainedTransaction): the parent first, the child in the next block
+    const [first, block] = sim.mine(2);
+    expect(first!.transactionIds).toContain(p.transactionId);
+    expect(first!.transactionIds).not.toContain(c.transactionId);
+    expect(block!.transactionIds).toContain(c.transactionId);
     const minedChild = block!.transactions[block!.transactionIds!.indexOf(c.transactionId)]!;
     expect(BigInt(minedChild.mass ?? -1n)).toBe(measureTransactionMass(child, [parentOut]).storageMass);
   });

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import pc from "picocolors";
 import { getOutput } from "../output.js";
-import { HardkasCliError, HardkasExitCode } from "../cli-errors.js";
+import { HardkasCliError, HardkasExitCode, isPolicyRefusalBeforeTransport } from "../cli-errors.js";
 import { UI } from "../ui.js";
 import { assertNodeKind, stripBom, summarizeNodeIdentity } from "@hardkas/core";
 // INT9-A (review M-3): `localnet` only for a record the managed localnet evidenced; a node proven by its endpoint is `rpc`
@@ -99,7 +99,7 @@ async function compileNetwork(explicit: string | undefined): Promise<string> {
     }
     if (n === undefined || n === "simulated") n = NETWORK;
   }
-  // MAINNET TOTAL LOCKDOWN: every mainnet spelling (kaspa, mainnet-1, kaspa-mainnet, any case), before any record, key or
+  // MAINNET POLICY: every mainnet spelling (kaspa, mainnet-1, kaspa-mainnet, any case), before any record, key or
   // node is touched — compile included. lockdown oracle D2c: an explicit name that is a config alias declaring mainnet
   // (`--network prod`) is the same refusal, never SILVER_NETWORK_NOT_SUPPORTED
   const { isMainnetNetworkId, declaredNetworkIdOf } = await import("@hardkas/core");
@@ -112,7 +112,7 @@ async function compileNetwork(explicit: string | undefined): Promise<string> {
       declared = undefined;
     }
   }
-  if (isMainnetNetworkId(n) || isMainnetNetworkId(declared)) fail("SILVERSCRIPT_MAINNET_NOT_ENABLED", "SilverScript is not enabled on mainnet (mainnet is locked down in HardKAS: no connection, no signature, no broadcast)", HardkasExitCode.USAGE_ERROR);
+  if (isMainnetNetworkId(n) || isMainnetNetworkId(declared)) fail("SILVERSCRIPT_MAINNET_NOT_ENABLED", "SilverScript is not enabled on mainnet: HardKAS keeps SilverScript and covenants off mainnet (no connection, no signature, no broadcast for them)", HardkasExitCode.USAGE_ERROR);
   if (n !== NETWORK && n !== "devnet" && !/^testnet-\d+$/.test(n)) {
     fail("SILVER_NETWORK_NOT_SUPPORTED", `'${n}' has no Kaspa address prefix a compile record can use (simnet, devnet, testnet-<n>)`, HardkasExitCode.USAGE_ERROR);
   }
@@ -120,7 +120,7 @@ async function compileNetwork(explicit: string | undefined): Promise<string> {
 }
 
 /**
- * MAINNET TOTAL LOCKDOWN · the mainnet part of compileNetwork for the commands that read a record before they choose
+ * MAINNET POLICY · the mainnet part of compileNetwork for the commands that read a record before they choose
  * their network (`silver spend`, `silver covenant transition`): an explicit mainnet --network (any spelling or alias)
  * is refused first, before the record is read (it used to answer SILVER_FILE_NOT_FOUND / a schema error first).
  */
@@ -135,7 +135,7 @@ async function refuseSilverMainnetFirst(explicit: string | undefined): Promise<v
     declared = undefined;
   }
   if (isMainnetNetworkId(explicit) || isMainnetNetworkId(declared)) {
-    fail("SILVERSCRIPT_MAINNET_NOT_ENABLED", "SilverScript is not enabled on mainnet (mainnet is locked down in HardKAS: no connection, no signature, no broadcast)", HardkasExitCode.USAGE_ERROR);
+    fail("SILVERSCRIPT_MAINNET_NOT_ENABLED", "SilverScript is not enabled on mainnet: HardKAS keeps SilverScript and covenants off mainnet (no connection, no signature, no broadcast for them)", HardkasExitCode.USAGE_ERROR);
   }
 }
 
@@ -579,6 +579,8 @@ export async function submitSilverTransaction(rpc: any, rpcTransaction: any, lab
     res = await rpc.submitTransaction(rpcTransaction, { allowOrphan: false, ...(txId ? { expectedTxId: txId } : {}) });
   } catch (e: any) {
     if (e instanceof HardkasCliError) throw e;
+    // P4: a policy refusal before the transport (nothing was sent) keeps its own code
+    if (isPolicyRefusalBeforeTransport(e)) throw e;
     const message = String(e?.message ?? e);
     if (isRpcRequestNotSentError(e) || isNodeNetworkIdentityError(e)) return fail("SILVER_SUBMIT_NOT_SENT", `${label}: nothing was sent (${message})`);
     if (submitOutcomeOf({ accepted: false, error: message }) === "rejected") {
@@ -1027,7 +1029,7 @@ export function registerSilverCommand(program: Command) {
   // ---------------------------------------------------------------- compile
   silver
     .command("compile <source>")
-    .description("Compile SilverScript with the managed silverc v1.0.0 and record its provenance")
+    .description(`Compile SilverScript with the managed silverc v1.0.0 and record its provenance ${UI.maturity("stable")}`)
     .option("--args <file>", "Constructor arguments: JSON list of {kind, value}")
     .option("--network <network>", "Network the record and its P2SH addresses are for (default: the workspace's network, else simnet; mainnet refused)")
     .option("--out <file>", "Record path (default .hardkas/artifacts/silver/)")
@@ -1094,7 +1096,7 @@ export function registerSilverCommand(program: Command) {
   // ---------------------------------------------------------------- verify
   silver
     .command("verify <record>")
-    .description("Reproduce a compile record with the managed silverc (byte-for-byte)")
+    .description(`Reproduce a compile record with the managed silverc (byte-for-byte) ${UI.maturity("stable")}`)
     .option("--args <file>", "The constructor arguments the record was compiled with")
     .option("--json", "Output as JSON", false)
     .action(async (file: string, opts: { args?: string; json: boolean }) => {
@@ -1145,7 +1147,7 @@ export function registerSilverCommand(program: Command) {
   silver
     .command("test <record>")
     .description(
-      `Run a compiled contract's tests on the SilverScript runner (cli-debugger) ${UI.maturity("experimental")} (script engine on scenario transactions, verdict level SCRIPT_VM; not transaction validity), or with --on-node on a Kaspa node (each case's real transaction, verdict level CONSENSUS_SIMNET on simnet; a case no real transaction reproduces is NOT_REPRODUCIBLE, never a pass). ` +
+      `Run a compiled contract's tests. On the SilverScript runner (cli-debugger), the default: ${UI.maturity("experimental")} (script engine on scenario transactions, verdict level SCRIPT_VM; not transaction validity). With --on-node, on a Kaspa node: ${UI.maturity("preview")}, proven on simnet and exercised on Testnet-10 (each case's real transaction, verdict level CONSENSUS_SIMNET on simnet and CONSENSUS_NODE elsewhere; a case no real transaction reproduces is NOT_REPRODUCIBLE, never a pass). ` +
         "Exit codes: 0 every test passed; 1 a test failed (SILVER_TEST_FAILED) or the runner gave no verdict (SILVER_RUNNER_FAILED, _START_FAILED, _CHANGED, _TIMEOUT, _OUTPUT_UNRECOGNIZED, _PROTOCOL_ERROR or _INTERNAL_ERROR), with --on-node a case without a node verdict (SILVER_TEST_INCONCLUSIVE, SILVER_TEST_NOT_REPRODUCIBLE) or a run the node setup or a send stopped (SILVER_TEST_FUNDING_FAILED, SILVER_SUBMIT_NOT_SENT, SILVER_SUBMIT_OUTCOME_UNKNOWN, SILVER_CONFIRMATION_TIMEOUT); 2 usage; 3 runner refused by the trust policy (SILVER_RUNNER_UNVERIFIED), or a network refused by policy; 4 tampered compile record"
     )
     .requiredOption("--tests <file>", 'Runner test file (.test.json); a sig argument may be {"signature":"<account>"}')
@@ -1295,7 +1297,9 @@ export function registerSilverCommand(program: Command) {
   // ---------------------------------------------------------------- deploy
   silver
     .command("deploy <record>")
-    .description("Fund a compiled contract's P2SH output on a Kaspa node (the canonical localnet, or the node --url / the workspace names)")
+    .description(
+      `Fund a compiled contract's P2SH output on a Kaspa node (the canonical localnet, or the node --url / the workspace names). As transaction v0, the default: ${UI.maturity("stable")}; with --tx-version 1, the SDK's v1 engine: ${UI.maturity("preview")}`
+    )
     .requiredOption("--from <account>", "Funding account (local key)")
     .requiredOption("--amount <kas>", "Value locked in the contract")
     .option("--contract <name>", "Contract, when the artifact has several")
@@ -1383,7 +1387,9 @@ export function registerSilverCommand(program: Command) {
   // ---------------------------------------------------------------- spend
   silver
     .command("spend <deploy-record>")
-    .description("Spend a deployed contract output through one of its entries")
+    .description(
+      `Spend a deployed contract output through one of its entries. As transaction v0, the default: ${UI.maturity("stable")}; with --tx-version 1, the SDK's v1 engine: ${UI.maturity("preview")}`
+    )
     .requiredOption("--entry <name>", "Entry to call")
     .requiredOption("--to <address>", "Recipient of the whole value (minus the fee)")
     .option("--args <file>", 'Entry arguments: JSON list of {kind, value} and {"kind":"signature","account":"<name>"}')
@@ -1611,11 +1617,13 @@ export function registerSilverCommand(program: Command) {
   // ---------------------------------------------------------------- covenant
   const covenant = silver
     .command("covenant")
-    .description("Toccata covenants (transaction v1): genesis and 1:1 auth-bound transitions; start (several outputs) and advance (1:N, N:M with delegates, termination)");
+    .description(
+      `Toccata covenants (transaction v1): genesis and 1:1 auth-bound transitions; start (several outputs) and advance (1:N, N:M with delegates, termination) ${UI.maturity("preview")}`
+    );
 
   covenant
     .command("genesis <record>")
-    .description("Create a covenant: bind a new output to the covenant id the SDK derives")
+    .description(`Create a covenant: bind a new output to the covenant id the SDK derives ${UI.maturity("preview")}`)
     .requiredOption("--from <account>", "Funding account (local key)")
     .requiredOption("--amount <kas>", "Value locked in the covenant")
     .option("--compute-budget <n>", "Compute budget of the funding inputs (default: the certified P2PK budget)")
@@ -1709,7 +1717,7 @@ export function registerSilverCommand(program: Command) {
 
   covenant
     .command("transition <covenant-record>")
-    .description("Advance a 1:1 auth-bound covenant: successor state compiled by silverc, same covenant id")
+    .description(`Advance a 1:1 auth-bound covenant: successor state compiled by silverc, same covenant id ${UI.maturity("preview")}`)
     .requiredOption("--policy <name>", "Covenant declaration (policy function) to call")
     .requiredOption("--constructor-args <file>", "Constructor arguments of the current state (checked against the record)")
     .requiredOption("--state-map <json|file>", 'State field -> constructor parameter index: inline JSON such as {"value":0}, or the path of a JSON file with it')
@@ -1874,7 +1882,9 @@ export function registerSilverCommand(program: Command) {
 
   covenant
     .command("inspect <covenant>")
-    .description("A covenant's lineage and state (its id, or one of its covenant records): genesis anchored by its recomputed id, transitions linked by outpoints, the tip checked at the node")
+    .description(
+      `A covenant's lineage and state (its id, or one of its covenant records): genesis anchored by its recomputed id, transitions linked by outpoints, the tip checked at the node ${UI.maturity("preview")}`
+    )
     .option("--network <network>", "Network (default: the workspace's)")
     .option("--url <url>", "Node wRPC endpoint URL (default: the workspace's endpoint for the network)")
     .option("--compile-record <file>", "A compile record file for verifying declared tip states (repeatable)", collectOption, [])
@@ -1955,7 +1965,7 @@ export function registerSilverCommand(program: Command) {
   covenant
     .command("start <record>")
     .description(
-      "Create a covenant with one or more outputs, each holding its own state, all bound to the one covenant id the SDK derives (what an N:M transition spends): planned, checked, signed and sent by the SDK's v1 engine. `genesis` keeps the one-output form and its record"
+      `Create a covenant with one or more outputs, each holding its own state, all bound to the one covenant id the SDK derives (what an N:M transition spends): planned, checked, signed and sent by the SDK's v1 engine. \`genesis\` keeps the one-output form and its record ${UI.maturity("preview")}`
     )
     .requiredOption("--from <account>", "Funding account (local key): pays the outputs and the fee, gets the change")
     .option(
@@ -2078,7 +2088,7 @@ export function registerSilverCommand(program: Command) {
   covenant
     .command("advance <record>")
     .description(
-      "Advance a covenant through any transition its declaration allows — one input to several continuations (1:N), several inputs with a leader and delegates (N:M), or none (termination) — planned, checked against the node and the compiler before any key is read, signed and sent by the SDK's v1 engine. <record> is the covenant's compile record (its template); `transition` keeps the 1:1 form and its records"
+      `Advance a covenant through any transition its declaration allows — one input to several continuations (1:N), several inputs with a leader and delegates (N:M), or none (termination) — planned, checked against the node and the compiler before any key is read, signed and sent by the SDK's v1 engine. <record> is the covenant's compile record (its template); \`transition\` keeps the 1:1 form and its records ${UI.maturity("preview")}`
     )
     .requiredOption("--covenant <id>", "The covenant id (32 bytes, hex)")
     .requiredOption("--policy <name>", "Covenant declaration (policy function) the transition runs")
@@ -2308,11 +2318,11 @@ export function registerSilverCommand(program: Command) {
   // the same artifacts and typed errors. The send is `hardkas tx send` (F1.6), the one send of every transaction.
   const engine = silver
     .command("engine")
-    .description("The SDK's v1 engine (sdk.covenants): plan and sign covenant and contract transactions; send them with `hardkas tx send`");
+    .description(`The SDK's v1 engine (sdk.covenants): plan and sign covenant and contract transactions; send them with \`hardkas tx send\` ${UI.maturity("preview")}`);
 
   engine
     .command("plan <operation> <spec>")
-    .description("Plan a v1 transaction (genesis, transition, multi-transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings")
+    .description(`Plan a v1 transaction (genesis, transition, multi-transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings ${UI.maturity("preview")}`)
     .option("--network <network>", "Network (default: the workspace's)")
     .option("--json", "Output as JSON", false)
     .action(async (operation: string, specFile: string, opts: any) => {
@@ -2352,7 +2362,7 @@ export function registerSilverCommand(program: Command) {
 
   engine
     .command("sign <plan>")
-    .description("Sign a v1 plan (its path or artifact id) with the SDK's engine: checked against the node and the compiler first, no key read for a plan it refuses")
+    .description(`Sign a v1 plan (its path or artifact id) with the SDK's engine: checked against the node and the compiler first, no key read for a plan it refuses ${UI.maturity("preview")}`)
     .option("--network <network>", "Network (default: the plan's)")
     .option("--password-env <env>", PASSWORD_ENV_HELP)
     .option("--password-stdin", PASSWORD_STDIN_HELP, false)
@@ -2402,7 +2412,7 @@ export function registerSilverCommand(program: Command) {
   // signature in a draft is verified against its slot's key when drafts are combined and again at finalization.
   const draft = engine
     .command("draft")
-    .description("A v1 plan signed in turns by several parties (not a PSKT): prepare, sign, combine, finalize; send with `hardkas tx send`");
+    .description(`A v1 plan signed in turns by several parties (not a PSKT): prepare, sign, combine, finalize; send with \`hardkas tx send\` ${UI.maturity("preview")}`);
 
   /** The plan a draft step names (a contained path or its artifact id; its identity verified), and its network. */
   const draftPlan = async (planRef: string, explicitNetwork?: string) => {
@@ -2432,7 +2442,7 @@ export function registerSilverCommand(program: Command) {
 
   draft
     .command("prepare <plan>")
-    .description("Prepare a draft of a v1 plan (its path or artifact id): checked against the node and the compiler now, its signature slots unsigned")
+    .description(`Prepare a draft of a v1 plan (its path or artifact id): checked against the node and the compiler now, its signature slots unsigned ${UI.maturity("preview")}`)
     .option("--network <network>", "Network (default: the plan's)")
     .option("--out <file>", "Draft path (default .hardkas/drafts/)")
     .option("--json", "Output as JSON", false)
@@ -2446,7 +2456,7 @@ export function registerSilverCommand(program: Command) {
 
   draft
     .command("sign <draft>")
-    .description("Sign one account's slots of a draft with its local key (the draft checked first; each signature verified before it is kept)")
+    .description(`Sign one account's slots of a draft with its local key (the draft checked first; each signature verified before it is kept) ${UI.maturity("preview")}`)
     .requiredOption("--plan <plan>", "The plan the draft was prepared for (its path or artifact id)")
     .requiredOption("--account <name>", "The account whose slots this signs")
     .option("--network <network>", "Network (default: the plan's)")
@@ -2471,7 +2481,7 @@ export function registerSilverCommand(program: Command) {
 
   draft
     .command("combine <drafts...>")
-    .description("Combine drafts signed by different parties: the same transaction and slots, every signature verified (one bad signature refuses all)")
+    .description(`Combine drafts signed by different parties: the same transaction and slots, every signature verified (one bad signature refuses all) ${UI.maturity("preview")}`)
     .requiredOption("--plan <plan>", "The plan the drafts were prepared for (its path or artifact id)")
     .option("--out <file>", "Combined draft path (default .hardkas/drafts/)")
     .option("--json", "Output as JSON", false)
@@ -2485,7 +2495,7 @@ export function registerSilverCommand(program: Command) {
 
   draft
     .command("finalize <draft>")
-    .description("Finalize a fully signed draft into the signed transaction (checked against the node and the compiler again, every signature verified)")
+    .description(`Finalize a fully signed draft into the signed transaction (checked against the node and the compiler again, every signature verified) ${UI.maturity("preview")}`)
     .requiredOption("--plan <plan>", "The plan the draft was prepared for (its path or artifact id)")
     .option("--network <network>", "Network (default: the plan's)")
     .option("--json", "Output as JSON", false)

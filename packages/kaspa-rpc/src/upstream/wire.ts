@@ -145,7 +145,7 @@ export function toOfficialTransaction(input: unknown): unknown {
   return {
     version,
     inputs: (tx.inputs ?? []).map((i: any) => {
-      const po = i.previousOutpoint ?? i.previous_outpoint ?? {};
+      const po = i.previousOutpoint ?? i.previous_outpoint ?? (i.transactionId !== undefined || i.transaction_id !== undefined ? i : {});
       const computeBudget = i.computeBudget ?? i.compute_budget;
       return {
         previousOutpoint: { transactionId: String(po.transactionId ?? po.transaction_id), index: Number(po.index) },
@@ -177,4 +177,38 @@ export function toOfficialTransaction(input: unknown): unknown {
     payload: String(tx.payload ?? ""),
     storageMass: BigInt(mass.storageMass as number)
   };
+}
+
+/**
+ * MAINNET-ONE-DOOR-1 · a transaction payload read ONCE into plain data HardKAS owns (what the SDK's mainnet send shows,
+ * binds the confirmation to and sends): the official client's
+ * `ITransaction` exactly as `toOfficialTransaction` gives it for the payload's JSON, never the caller's object. A
+ * kaspa-wasm Transaction (and anything that passes for one) is first asked for its own plain form
+ * (`serializeToObject()`), which is converted like any other payload: what it states about itself (an `id`, getters)
+ * is not read. With it, what each input says it spends, in sompi and in order, when the payload carries every input's
+ * entry (`inputs[n].utxo.amount`, as kaspa-wasm's own serialization does).
+ */
+export function toPlainOfficialTransaction(input: unknown): { transaction: Record<string, unknown>; inputAmounts?: bigint[] } {
+  let payload: any = unwrapTransaction(input);
+  if (payload && typeof payload === "object" && !Array.isArray(payload) && isSdkObject(payload)) {
+    if (typeof payload.serializeToObject !== "function") {
+      throw new RpcValidationError("submitTransaction: expected a transaction that can be serialized", "RPC_TRANSACTION_INVALID");
+    }
+    payload = unwrapTransaction(payload.serializeToObject());
+    if (!payload || typeof payload !== "object" || Array.isArray(payload) || isSdkObject(payload)) {
+      throw new RpcValidationError("submitTransaction: the transaction's serialized form is not plain data", "RPC_TRANSACTION_INVALID");
+    }
+  }
+  const transaction = toOfficialTransaction(payload) as Record<string, unknown>;
+  const inputs: any[] = Array.isArray(payload?.inputs) ? payload.inputs : [];
+  const amounts: bigint[] = [];
+  for (const i of inputs) {
+    const entry = i?.utxo;
+    const raw = entry?.amount ?? entry?.entry?.amount ?? entry?.utxoEntry?.amount;
+    const text =
+      typeof raw === "bigint" ? raw.toString() : typeof raw === "number" && Number.isSafeInteger(raw) ? String(raw) : typeof raw === "string" ? raw.replace(/n$/, "") : "";
+    if (!/^\d+$/.test(text)) return { transaction };
+    amounts.push(BigInt(text));
+  }
+  return amounts.length > 0 && amounts.length === (transaction.inputs as unknown[]).length ? { transaction, inputAmounts: amounts } : { transaction };
 }

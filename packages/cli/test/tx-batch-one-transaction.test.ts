@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { MAINNET_TRANSACTIONS_ENABLED } from "@hardkas/core";
 import { Hardkas } from "@hardkas/sdk";
 import { cliDist, childEnv } from "./first-contact-helpers.js";
 import { startDecoy, type Decoy } from "./helpers/mainnet-decoy.js";
@@ -169,7 +170,8 @@ describe("R4-T · tx batch --one-transaction (simulator)", () => {
   });
 });
 
-describe("R4-T · tx batch --one-transaction on mainnet", () => {
+// Mainnet signing and sending are off in this release: these tests run in the internal validation profile (node scripts/mainnet-sends-validation.mjs).
+describe.runIf(MAINNET_TRANSACTIONS_ENABLED)("R4-T · tx batch --one-transaction on mainnet", () => {
   let decoy: Decoy;
   let ws: string;
   beforeAll(async () => {
@@ -189,7 +191,7 @@ describe("R4-T · tx batch --one-transaction on mainnet", () => {
     if (ws) fs.rmSync(ws, { recursive: true, force: true });
   });
 
-  it("MAINNET_BROADCAST_DISABLED first: before the file is read, a payer resolved or a password read; the decoy sees nothing", async () => {
+  it("MAINNET_CONFIRMATION_REQUIRED first (no TTY on mainnet): before the file is read, a payer resolved or a password read; the decoy sees nothing", async () => {
     fs.writeFileSync(path.join(ws, "batch.json"), JSON.stringify([{ from: "someone", to: "kaspa:qz7ulu4c25dh7fzec9zjyrmlhnkzrg4wmf89q7gzr3gfrsj3uz6xjellj43pf", amount: "1" }]));
     // asynchronously: the decoy lives in this process
     const r = await new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
@@ -201,15 +203,14 @@ describe("R4-T · tx batch --one-transaction on mainnet", () => {
       child.stdin.end();
       child.on("close", (status) => resolve({ status, stdout, stderr }));
     });
-    expect(JSON.parse(r.stdout).code, `${r.stdout}\n${r.stderr}`).toBe("MAINNET_BROADCAST_DISABLED");
+    expect(JSON.parse(r.stdout).code, `${r.stdout}\n${r.stderr}`).toBe("MAINNET_CONFIRMATION_REQUIRED");
     expect(r.status).not.toBe(0);
     expect(decoy.connections).toBe(0);
     expect(decoy.methods).toEqual([]);
   });
 
-  it("without --one-transaction too: MAINNET_BROADCAST_DISABLED before the file is read (so before any keystore is opened)", async () => {
-    // the file does not exist: before the fix, a batch without the flag read it (and then opened an encrypted payer's
-    // keystore) before its plan step refused mainnet, so this failed on the missing file instead
+  it("without --one-transaction too: MAINNET_CONFIRMATION_REQUIRED before the file is read (so before any keystore is opened)", async () => {
+    // the file does not exist: permanent confirmation guard stops unattended mainnet batch before file/keystore access
     const r = await new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
       const child = spawn(process.execPath, [cliDist, "tx", "batch", "--file", "no-such-batch.json", "--network", "mainnet", "--password-stdin", "--json"], { cwd: ws, env: childEnv() });
       let stdout = "";
@@ -219,7 +220,7 @@ describe("R4-T · tx batch --one-transaction on mainnet", () => {
       child.stdin.end();
       child.on("close", (status) => resolve({ status, stdout, stderr }));
     });
-    expect(JSON.parse(r.stdout).code, `${r.stdout}\n${r.stderr}`).toBe("MAINNET_BROADCAST_DISABLED");
+    expect(JSON.parse(r.stdout).code, `${r.stdout}\n${r.stderr}`).toBe("MAINNET_CONFIRMATION_REQUIRED");
     expect(r.status).not.toBe(0);
     expect(decoy.connections).toBe(0);
     expect(decoy.methods).toEqual([]);

@@ -3,7 +3,8 @@
 //        failed); the host's short flag is -H.
 //   P18: `init` writes and prints the build's version (HARDKAS_VERSION), not a version literal in its source.
 //   P19: an option that changes nothing is said so when given: a warning on stderr (OPTION_NO_EFFECT) and, in a JSON
-//        envelope, `noEffectOptions`; the --allow-mainnet* flags say mainnet is blocked. Their help says "no effect".
+//        envelope, `noEffectOptions`; `accounts consolidate --allow-mainnet` says HardKAS keys never sign on mainnet.
+//        Their help says "no effect".
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
@@ -99,11 +100,11 @@ describe("P19 · options with no effect are never accepted in silence", () => {
     }
   });
 
-  it("the --allow-mainnet flag says it has no effect and that mainnet is blocked", () => {
+  it("the --allow-mainnet flag says it has no effect and that HardKAS keys never sign on mainnet", () => {
     for (const [p, flag] of [["accounts consolidate", "--allow-mainnet"]] as const) {
       const option = command(program, p).options.find((o) => o.long === flag)!;
-      expect(option.description).toMatch(/^No effect: mainnet is blocked/);
-      expect(NO_EFFECT_OPTIONS[p]![flag]).toMatch(/mainnet is blocked/);
+      expect(option.description).toMatch(/^No effect: executing on mainnet stays refused, since HardKAS keys never sign on mainnet \(MAINNET_SIGNING_DISABLED\)/);
+      expect(NO_EFFECT_OPTIONS[p]![flag]).toMatch(/^HardKAS keys never sign on mainnet.*\(MAINNET_SIGNING_DISABLED\)$/);
     }
   });
 
@@ -123,9 +124,9 @@ describe("P19 · options with no effect are never accepted in silence", () => {
     expect(`${r.stdout}\n${r.stderr}`).not.toMatch(/OPTION_NO_EFFECT/);
   });
 
-  it("accounts consolidate --allow-mainnet: warned on stderr, mainnet blocked", () => {
+  it("accounts consolidate --allow-mainnet: warned on stderr, HardKAS keys never sign on mainnet", () => {
     const r = run(["accounts", "consolidate", "alice", "--allow-mainnet", "--json"]);
-    expect(r.stderr).toMatch(/--allow-mainnet has no effect \(OPTION_NO_EFFECT\): mainnet is blocked/);
+    expect(r.stderr).toMatch(/--allow-mainnet has no effect \(OPTION_NO_EFFECT\): HardKAS keys never sign on mainnet/);
     expect(r.doc?.noEffectOptions?.map((n: any) => n.option)).toEqual(["--allow-mainnet"]);
   });
 

@@ -44,7 +44,7 @@ import { keccak256, parseTransaction, recoverTransactionAddress } from "viem";
 
 /** Flags shared by every L2 command that signs or broadcasts. */
 export interface L2WriteFlags {
-  /** Explicit mainnet authorization. `--yes` never implies it. */
+  /** `--allow-mainnet`: no effect, kept for compatibility; a mainnet chain is always refused (L2_MAINNET_WRITE_BLOCKED), `--yes` too. */
   allowMainnet?: boolean;
   maxGasLimit?: string;
   maxFeePerGas?: string;
@@ -192,7 +192,7 @@ export async function runL2TxBuild(options: L2TxBuildOptions): Promise<void> {
   });
   const expectedChainId = requireChainId(profile);
 
-  // Refuse before any network call: write policy, mainnet authorization, fee ceilings.
+  // Refuse before any network call: write policy, the mainnet refusal, fee ceilings.
   assertL2WriteAllowed({
     chainId: expectedChainId,
     profile,
@@ -412,7 +412,7 @@ export async function runL2TxSign(options: L2TxSignOptions): Promise<void> {
     };
   }
 
-  // 4. Sign (the signer re-checks chain, mainnet authorization and fee ceilings)
+  // 4. Sign (the signer re-checks chain, the mainnet refusal and fee ceilings)
   const { ViemIgraTxSigner } = await import("@hardkas/l2");
   const signer = options.signerOverride ?? new ViemIgraTxSigner();
 
@@ -578,7 +578,7 @@ export async function runL2TxSend(options: L2TxSendOptions): Promise<void> {
     );
   }
 
-  // 2. The raw transaction itself (not a label) decides: chain, mainnet authorization, fees.
+  // 2. The raw transaction itself (not a label) decides: chain, the mainnet refusal, fees.
   const writeOptions = {
     expectedChainId,
     profile,
@@ -598,7 +598,7 @@ export async function runL2TxSend(options: L2TxSendOptions): Promise<void> {
     );
   }
 
-  // 3. Explicit confirmation (separate from mainnet authorization)
+  // 3. Explicit confirmation (separate from the mainnet refusal, which no confirmation lifts)
   if (!options.yes) {
     const { HardkasCliError } = await import("@hardkas/cli/extension-kit");
     throw new HardkasCliError(

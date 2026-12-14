@@ -137,7 +137,7 @@ describe("EXPECTED-TXID-1 · sdk.tx.send sends under the signed artifact's TXID 
   const sendWith = async (answer: () => Promise<unknown>, signed = signedFromPlan(plan, official.payload, official.txId)) => {
     submit.mockImplementation(answer as any);
     await sdk.artifacts.write(signed);
-    return outcome(sdk.tx.send(signed, LOOPBACK));
+    return outcome(sdk.tx.send(signed, { url: LOOPBACK, resolveOnFailure: true }));
   };
 
   it("the client is handed the signed artifact's TXID (expectedTxId) with the payload", async () => {
@@ -222,7 +222,7 @@ describe("EXPECTED-TXID-1 · sdk.tx.send sends under the signed artifact's TXID 
     (sdk as any).rpc = client;
     const signed = signedFromPlan(plan, official.payload, official.txId);
     await sdk.artifacts.write(signed);
-    const r = await outcome(sdk.tx.send(signed, wsUrl));
+    const r = await outcome(sdk.tx.send(signed, { url: wsUrl, resolveOnFailure: true }));
     await client.disconnect();
     expect(r.error).toBeUndefined();
     expect(received).toHaveLength(1);

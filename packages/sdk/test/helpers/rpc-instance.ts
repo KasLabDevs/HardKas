@@ -14,12 +14,12 @@ export function asRpcInstance(sdk: any, url: string, network: string = String(sd
  * `sdk.tx.send(signed, url)` as an RPC instance whose client talks to `url` (see asRpcInstance), for that send only:
  * the instance is given back exactly as it was (a test that goes on to use it as the simulator still can).
  */
-export async function sendAsRpc(sdk: any, signed: any, url: string, network?: string): Promise<any> {
+export async function sendAsRpc(sdk: any, signed: any, url: string, network?: string, opts?: Record<string, unknown>): Promise<any> {
   const own = (o: any, k: string) => Object.getOwnPropertyDescriptor(o, k);
   const saved = { network: own(sdk, "network"), execution: own(sdk, "execution"), url: own(sdk.rpc, "url") };
   asRpcInstance(sdk, url, network);
   try {
-    return await sdk.tx.send(signed, url);
+    return await sdk.tx.send(signed, opts ? { url, ...opts } : url);
   } finally {
     const restore = (o: any, k: string, d: PropertyDescriptor | undefined) => (d ? Object.defineProperty(o, k, d) : delete o[k]);
     restore(sdk, "network", saved.network);

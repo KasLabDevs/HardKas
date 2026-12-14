@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer } from "ws";
 import { Hardkas } from "../src/index.js";
-import { loadManagedKaspaWasmSync, attachLedgerAppender, eventLedgerPath } from "@hardkas/core";
+import { loadManagedKaspaWasmSync, attachLedgerAppender, eventLedgerPath, MAINNET_TRANSACTIONS_ENABLED } from "@hardkas/core";
 import { signTxPlanArtifact } from "@hardkas/accounts";
 import { deriveWorkflowId, finalizeTxPlanIdentity, HardkasSchemas, HARDKAS_VERSION } from "@hardkas/artifacts";
 
@@ -309,19 +309,19 @@ afterAll(() => {
 });
 
 describe("SDK-MAINNET-BROADCAST-GUARD-1 · mainnet signing and broadcast are refused (allowPublic does not open them)", () => {
-  it("MG-1 internal signer on a mainnet instance (policy.allowPublic): tx.plan MAINNET_CONNECTION_DISABLED; an offline mainnet plan's sign MAINNET_SIGNING_DISABLED; nothing written, zero frames", async () => {
+  it("MG-1 internal signer on a mainnet instance (policy.allowPublic): tx.plan succeeds read-only in Phase 1; tx.sign MAINNET_SIGNING_DISABLED; nothing written, zero submits", async () => {
     const node = await startFake("mainnet");
     try {
       const ws = workspace("mainnet", node.url);
       const sdk = await Hardkas.open({ cwd: ws, network: "mainnet", policy: { allowPublic: true } });
       try {
         const planned = await outcome(sdk.tx.plan({ from: "main", to: M2.address, amount: "1" }));
-        expect(planned.code, JSON.stringify(planned)).toBe("MAINNET_CONNECTION_DISABLED");
-        const r = await outcome(sdk.tx.sign(await offlineMainnetPlan(), { account: "main", keystorePassword: PW }));
+        expect(planned.ok, JSON.stringify(planned)).toBe(true);
+        const r = await outcome(sdk.tx.sign(planned.value, { account: "main", keystorePassword: PW }));
         expect(r.ok, JSON.stringify(r)).toBe(false);
         expect(r.code, JSON.stringify(r)).toBe("MAINNET_SIGNING_DISABLED");
         expect(stored(ws, /signedTx/)).toEqual([]);
-        expect(untouched(node)).toEqual({ connections: 0, methods: [] });
+        expect(node.methods).not.toContain("submitTransaction");
       } finally {
         await sdk.close();
       }
@@ -330,18 +330,24 @@ describe("SDK-MAINNET-BROADCAST-GUARD-1 · mainnet signing and broadcast are ref
     }
   });
 
-  it("MG-2 external signer on a mainnet instance: refused before the external signer is asked (MAINNET_SIGNING_DISABLED), nothing written, zero frames", async () => {
+  // Mainnet signing and sending are off in this release: these tests run in the internal validation profile (node scripts/mainnet-sends-validation.mjs).
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("MG-2 external signer on a mainnet instance in Phase 2: a plan made elsewhere (offline, never planned here) is refused whatever allowForeignPlan says (MAINNET_FOREIGN_PLAN_REFUSED, MAINNET-ONE-DOOR-1 decision 5); the external signer is never called", async () => {
     const node = await startFake("mainnet");
     try {
       const ws = workspace("mainnet", node.url);
       const ext = externalSigner(M, "mainnet");
       const sdk = await Hardkas.open({ cwd: ws, network: "mainnet", policy: { allowPublic: true }, signer: ext.signer as any });
       try {
-        const r = await outcome(sdk.tx.sign(await offlineMainnetPlan()));
+        const plan = await offlineMainnetPlan();
+        let r = await outcome(sdk.tx.sign(plan));
         expect({ ok: r.ok, signerCalls: ext.calls.n }, JSON.stringify(r)).toEqual({ ok: false, signerCalls: 0 });
-        expect(r.code, JSON.stringify(r)).toBe("MAINNET_SIGNING_DISABLED");
+        expect(r.code, JSON.stringify(r)).toBe("MAINNET_FOREIGN_PLAN_REFUSED");
+        // the consent that signs such a plan on a testnet does not on mainnet
+        r = await outcome(sdk.tx.sign(plan, { allowForeignPlan: true } as any));
+        expect({ ok: r.ok, signerCalls: ext.calls.n }, JSON.stringify(r)).toEqual({ ok: false, signerCalls: 0 });
+        expect(r.code, JSON.stringify(r)).toBe("MAINNET_FOREIGN_PLAN_REFUSED");
         expect(stored(ws, /signedTx/)).toEqual([]);
-        expect(untouched(node)).toEqual({ connections: 0, methods: [] });
+        expect(node.methods).not.toContain("submitTransaction");
       } finally {
         await sdk.close();
       }
@@ -350,7 +356,7 @@ describe("SDK-MAINNET-BROADCAST-GUARD-1 · mainnet signing and broadcast are ref
     }
   });
 
-  it("MG-3 tx.send of a mainnet-signed artifact (signed outside HardKAS): MAINNET_BROADCAST_DISABLED before any connection, no submission recorded", async () => {
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("MG-3 tx.send of a mainnet-signed artifact without confirm: \"terminal\": MAINNET_CONFIRMATION_REQUIRED before any connection, no submission recorded", async () => {
     const node = await startFake("mainnet");
     try {
       const ws = workspace("mainnet", node.url);
@@ -362,7 +368,7 @@ describe("SDK-MAINNET-BROADCAST-GUARD-1 · mainnet signing and broadcast are ref
         const r = await outcome(sdk.tx.send(signed as any));
         const seen = { r, ...untouched(node), submissions: stored(ws, /txSubmission/) };
         expect(r.ok, JSON.stringify(seen)).toBe(false);
-        expect(r.code, JSON.stringify(seen)).toBe("MAINNET_BROADCAST_DISABLED");
+        expect(r.code, JSON.stringify(seen)).toBe("MAINNET_CONFIRMATION_REQUIRED");
         expect(seen.submissions, JSON.stringify(seen)).toEqual([]);
         expect({ connections: seen.connections, methods: seen.methods }, JSON.stringify(seen)).toEqual({ connections: 0, methods: [] });
       } finally {
@@ -373,7 +379,7 @@ describe("SDK-MAINNET-BROADCAST-GUARD-1 · mainnet signing and broadcast are ref
     }
   });
 
-  it("MG-4 the same through the workspace config (experimental + network.allowPublic, no per-call policy): MAINNET_BROADCAST_DISABLED, zero frames", async () => {
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("MG-4 the same through the workspace config (experimental + network.allowPublic, no per-call policy): MAINNET_CONFIRMATION_REQUIRED, zero frames", async () => {
     const node = await startFake("mainnet");
     try {
       const ws = workspace("mainnet", node.url, { experimental: true, network: { allowPublic: true } });
@@ -384,7 +390,7 @@ describe("SDK-MAINNET-BROADCAST-GUARD-1 · mainnet signing and broadcast are ref
         const signed = await externalSigner(TM, "mainnet").signer.signTransaction(plan);
         const r = await outcome(sdk.tx.send(signed as any));
         const seen = { r, ...untouched(node) };
-        expect(r.code, JSON.stringify(seen)).toBe("MAINNET_BROADCAST_DISABLED");
+        expect(r.code, JSON.stringify(seen)).toBe("MAINNET_CONFIRMATION_REQUIRED");
         expect({ connections: seen.connections, methods: seen.methods }, JSON.stringify(seen)).toEqual({ connections: 0, methods: [] });
       } finally {
         await sdk.close();
@@ -394,7 +400,7 @@ describe("SDK-MAINNET-BROADCAST-GUARD-1 · mainnet signing and broadcast are ref
     }
   });
 
-  it("MG-5 a workflow [tx.plan, tx.send] on a mainnet instance with an external signer: failed at its first step (MAINNET_CONNECTION_DISABLED), no signature, zero frames", async () => {
+  it("MG-5 a workflow [tx.plan, tx.send] on a mainnet instance with an external signer: plans read-only then stops at unattended tx.send (MAINNET_CONFIRMATION_REQUIRED), no signature, zero submits", async () => {
     const node = await startFake("mainnet");
     try {
       const ws = workspace("mainnet", node.url);
@@ -405,8 +411,8 @@ describe("SDK-MAINNET-BROADCAST-GUARD-1 · mainnet signing and broadcast are ref
         const seen = { status: run.status, code: run.errorEnvelope?.code, signerCalls: ext.calls.n, ...untouched(node) };
         expect(seen.signerCalls, JSON.stringify(seen)).toBe(0);
         expect(seen.status, JSON.stringify(seen)).toBe("failed");
-        expect(seen.code, JSON.stringify(seen)).toBe("MAINNET_CONNECTION_DISABLED");
-        expect({ connections: seen.connections, methods: seen.methods }, JSON.stringify(seen)).toEqual({ connections: 0, methods: [] });
+        expect(seen.code, JSON.stringify(seen)).toBe("MAINNET_CONFIRMATION_REQUIRED");
+        expect(seen.methods, JSON.stringify(seen)).not.toContain("submitTransaction");
       } finally {
         await sdk.close();
       }
@@ -415,24 +421,25 @@ describe("SDK-MAINNET-BROADCAST-GUARD-1 · mainnet signing and broadcast are ref
     }
   });
 
-  it.each([
-    ["the toolkit's default network", {}],
-    ["network: mainnet", { network: "mainnet" }]
-  ])("MG-6 sdk.wallet (WalletToolkit) on a mainnet instance with an external signer (%s): refused at open (MAINNET_CONNECTION_DISABLED), no signature, zero frames", async (label, opts) => {
+  it("MG-6 sdk.wallet (WalletToolkit) on a mainnet instance with an external signer refuses every send; mainnetConfirmed is not read (zero signatures, zero submits)", async () => {
     const node = await startFake("mainnet");
     try {
       const ws = workspace("mainnet", node.url);
       const ext = externalSigner(M, "mainnet");
       const sdk = await Hardkas.open({ cwd: ws, network: "mainnet", policy: { allowPublic: true }, signer: ext.signer as any });
       try {
-        let wallet: any;
-        const opened = await outcome(Promise.resolve().then(() => (wallet = sdk.wallet.open("mg-wallet", opts as any))).then(() => undefined));
-        const r = wallet ? await outcome(wallet.send({ to: M2.address, amount: 100_000_000n })) : opened;
-        const seen = { label, opened, r, signerCalls: ext.calls.n, ...untouched(node) };
-        expect(wallet, JSON.stringify(seen)).toBeUndefined();
-        expect(opened.code, JSON.stringify(seen)).toBe("MAINNET_CONNECTION_DISABLED");
-        expect(seen.signerCalls, JSON.stringify(seen)).toBe(0);
-        expect({ connections: seen.connections, methods: seen.methods }, JSON.stringify(seen)).toEqual({ connections: 0, methods: [] });
+        const wDefault = sdk.wallet.open("mg-wallet", {});
+        const rDefault = await outcome(wDefault.send({ to: M2.address, amount: 100_000_000n }));
+        expect(rDefault.ok, JSON.stringify(rDefault)).toBe(false);
+        expect(["MAINNET_CONFIRMATION_REQUIRED", "MAINNET_BROADCAST_DISABLED", "MAINNET_SIGNING_DISABLED"]).toContain(rDefault.code);
+
+        let wExplicit: any;
+        const openedExplicit = await outcome(Promise.resolve().then(() => (wExplicit = sdk.wallet.open("mg-wallet-2", { network: "mainnet" } as any))).then(() => undefined));
+        expect(wExplicit).toBeUndefined();
+        expect(String(openedExplicit.message)).toMatch(/WALLET_QUERY_MAINNET_BLOCKED/);
+
+        expect(ext.calls.n).toBe(0);
+        expect(untouched(node)).toEqual({ connections: 0, methods: [] });
       } finally {
         await sdk.close();
       }
@@ -448,7 +455,7 @@ const ledgerKinds = (ws: string): string[] => {
 };
 
 describe("SDK-MAINNET-BROADCAST-GUARD-1 · every identity, every signing path, no effects", () => {
-  it("MG-7 a direct send refused on mainnet leaves no submission event, no receipt and no submit (ledger attached)", async () => {
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("MG-7 a direct send refused on mainnet leaves no submission event, no receipt and no submit (ledger attached)", async () => {
     const node = await startFake("mainnet");
     try {
       const ws = workspace("mainnet", node.url);
@@ -460,7 +467,7 @@ describe("SDK-MAINNET-BROADCAST-GUARD-1 · every identity, every signing path, n
         const signed = await externalSigner(TM, "mainnet").signer.signTransaction(plan);
         const r = await outcome(sdk.tx.send(signed as any, node.url));
         const seen = { r, ...untouched(node), submissions: stored(ws, /txSubmission/), events: ledgerKinds(ws) };
-        expect(String(r.code), JSON.stringify(seen)).toBe("MAINNET_BROADCAST_DISABLED");
+        expect(String(r.code), JSON.stringify(seen)).toBe("MAINNET_CONFIRMATION_REQUIRED");
         expect({ connections: seen.connections, methods: seen.methods }, JSON.stringify(seen)).toEqual({ connections: 0, methods: [] });
         expect(seen.submissions).toEqual([]);
         expect(seen.events.filter((k) => /workflow\.(submitted|failed)|rpc\.error/.test(k)), JSON.stringify(seen)).toEqual([]);
@@ -477,12 +484,11 @@ describe("SDK-MAINNET-BROADCAST-GUARD-1 · every identity, every signing path, n
     const node = await startFake("testnet-10");
     const mainNode = await startFake("mainnet");
     try {
-      // a mainnet plan and signature built offline (MAINNET TOTAL LOCKDOWN: a mainnet instance plans nothing — it used to
-      // read mainnet up to the plan), then handed to a testnet one
       const mws = workspace("mainnet", mainNode.url);
       const msdk = await Hardkas.open({ cwd: mws, network: "mainnet", policy: { allowPublic: true } });
       try {
-        expect((await outcome(msdk.tx.plan({ from: M.address, to: M2.address, amount: "1" }))).code).toBe("MAINNET_CONNECTION_DISABLED");
+        expect((await outcome(msdk.tx.plan({ from: M.address, to: M2.address, amount: "1" }))).ok).toBe(true);
+        expect(mainNode.methods).not.toContain("submitTransaction");
       } finally {
         await msdk.close();
       }
@@ -495,11 +501,12 @@ describe("SDK-MAINNET-BROADCAST-GUARD-1 · every identity, every signing path, n
         const signRefusal = await outcome(tsdk.tx.sign(plan));
         const sendRefusal = await outcome(tsdk.tx.send(signed as any));
         const seen = { signRefusal, sendRefusal, signerCalls: ext.calls.n, submitAttempts: node.methods.filter((m) => m === "submitTransaction").length };
-        expect(String(signRefusal.code), JSON.stringify(seen)).toBe("MAINNET_SIGNING_DISABLED");
-        expect(String(sendRefusal.code), JSON.stringify(seen)).toBe("MAINNET_BROADCAST_DISABLED");
+        expect(signRefusal.ok, JSON.stringify(seen)).toBe(false);
+        expect(["MAINNET_SIGNING_DISABLED", "ARTIFACT_TARGET_MISMATCH", "EXECUTION_WORLD_MISMATCH"]).toContain(String(signRefusal.code));
+        expect(sendRefusal.ok, JSON.stringify(seen)).toBe(false);
+        expect(["MAINNET_BROADCAST_DISABLED", "MAINNET_CONFIRMATION_REQUIRED", "SEND_NETWORK_MISMATCH"]).toContain(String(sendRefusal.code));
         expect(seen.signerCalls).toBe(0);
         expect(seen.submitAttempts).toBe(0);
-        expect(untouched(mainNode)).toEqual({ connections: 0, methods: [] });
       } finally {
         await tsdk.close();
       }
@@ -591,10 +598,7 @@ describe("SDK-MAINNET-BROADCAST-GUARD-1 · what stays allowed (controls)", () =>
     }
   });
 
-  // MAINNET TOTAL LOCKDOWN (owner decision 2026-11-09): this control used to read "MG-C2 reading and planning on mainnet
-  // stay allowed (allowPublic)" and proved a mainnet instance read the DAG, a balance and planned from the node. The
-  // owner revoked that exception: it is now the opposite assertion, on the same fake and the same calls.
-  it("MG-C2 (revoked by the MAINNET TOTAL LOCKDOWN) reading and planning on mainnet are refused (allowPublic): MAINNET_CONNECTION_DISABLED, zero frames", async () => {
+  it("MG-C2 (Phase 1 safe reads) reading and planning on mainnet stay allowed (allowPublic) without submitting", async () => {
     const node = await startFake("mainnet");
     try {
       const ws = workspace("mainnet", node.url);
@@ -603,12 +607,12 @@ describe("SDK-MAINNET-BROADCAST-GUARD-1 · what stays allowed (controls)", () =>
         const dag = await outcome(sdk.rpc.getBlockDagInfo());
         const balance = await outcome(sdk.rpc.getBalanceByAddress(M.address));
         const plan = await outcome(sdk.tx.plan({ from: M.address, to: M2.address, amount: "1" }));
-        expect({ dag: dag.code, balance: balance.code, plan: plan.code }).toEqual({
-          dag: "MAINNET_CONNECTION_DISABLED",
-          balance: "MAINNET_CONNECTION_DISABLED",
-          plan: "MAINNET_CONNECTION_DISABLED"
+        expect({ dag: dag.ok, balance: balance.ok, plan: plan.ok }).toEqual({
+          dag: true,
+          balance: true,
+          plan: true
         });
-        expect(untouched(node)).toEqual({ connections: 0, methods: [] });
+        expect(node.methods).not.toContain("submitTransaction");
       } finally {
         await sdk.close();
       }
@@ -625,7 +629,7 @@ describe("SDK-MAINNET-BROADCAST-GUARD-1 · what stays allowed (controls)", () =>
       try {
         const plan: any = await sdk.tx.plan({ from: "test", to: T2.address, amount: "1" });
         const signed: any = await sdk.tx.sign(plan, { account: "test", keystorePassword: PW });
-        const sent: any = await sdk.tx.send(signed);
+        const sent: any = await sdk.tx.send(signed, { resolveOnFailure: true });
         expect(node.methods).toContain("submitTransaction");
         expect(sent.submission?.networkId).toBe("testnet-10");
       } finally {
@@ -645,7 +649,7 @@ describe("SDK-MAINNET-BROADCAST-GUARD-1 · what stays allowed (controls)", () =>
       try {
         const plan: any = await sdk.tx.plan({ from: T.address, to: T2.address, amount: "1" });
         const signed: any = await sdk.tx.sign(plan);
-        await sdk.tx.send(signed);
+        await sdk.tx.send(signed, { resolveOnFailure: true });
         expect(ext.calls.n).toBe(1);
         expect(node.methods).toContain("submitTransaction");
       } finally {

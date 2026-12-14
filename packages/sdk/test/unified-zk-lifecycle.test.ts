@@ -38,7 +38,9 @@ describe("Unified ZK Lifecycle (Persist Facts, Derive States)", () => {
     const scripts = buildR0Groth16Scripts({
       imageId: officialImageId,
       journalHash: officialJournalHash,
-      receiptHex: officialReceiptHex
+      receiptHex: officialReceiptHex,
+      bindingPolicy: { mode: "proof-only" },
+      acknowledgeImageIdOnlyLock: true
     });
     expect(scripts.ok).toBe(true);
 

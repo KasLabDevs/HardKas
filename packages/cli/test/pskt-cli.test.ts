@@ -94,7 +94,13 @@ describe("hardkas pskt CLI flow", () => {
     });
 
     it("supports default kaspa-wasm-local export directly through CLI", async () => {
-      const result = await runHardkas("export --plan plan.json --out wasm-session-0.json --json");
+      // A18-1 (2026-12-12): the hand-written plan was not made by this user here, so a wallet route takes it only on the
+      // caller's word (--foreign-plan) and with every input listed by the signer's own node (the fake lists it)
+      const refused = await runHardkas("export --plan plan.json --out wasm-session-0.json --json");
+      expect(refused.ok).toBe(false);
+      expect(refused.stdout).toContain("TX_PLAN_NOT_AUTHORED");
+      expect(existsSync(resolve(tempDir, "wasm-session-0.json"))).toBe(false);
+      const result = await runHardkas("export --plan plan.json --foreign-plan --out wasm-session-0.json --json");
       expect(result.ok).toBe(true);
       const inspect = await runHardkas("inspect wasm-session-0.json --json");
       expect(inspect.ok).toBe(true);
@@ -113,7 +119,7 @@ describe("hardkas pskt CLI flow", () => {
 
   describe("End-to-End Fake Flow", () => {
     it("exports a session", async () => {
-      const res = await runHardkas("export --plan plan.json --adapter test-fake-adapter --out session-0.json --json");
+      const res = await runHardkas("export --plan plan.json --foreign-plan --adapter test-fake-adapter --out session-0.json --json");
       expect(res.ok).toBe(true);
       expect(existsSync(resolve(tempDir, "session-0.json"))).toBe(true);
     });

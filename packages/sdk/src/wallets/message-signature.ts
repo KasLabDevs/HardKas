@@ -1,5 +1,5 @@
 import { walletRefusal } from "./errors.js";
-import { addressNetworkFamily, isMainnetName } from "./networks.js";
+import { MAINNET_WALLET_SIGNING_ENABLED, addressNetworkFamily, isMainnetName } from "./networks.js";
 
 /*
  * R3-C · a browser wallet's `signMessage` answer, verified. BROWSER-SAFE: no Node import; the kaspa-wasm module that
@@ -15,7 +15,8 @@ import { addressNetworkFamily, isMainnetName } from "./networks.js";
  * address (read from its script by kaspa-wasm: no hand-written bech32). Anything else is a typed refusal:
  * WALLET_MESSAGE_SIGNATURE_UNREADABLE (a shape HardKAS cannot use), WALLET_MESSAGE_ADDRESS_MISMATCH (Kaspire named
  * another address), WALLET_MESSAGE_SIGNATURE_INVALID (it does not verify), WALLET_ADDRESS_UNSUPPORTED (not a Schnorr P2PK
- * address), MAINNET_SIGNING_DISABLED (a mainnet address: refused like every path).
+ * address), MAINNET_SIGNING_DISABLED (a mainnet address, only while MAINNET_WALLET_SIGNING_ENABLED is off: on in this
+ * build).
  */
 
 export type WalletMessageSignatureShape = "hex" | "base64" | "object";
@@ -91,8 +92,11 @@ export function verifyWalletMessageSignature(input: {
   readonly message: string;
   readonly returned: unknown;
 }): WalletMessageSignature & { readonly publicKey: string } {
-  if (addressNetworkFamily(input.address) === "mainnet" || isMainnetName(input.address)) {
-    throw walletRefusal("MAINNET_SIGNING_DISABLED", `${input.address} is a mainnet address: mainnet is disabled in this HardKAS release on every path, message signatures included.`);
+  if (!MAINNET_WALLET_SIGNING_ENABLED && (addressNetworkFamily(input.address) === "mainnet" || isMainnetName(input.address))) {
+    throw walletRefusal(
+      "MAINNET_SIGNING_DISABLED",
+      `${input.address} is a mainnet address: this HardKAS release reads mainnet only, and signs nothing for it on any path, message signatures included.`
+    );
   }
   if (typeof input.message !== "string" || input.message.length === 0) throw walletRefusal("WALLET_SIGN_REQUEST_INVALID", "the message to verify is empty.");
   const normalized = normalizeWalletMessageSignature(input.returned);

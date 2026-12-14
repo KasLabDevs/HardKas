@@ -26,7 +26,8 @@ export interface SdkAddressHistoryOptions extends Omit<AddressHistoryOptions, "a
 }
 
 function nodeOf(sdk: AddressHistorySdk, context: string): { rpc: AddressHistoryRpc; networkId: string } {
-  // MAINNET TOTAL LOCKDOWN: an instance on mainnet (its name or what its entry declares) is refused before any read
+  // MAINNET POLICY: an instance on mainnet (its name or what its entry declares) is refused before any read, only while
+  // MAINNET_CONNECTIONS_ENABLED is off (on in this build)
   assertSdkMayConnect(sdk, context);
   if (sdk.execution?.mode === "simulator") {
     throw new HardkasError(
@@ -45,7 +46,8 @@ function nodeOf(sdk: AddressHistorySdk, context: string): { rpc: AddressHistoryR
 /**
  * The history of `address` on this instance's node over a bounded window (see @hardkas/query `readAddressHistory`):
  * every transaction accepted in the window that pays the address or spends an output of it, deduplicated, paged, with
- * its depth; this workspace's own records merged in. Mainnet is refused before anything is read.
+ * its depth; this workspace's own records merged in. Mainnet is refused before anything is read only while
+ * MAINNET_CONNECTIONS_ENABLED is off (it is on in this build).
  */
 export async function readAddressHistoryOnNode(sdk: AddressHistorySdk, address: string, options: SdkAddressHistoryOptions = {}): Promise<AddressHistoryResult> {
   const { rpc, networkId } = nodeOf(sdk, "sdk address history");

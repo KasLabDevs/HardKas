@@ -367,7 +367,7 @@ describe("HK-19 · receipt claim digest cross-check", () => {
     expect(parsed.ok).toBe(true);
     expect(parsed.claimEncoding).toBe("PRUNED_DIGEST");
     expect(parsed.claimDigest).toBe("a95ac0b37bfedcd8136e6c1143086bf5d223ffcb21c6ffcb7c8f60392ca49dde");
-    const good = buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT });
+    const good = buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     expect(good.ok).toBe(true);
     expect((good as any).receiptClaimCrossCheck).toBe("MATCH");
     expect(good.warnings.some((w) => w.code === "ZK_RECEIPT_CLAIM_NOT_CROSSCHECKED")).toBe(false);
@@ -375,7 +375,7 @@ describe("HK-19 · receipt claim digest cross-check", () => {
 
   it("a wrong image id or journal hash is rejected instead of yielding a P2SH address", () => {
     for (const [imageId, journalHash] of [["11".repeat(32), JOURNAL], [IMAGE, "88".repeat(32)]]) {
-      const res = buildR0Groth16Scripts({ imageId, journalHash, receiptHex: RECEIPT });
+      const res = buildR0Groth16Scripts({ imageId, journalHash, receiptHex: RECEIPT, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
       expect(res.ok).toBe(false);
       expect(res.issues.some((i) => i.code === "ZK_RECEIPT_CLAIM_MISMATCH")).toBe(true);
       expect(res.p2shAddresses.simnet).toBe("");
@@ -385,7 +385,7 @@ describe("HK-19 · receipt claim digest cross-check", () => {
 
 describe("HK-16 · the R0 lock binds the image id only: model stated, no public-network addresses for the public vector", () => {
   it("states the authorization model and withholds testnet/mainnet addresses by default", () => {
-    const res = buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT });
+    const res = buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     expect(res.ok).toBe(true);
     expect(res.warnings.some((w) => w.code === "ZK_LOCK_BINDS_IMAGE_ID_ONLY")).toBe(true);
     expect(res.p2shAddresses.simnet).toMatch(/^kaspasim:p/);
@@ -396,10 +396,10 @@ describe("HK-16 · the R0 lock binds the image id only: model stated, no public-
 
   // ESCALÓN 4 · P37: mainnet is refused before this (MAINNET_SIGNING_DISABLED, zk-build-scripts-mainnet-p37.test.ts)
   it("public networks need an explicit acknowledgement, and the public vector is refused even then", () => {
-    const noAck = buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT, addressNetworks: ["testnet-10"] } as any);
+    const noAck = buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT, bindingPolicy: { mode: "proof-only" }, addressNetworks: ["testnet-10"] } as any);
     expect(noAck.ok).toBe(false);
     expect(noAck.issues.some((i) => i.code === "ZK_IMAGE_ID_ONLY_LOCK_NOT_ACKNOWLEDGED")).toBe(true);
-    const ack = buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT, addressNetworks: ["testnet-10"], acknowledgeImageIdOnlyLock: true } as any);
+    const ack = buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT, bindingPolicy: { mode: "proof-only" }, addressNetworks: ["testnet-10"], acknowledgeImageIdOnlyLock: true } as any);
     expect(ack.ok).toBe(false);
     expect(ack.issues.some((i) => i.code === "ZK_PUBLIC_VECTOR_PUBLIC_NETWORK_REFUSED")).toBe(true);
     expect(ack.p2shAddresses.testnet10).toBeUndefined();
@@ -407,7 +407,7 @@ describe("HK-16 · the R0 lock binds the image id only: model stated, no public-
   });
 
   it("the spend transaction carries the warning and refuses public networks for the public vector", () => {
-    const scripts = buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT });
+    const scripts = buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     const tx = buildR0Groth16Transaction({
       scripts,
       utxo: { transactionId: "11".repeat(32), index: 0, amountSompi: 200000000n },
@@ -442,7 +442,7 @@ describe("HK-16 · the R0 lock binds the image id only: model stated, no public-
 
 describe("HK-17 / HK-20 / ZK-09 / ZK-10 · honest ZK facts and states", { timeout: 60000 }, () => {
   const base = () => {
-    const scripts = buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT });
+    const scripts = buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     return {
       scripts,
       utxo: { transactionId: "11".repeat(32), index: 0, amountSompi: 200000000n },
@@ -527,7 +527,7 @@ describe("HK-17 / HK-20 / ZK-09 / ZK-10 · honest ZK facts and states", { timeou
 });
 
 describe("ZK-07 / ZK-08 · compute budget sufficiency, block compute limit, measured plan mass", () => {
-  const scripts = () => buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT });
+  const scripts = () => buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
   const tx = (computeBudget: number, amount = 10n ** 12n) =>
     buildR0Groth16Transaction({
       scripts: scripts(),
@@ -610,7 +610,7 @@ describe("CA-ZK-03 · local RISC Zero Groth16 receipt verification against pinne
     expect(vk.IC[5][1]).toBe("15060583660288623605191393599883223885678013570733629274538391874953353488393");
     expect(vk.vk_delta_2[0][1]).toBe("1668323501672964604911431804142266013250380587483576094566949227275849579036");
     // the 424-byte verifying key pushed by the official ZkScriptBuilder
-    const s = buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT });
+    const s = buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     expect(s.redeemScript.includes(R0_GROTH16_COMPRESSED_VERIFICATION_KEY_HEX)).toBe(true);
     expect(findPinnedGroth16VerificationKey(groth16VerificationKeyFingerprint(vk)!)?.id).toBe("risc0-groth16-bn254-v3.0.4");
   });
@@ -620,7 +620,7 @@ describe("CA-ZK-03 · local RISC Zero Groth16 receipt verification against pinne
     expect(ok.status).toBe("ZK_R0_GROTH16_RECEIPT_VERIFIED");
     expect(ok.verified).toBe(true);
     expect(ok.claimDigest).toBe("a95ac0b37bfedcd8136e6c1143086bf5d223ffcb21c6ffcb7c8f60392ca49dde");
-    expect(ok.compressedProof).toBe(buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT }).preparedProof);
+    expect(ok.compressedProof).toBe(buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true }).preparedProof);
     for (const [imageId, journalHash] of [[IMAGE, "88".repeat(32)], ["11".repeat(32), JOURNAL]]) {
       const bad = await verifyR0Groth16ReceiptLocal({ receiptHex: RECEIPT, imageId, journalHash });
       expect(bad.verified).toBe(false);

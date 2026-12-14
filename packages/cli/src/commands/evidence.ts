@@ -7,7 +7,7 @@ import { getOutput } from "../output.js";
 export function registerEvidenceCommands(program: Command) {
   const evidenceCmd = program
     .command("evidence")
-    .description(`Manage HardKAS Evidence Packages (.hke.json) ${UI.maturity("alpha")}`);
+    .description(`Manage HardKAS Evidence Packages (.hke.json) ${UI.maturity("stable")}`);
 
   evidenceCmd
     .command("pack <scenarioResultPath>")

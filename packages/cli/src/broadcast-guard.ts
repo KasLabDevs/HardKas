@@ -2,14 +2,15 @@ import { assertMainnetTransactionsDisabled, isMainnetNetworkId } from "@hardkas/
 
 /**
  * Security guard for network broadcasting.
- * Blocks mainnet (SDK-MAINNET-BROADCAST-GUARD-1: the product policy shared with the SDK, typed
- * MAINNET_BROADCAST_DISABLED) and prevents network mismatches.
+ * Blocks mainnet while MAINNET_BROADCAST_ENABLED is off (SDK-MAINNET-BROADCAST-GUARD-1: the product policy shared with
+ * the SDK, typed MAINNET_BROADCAST_DISABLED; off in this release, so mainnet is refused here) and prevents network mismatches.
  */
 export function assertBroadcastNetworkAllowed(input: {
   artifactNetworkId: string;
   selectedNetwork: string;
 }): void {
-  // Mainnet block: the artifact's network and the selected one, whichever names mainnet
+  // Mainnet block while MAINNET_BROADCAST_ENABLED is off (off in this release: it refuses): the artifact's network and the
+  // selected one, whichever names mainnet
   assertMainnetTransactionsDisabled("broadcast", [input.artifactNetworkId, input.selectedNetwork], "tx send");
 
   // Network mismatch check

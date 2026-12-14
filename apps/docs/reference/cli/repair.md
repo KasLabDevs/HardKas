@@ -10,7 +10,7 @@ description: "Reference for the hardkas repair command, with its arguments, opti
 
 ### Synopsis (Generated)
 
-**Purpose:** Report an outdated workspace, stale lock files (.hardkas/locks and .hardkas), torn JSONL tails and a corrupt query store; --force repairs them beta
+**Purpose:** Report an outdated workspace, stale lock files (.hardkas/locks and .hardkas), torn JSONL tails and a corrupt query store; --force repairs them stable
 
 #### Options
 

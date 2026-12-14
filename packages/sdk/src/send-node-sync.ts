@@ -14,7 +14,7 @@ import { assertBroadcastNodeSynced, unsyncedBroadcastAllowedOn, type BroadcastNo
  *
  * The one exception is explicit and local: `allowUnsyncedNode: true`, for a controlled simnet or devnet (a node with no
  * peers that has not mined a recent block). It is refused on every other network (testnet, mainnet, a name that says
- * neither), and it is never implied by another option. Mainnet broadcast stays disabled whatever this says. The check
+ * neither), and it is never implied by another option. It lifts no mainnet rule. The check
  * itself is @hardkas/kaspa-rpc's `assertBroadcastNodeSynced` (shared with the wallet toolkit).
  */
 

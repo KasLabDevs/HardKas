@@ -1,0 +1,220 @@
+{
+ "source": "rusty-kaspad v2.1.0 simnet (kaspanet/rusty-kaspad:v2.1.0, Borsh RPC), isolated container",
+ "scenario": "packages/simulator/test/helpers/zk-scenario.ts",
+ "log": [
+  {
+   "tag": "FUND",
+   "ok": true,
+   "id": "<FUND>"
+  },
+  {
+   "tag": "OK",
+   "ok": true,
+   "id": "<OK>"
+  },
+  {
+   "tag": "OK_BUDGET_EDGE",
+   "ok": true,
+   "id": "<OK_BUDGET_EDGE>"
+  },
+  {
+   "tag": "BUDGET_EDGE_LOW",
+   "ok": false,
+   "error": "Rejected transaction <BUDGET_EDGE_LOW>: failed to verify the signature script: ZK Integrity: Kaspa txscript error: script units exceeded the amount committed in the input: used=15500035, limit=15499999"
+  },
+  {
+   "tag": "BUDGET_TAG",
+   "ok": false,
+   "error": "Rejected transaction <BUDGET_TAG>: failed to verify the signature script: script units exceeded the amount committed in the input: used=14000035, limit=13999999"
+  },
+  {
+   "tag": "V0_SIGOPS",
+   "ok": true,
+   "id": "<V0_SIGOPS>"
+  },
+  {
+   "tag": "V0_SIGOPS_LOW",
+   "ok": false,
+   "error": "Rejected transaction <V0_SIGOPS_LOW>: failed to verify the signature script: ZK Integrity: Kaspa txscript error: script units exceeded the amount committed in the input: used=15500035, limit=15409999"
+  },
+  {
+   "tag": "EXTRA_ITEM",
+   "ok": false,
+   "error": "Rejected transaction <EXTRA_ITEM>: failed to verify the signature script: stack contains 1 unexpected items"
+  },
+  {
+   "tag": "TAG_UNKNOWN",
+   "ok": false,
+   "error": "Rejected transaction <TAG_UNKNOWN>: failed to verify the signature script: ZK Integrity: Unknown tag: 34"
+  },
+  {
+   "tag": "TAG_EMPTY",
+   "ok": false,
+   "error": "Rejected transaction <TAG_EMPTY>: failed to verify the signature script: ZK Integrity: Tag byte is missing"
+  },
+  {
+   "tag": "TAG_TWO_BYTES",
+   "ok": false,
+   "error": "Rejected transaction <TAG_TWO_BYTES>: failed to verify the signature script: ZK Integrity: Tag byte length 2 is invalid"
+  },
+  {
+   "tag": "TAG_NONE",
+   "ok": false,
+   "error": "Rejected transaction <TAG_NONE>: failed to verify the signature script: attempt to read from empty stack"
+  },
+  {
+   "tag": "R0_BUDGET",
+   "ok": false,
+   "error": "Rejected transaction <R0_BUDGET>: failed to verify the signature script: script units exceeded the amount committed in the input: used=25000035, limit=20009999"
+  },
+  {
+   "tag": "STACK_SHORT",
+   "ok": false,
+   "error": "Rejected transaction <STACK_SHORT>: failed to verify the signature script: ZK Integrity: Kaspa txscript error: opcode requires at least 1 but stack has only 0"
+  },
+  {
+   "tag": "COUNT_NEG",
+   "ok": false,
+   "error": "Rejected transaction <COUNT_NEG>: failed to verify the signature script: ZK Integrity: Kaspa txscript error: -1 cannot be used as an array index"
+  },
+  {
+   "tag": "COUNT_OVER",
+   "ok": false,
+   "error": "Rejected transaction <COUNT_OVER>: failed to verify the signature script: ZK Integrity: Kaspa txscript error: opcode requires at least 1 but stack has only 0"
+  },
+  {
+   "tag": "ARITY",
+   "ok": false,
+   "error": "Rejected transaction <ARITY>: failed to verify the signature script: ZK Integrity: ARK R1CS error: predicate arity doesn't match input"
+  },
+  {
+   "tag": "FR_LEN",
+   "ok": false,
+   "error": "Rejected transaction <FR_LEN>: failed to verify the signature script: ZK Integrity: Kaspa txscript error: ZK Integrity: Invalid Fr length: expected 32 bytes, got 31"
+  },
+  {
+   "tag": "FR_RANGE",
+   "ok": false,
+   "error": "Rejected transaction <FR_RANGE>: failed to verify the signature script: ZK Integrity: Kaspa txscript error: ZK Integrity: ARK serialization error: the input buffer contained invalid data"
+  },
+  {
+   "tag": "INPUT_WRONG",
+   "ok": false,
+   "error": "Rejected transaction <INPUT_WRONG>: failed to verify the signature script: ZK Integrity: Groth16 verification failed"
+  },
+  {
+   "tag": "PROOF_A_FLIP",
+   "ok": false,
+   "error": "Rejected transaction <PROOF_A_FLIP>: failed to verify the signature script: ZK Integrity: Groth16 verification failed"
+  },
+  {
+   "tag": "PROOF_B_NEG",
+   "ok": false,
+   "error": "Rejected transaction <PROOF_B_NEG>: failed to verify the signature script: ZK Integrity: Groth16 verification failed"
+  },
+  {
+   "tag": "PROOF_A_FLAGS",
+   "ok": false,
+   "error": "Rejected transaction <PROOF_A_FLAGS>: failed to verify the signature script: ZK Integrity: ARK serialization error: the call expects empty flags"
+  },
+  {
+   "tag": "PROOF_A_X_Q",
+   "ok": false,
+   "error": "Rejected transaction <PROOF_A_X_Q>: failed to verify the signature script: ZK Integrity: ARK serialization error: the input buffer contained invalid data"
+  },
+  {
+   "tag": "PROOF_A_NO_ROOT",
+   "ok": false,
+   "error": "Rejected transaction <PROOF_A_NO_ROOT>: failed to verify the signature script: ZK Integrity: ARK serialization error: the input buffer contained invalid data"
+  },
+  {
+   "tag": "PROOF_A_INFINITY",
+   "ok": false,
+   "error": "Rejected transaction <PROOF_A_INFINITY>: failed to verify the signature script: ZK Integrity: Groth16 verification failed"
+  },
+  {
+   "tag": "PROOF_A_INFINITY_X",
+   "ok": false,
+   "error": "Rejected transaction <PROOF_A_INFINITY_X>: failed to verify the signature script: ZK Integrity: Groth16 verification failed"
+  },
+  {
+   "tag": "PROOF_B_SUBGROUP",
+   "ok": false,
+   "error": "Rejected transaction <PROOF_B_SUBGROUP>: failed to verify the signature script: ZK Integrity: ARK serialization error: the input buffer contained invalid data"
+  },
+  {
+   "tag": "PROOF_C0_RANGE",
+   "ok": false,
+   "error": "Rejected transaction <PROOF_C0_RANGE>: failed to verify the signature script: ZK Integrity: ARK serialization error: the input buffer contained invalid data"
+  },
+  {
+   "tag": "PROOF_TRAILING",
+   "ok": false,
+   "error": "Rejected transaction <PROOF_TRAILING>: failed to verify the signature script: ZK Integrity: Groth16 proof has trailing bytes"
+  },
+  {
+   "tag": "PROOF_SHORT",
+   "ok": false,
+   "error": "Rejected transaction <PROOF_SHORT>: failed to verify the signature script: ZK Integrity: ARK serialization error: I/O error: Error { kind: UnexpectedEof, message: \"failed to fill whole buffer\" }"
+  },
+  {
+   "tag": "VK_TRAILING",
+   "ok": false,
+   "error": "Rejected transaction <VK_TRAILING>: failed to verify the signature script: ZK Integrity: Groth16 verifying key has trailing bytes"
+  },
+  {
+   "tag": "VK_SHORT",
+   "ok": false,
+   "error": "Rejected transaction <VK_SHORT>: failed to verify the signature script: ZK Integrity: ARK serialization error: I/O error: Error { kind: UnexpectedEof, message: \"failed to fill whole buffer\" }"
+  },
+  {
+   "tag": "VK_EMPTY_GAMMA",
+   "ok": false,
+   "error": "Rejected transaction <VK_EMPTY_GAMMA>: failed to verify the signature script: ZK Integrity: Groth16 verifying key has empty gamma_abc_g1"
+  },
+  {
+   "tag": "VK_BETA_SUBGROUP",
+   "ok": false,
+   "error": "Rejected transaction <VK_BETA_SUBGROUP>: failed to verify the signature script: ZK Integrity: ARK serialization error: the input buffer contained invalid data"
+  },
+  {
+   "tag": "TEMPLATE",
+   "inputs": [
+    [
+     "<FUND>:0"
+    ],
+    [
+     "<FUND>:1"
+    ],
+    [
+     "<FUND>:4"
+    ]
+   ]
+  },
+  {
+   "tag": "ENTRIES",
+   "ids": [
+    "<OK>",
+    "<OK_BUDGET_EDGE>",
+    "<V0_SIGOPS>"
+   ]
+  },
+  {
+   "tag": "ENTRIES_AFTER",
+   "ids": []
+  },
+  {
+   "tag": "PAID",
+   "accepted": [
+    "OK",
+    "OK_BUDGET_EDGE",
+    "V0_SIGOPS"
+   ],
+   "paid": [
+    "OK",
+    "OK_BUDGET_EDGE",
+    "V0_SIGOPS"
+   ]
+  }
+ ]
+}

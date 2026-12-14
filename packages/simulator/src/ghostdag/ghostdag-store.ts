@@ -5,8 +5,8 @@
 //
 // Source: consensus/src/model/stores/ghostdag.rs lines 392-514
 //
-// This is a structural approximation only.
-// No semantic equivalence with rusty-kaspa is claimed.
+// An in-memory stand-in for the node's store: it holds the same data per block, with none of the node's persistence
+// or caching. No consensus equivalence with rusty-kaspa is claimed.
 
 import type {
   BlockHash,
@@ -24,6 +24,7 @@ export class GhostdagStore {
   private readonly full = new Map<BlockHash, GhostdagData>();
   private readonly compact = new Map<BlockHash, CompactGhostdagData>();
   private readonly parents = new Map<BlockHash, BlockHash[]>();
+  private readonly order = new Map<BlockHash, number>();
 
   /**
    * Insert full + compact entries atomically.
@@ -33,6 +34,12 @@ export class GhostdagStore {
     this.compact.set(hash, compactFromFull(data));
     this.full.set(hash, data);
     this.parents.set(hash, parents);
+    if (!this.order.has(hash)) this.order.set(hash, this.order.size);
+  }
+
+  /** Topological index of a block (its insertion rank; blocks are inserted parents-first), undefined when unknown. */
+  getIndex(hash: BlockHash): number | undefined {
+    return this.order.get(hash);
   }
 
   getData(hash: BlockHash): GhostdagData | undefined {
@@ -65,8 +72,9 @@ export class GhostdagStore {
 }
 
 /**
- * Genesis GHOSTDAG data.
- * [UNVALIDATED]: genesis blue_score=0, blue_work=0, selected_parent=genesis.
+ * Genesis GHOSTDAG data: blue score 0 and blue work 0, as upstream's `genesis_ghostdag_data` (protocol.rs). Unlike
+ * upstream, whose genesis has the virtual ORIGIN block as selected parent and no mergeset blues, the simulator's
+ * genesis is its own selected parent and its own only blue (it has no origin block).
  */
 export function genesisGhostdagData(genesisHash: BlockHash = GENESIS_HASH): GhostdagData {
   return {

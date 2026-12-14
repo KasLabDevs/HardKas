@@ -33,7 +33,8 @@ HardKAS has not reached 1.0. Security fixes are made on the current development 
 In scope: the code in this repository, including:
 
 - how keys are generated, stored, unlocked and used (keystores, the development accounts, signing);
-- the guards that refuse mainnet transactions, and the checks of a node's network and identity;
+- the mainnet guards (no HardKAS key on mainnet, the refusal of every mainnet signature and send in 1.0.2, the features
+  refused there), and the checks of a node's network and identity;
 - the integrity of artifacts and evidence (content hashes, verification, tampering detection);
 - what the CLI, the dev-server and the logs reveal (secret redaction, the dev-server's access token);
 - reading and writing outside the `.hardkas/` workspace.

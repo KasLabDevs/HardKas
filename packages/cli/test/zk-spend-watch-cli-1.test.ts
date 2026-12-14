@@ -96,7 +96,7 @@ async function decoy(network: string): Promise<Decoy> {
   decoys.push(d);
   return d;
 }
-const spendArgs = ["zk", "toccata", "spend", "--receipt", RECEIPT, "--image-id", IMAGE, "--journal-hash", JOURNAL, "--utxo", UTXO, "--to", SIMNET_ADDRESS];
+const spendArgs = ["zk", "toccata", "spend", "--receipt", RECEIPT, "--image-id", IMAGE, "--journal-hash", JOURNAL, "--mode", "proof-only", "--ack-image-id-only-lock", "--utxo", UTXO, "--to", SIMNET_ADDRESS];
 
 beforeAll(() => {
   assertHermeticPreloadActive();
@@ -153,20 +153,25 @@ describe("zk toccata spend · the other refusals before any node", () => {
     expectRefused(both, d, "ZK_SPEND_LOCK_OPTIONS_CONFLICT");
     expect(both.exit).toBe(2);
     expectRefused(await cli(["zk", "toccata", "spend", "--receipt", RECEIPT, "--utxo", UTXO, "--network", "simnet", "--url", d.url, "--json"], ws), d, "ZK_SPEND_LOCK_REQUIRED");
-    expectRefused(await cli([...spendArgs.slice(0, 9), "--utxo", "not-an-outpoint", "--network", "simnet", "--url", d.url, "--json"], ws), d, "ZK_SPEND_UTXO_INVALID");
+    expectRefused(await cli([...spendArgs.slice(0, 12), "--utxo", "not-an-outpoint", "--network", "simnet", "--url", d.url, "--json"], ws), d, "ZK_SPEND_UTXO_INVALID");
   });
 });
 
-describe("hardkas watch · mainnet refused before any node; a fake node of another network tracks nothing", () => {
-  it("--network mainnet (any spelling), an alias, a mainnet address: MAINNET_CONNECTION_DISABLED, the decoy never reached", async () => {
+describe("hardkas watch · Phase 1 read-only validates address/node match; refuses insecure remote ws://", () => {
+  it("--network mainnet (any spelling), an alias, a simnet address on mainnet node: WATCH_ADDRESS_NETWORK_MISMATCH (no UTXO tracked); valid mainnet address reaches getBlockDagInfo", async () => {
     const d = await decoy("mainnet");
     const ws = workspace("watch-main", nodeCfg("prod", "mainnet", d.url));
     for (const spelling of ["mainnet", "kaspa", "prod"]) {
-      expectRefused(await cli(["watch", SIMNET_ADDRESS, "--network", spelling, "--url", d.url, "--json"], ws), d, "MAINNET_CONNECTION_DISABLED");
+      const r = await cli(["watch", SIMNET_ADDRESS, "--network", spelling, "--url", d.url, "--json"], ws);
+      expect(codeOf(r), brief(r, d)).toBe("WATCH_ADDRESS_NETWORK_MISMATCH");
+      expect(r.exit, brief(r, d)).not.toBe(0);
+      expect(d.methods, brief(r, d)).not.toContain("getUtxosByAddresses");
     }
-    expectRefused(await cli(["watch", SIMNET_ADDRESS, "--json"], ws), d, "MAINNET_CONNECTION_DISABLED");
+    const r = await cli(["watch", SIMNET_ADDRESS, "--json"], ws);
+    expect(codeOf(r), brief(r, d)).toBe("WATCH_ADDRESS_NETWORK_MISMATCH");
     const neutral = workspace("watch-neutral", nodeCfg("simnet", "simnet", d.url));
-    expectRefused(await cli(["watch", "kaspa:qypyje0ykvtzrnmde4fjqmhq5fsrxc4d2pcfvq3hmrahmh4sphh4lsqlcrlncg8", "--url", d.url, "--json"], neutral), d, "MAINNET_CONNECTION_DISABLED");
+    const insecure = await cli(["watch", "kaspa:qypyje0ykvtzrnmde4fjqmhq5fsrxc4d2pcfvq3hmrahmh4sphh4lsqlcrlncg8", "--url", "ws://public-node.example:17110", "--json"], neutral);
+    expect(codeOf(insecure), brief(insecure, d)).toBe("INSECURE_TRANSPORT_FORBIDDEN");
   });
 
   it("a fake node that says testnet-10, for a simnet address: WATCH_ADDRESS_NETWORK_MISMATCH (or, with --network simnet, WATCH_NODE_NETWORK_MISMATCH); nothing is tracked", async () => {

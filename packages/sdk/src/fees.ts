@@ -47,8 +47,8 @@ export class HardkasFees {
     nodeFeeRate?: number | undefined;
   }> {
       const network = options.network ?? (this.sdk as any).network;
-      // MAINNET TOTAL LOCKDOWN: the node's fee estimate on mainnet is a mainnet read — refused, never replaced by the
-      // relay minimum as if the node had been unreachable
+      // MAINNET POLICY: the node's fee estimate on mainnet is a mainnet read — refused while MAINNET_CONNECTIONS_ENABLED
+      // is off (on in this build), never replaced by the relay minimum as if the node had been unreachable
       assertSdkMayConnect(this.sdk as any, "sdk.fees.estimate", options.network);
       const maxFeeRate = resolveMaxFeeRate({ override: options.maxFeeRate, config: (this.sdk as any).config?.config, network });
       const dynamic = await calculateDynamicFeeRate(this.sdk.rpc, options.priority, MINIMUM_RELAY_FEE_RATE_SOMPI_PER_GRAM, { maxFeeRate });

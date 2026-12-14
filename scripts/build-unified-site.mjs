@@ -312,7 +312,7 @@ const llmsTxt = `# HardKAS
 - Kaspa L1 is a Proof-of-Work UTXO BlockDAG running Kaspa Script (NOT an EVM, no Solidity on L1).
 - Versions: the repository development tree is HardKAS \`0.13.0-rc.3\` (may be ahead of npm \`latest\`; check \`npm view @hardkas/cli dist-tags\`).
 - Managed Docker simnet (\`--profile toccata-v2\`) runs \`rusty-kaspad\` \`v2.1.0\` (container \`hardkas-kaspad-toccata-v2\`, JSON wRPC \`ws://127.0.0.1:18210\`).
-- Mainnet is blocked by policy (no reads, signing, or broadcast).
+- Mainnet: HardKAS 1.0.2 reads mainnet only (experimental): it signs nothing, asks no wallet to sign and sends nothing there (\`MAINNET_SIGNING_DISABLED\`, \`MAINNET_BROADCAST_DISABLED\`). 1.0.1 and earlier refuse it (no reads, signing, or broadcast): https://hardkas.dev/docs/concepts/security-model/#mainnet
 - Testnet-10 is an explicit, experimental opt-in (\`experimental: true\` + \`network.allowPublic\`) with test funds: https://hardkas.dev/docs/start/configuration/#a-public-testnet
 - \`simulated\` and local \`silver test\` (\`SCRIPT_VM\`) are NOT independent consensus proof; use \`simnet\` for real-node verification.
 - Prefer HardKAS CLI/SDK over custom \`kaspa-wasm\` scripts for payments, keystores, SilverScript, and artifact verification.

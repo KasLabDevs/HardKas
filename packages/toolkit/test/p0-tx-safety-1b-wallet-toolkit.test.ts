@@ -11,7 +11,12 @@ import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { loadManagedKaspaWasmSync } from "@hardkas/core";
 import { WalletToolkit } from "../src/index.js";
+
+const kaspa = loadManagedKaspaWasmSync();
+const FAKE_SRC = String(new kaspa.PrivateKey("11".repeat(32)).toAddress("simnet").toString());
+const FAKE_DEST = String(new kaspa.PrivateKey("22".repeat(32)).toAddress("simnet").toString());
 
 type Ev = string;
 
@@ -30,12 +35,12 @@ function fakeRpc(o: FakeOpts, events: Ev[]) {
   let i = 0;
   const rpc: any = {
     submits: 0,
-    async submitTransaction(_tx: unknown) {
+    async submitTransaction(_tx: unknown, opts?: { expectedTxId?: string }) {
       rpc.submits++;
       events.push("submit");
       if (o.submit === "timeout") throw Object.assign(new Error("RPC request submitTransaction timed out after 10ms"), { code: "RPC_TIMEOUT" });
       // v2: a coherent node answers the id of the transaction it was given (the signer's, below)
-      return { transactionId: "signed-txid" };
+      return { transactionId: opts?.expectedTxId ?? "signed-txid" };
     }
   };
   if (!o.noDagMethod) {
@@ -64,15 +69,30 @@ function fakeSigner(events: Ev[]) {
       s.signs++;
       events.push("sign");
       s.lastArtifactNetwork = planArtifact.networkId;
-      return { txId: "signed-txid", signedTransaction: { payload: JSON.stringify({ fake: true }) } };
+      const tx = new kaspa.Transaction({
+        version: 0,
+        inputs: (planArtifact.inputs ?? []).map((inp: any) => ({
+          previousOutpoint: inp.outpoint,
+          signatureScript: "41" + "00".repeat(65),
+          sequence: 0n,
+          sigOpCount: 1,
+          utxo: { outpoint: inp.outpoint, amount: BigInt(inp.amountSompi), scriptPublicKey: kaspa.payToAddressScript(inp.address || FAKE_SRC), blockDaaScore: 1n, isCoinbase: false }
+        })),
+        outputs: [...(planArtifact.outputs ?? []), ...(planArtifact.change ? [planArtifact.change] : [])].map((o: any) => ({
+          value: BigInt(o.amountSompi),
+          scriptPublicKey: kaspa.payToAddressScript(o.address)
+        })),
+        lockTime: 0n, subnetworkId: "00".repeat(20), gas: 0n, payload: ""
+      });
+      return { txId: String(tx.id), signedTransaction: { format: "hex", payload: tx.serializeToSafeJSON() } };
     }
   };
   return s;
 }
 
 const FAKE_PLAN = {
-  inputs: [{ outpoint: { transactionId: "aa".repeat(32), index: 0 }, amountSompi: 10_000_000n }],
-  outputs: [{ address: "kaspasim:qfakedest", amountSompi: 1_000n }],
+  inputs: [{ outpoint: { transactionId: "aa".repeat(32), index: 0 }, address: FAKE_SRC, amountSompi: 10_000_000n }],
+  outputs: [{ address: FAKE_DEST, amountSompi: 1_000n }],
   change: undefined,
   estimatedMass: 1000n,
   estimatedFeeSompi: 2000n
@@ -99,10 +119,10 @@ function makeWallet(network: string | undefined, rpcOpts: FakeOpts, networkId?: 
     signer,
     coinbaseMaturity: 100n
   });
-  vi.spyOn(w, "receive").mockResolvedValue("kaspasim:qfakesource");
+  vi.spyOn(w, "receive").mockResolvedValue(FAKE_SRC);
   vi.spyOn(w.utxos, "list").mockResolvedValue([
-    { outpoint: { transactionId: "aa".repeat(32), index: 0 }, transactionId: "aa".repeat(32), outputIndex: 0, index: 0, amountSompi: 10_000_000n, scriptPublicKey: "00", address: "kaspasim:qfakesource", blockDaaScore: 1n, isCoinbase: false },
-    { outpoint: { transactionId: "bb".repeat(32), index: 0 }, transactionId: "bb".repeat(32), outputIndex: 0, index: 0, amountSompi: 20_000_000n, scriptPublicKey: "00", address: "kaspasim:qfakesource", blockDaaScore: 1n, isCoinbase: false }
+    { outpoint: { transactionId: "aa".repeat(32), index: 0 }, transactionId: "aa".repeat(32), outputIndex: 0, index: 0, amountSompi: 10_000_000n, scriptPublicKey: "00", address: FAKE_SRC, blockDaaScore: 1n, isCoinbase: false },
+    { outpoint: { transactionId: "bb".repeat(32), index: 0 }, transactionId: "bb".repeat(32), outputIndex: 0, index: 0, amountSompi: 20_000_000n, scriptPublicKey: "00", address: FAKE_SRC, blockDaaScore: 1n, isCoinbase: false }
   ] as any);
   vi.spyOn(w as any, "planUpstream").mockImplementation(async () => {
     events.push("plan");
@@ -115,7 +135,7 @@ function makeWallet(network: string | undefined, rpcOpts: FakeOpts, networkId?: 
   return { w, rpc, signer, events };
 }
 
-const send = (w: WalletToolkit) => w.send({ to: "kaspasim:qfakedest", amount: 1_000n, feeRate: 1n });
+const send = (w: WalletToolkit) => w.send({ to: FAKE_DEST, amount: 1_000n, feeRate: 1n });
 
 /** The safe outcome: the call is refused and neither the signer nor submitTransaction is reached. */
 async function expectRefusedNothingSent(ctx: ReturnType<typeof makeWallet>, run: () => Promise<unknown>) {

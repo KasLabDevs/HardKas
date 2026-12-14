@@ -119,10 +119,12 @@ export function isRpcResponseTooLargeError(error: unknown): boolean {
  * say which network it serves (UNKNOWN). Raised before any of the caller's requests reach that node; never retried
  * (another attempt asks the same node). `endpoint` carries no URL credentials.
  * MAINNET-PERIMETER-1: MAINNET_BROADCAST_DISABLED is the same kind of refusal, raised right before a broadcast when the
- * node (or the network it is used as) is of the mainnet type — the product policy (@hardkas/core mainnet-policy).
- * MAINNET TOTAL LOCKDOWN: MAINNET_CONNECTION_DISABLED too — raised before a client is even created when the caller uses
- * the node as a mainnet network, and right after the node's one identity answer when the node says it serves mainnet
- * (whatever the caller expected, or when it expected nothing). Never retried, never failed over as "not sent".
+ * node names mainnet and the caller does not use it as mainnet, and, while MAINNET_BROADCAST_ENABLED is off, whenever
+ * the node (or the network it is used as) is of the mainnet type — the product policy (@hardkas/core mainnet-policy).
+ * MAINNET POLICY: MAINNET_CONNECTION_DISABLED too, while MAINNET_CONNECTIONS_ENABLED is off (it is on in this build) —
+ * raised before a client is even created when the caller uses the node as a mainnet network, and right after the node's
+ * one identity answer when the node says it serves mainnet (whatever the caller expected, or when it expected nothing).
+ * Never retried, never failed over as "not sent".
  */
 export type NodeNetworkIdentityCode = "NODE_NETWORK_MISMATCH" | "NODE_NETWORK_UNKNOWN" | "MAINNET_BROADCAST_DISABLED" | "MAINNET_CONNECTION_DISABLED";
 
@@ -277,11 +279,31 @@ export class RpcProtocolError extends RpcError {
   }
 }
 
+import { isPrunedCursorError as coreIsPrunedCursorError } from "@hardkas/core";
+
 export class RpcNotFoundError extends RpcError {
   constructor(message: string = "Resource not found", code?: number | string) {
     super(message, code, undefined, false);
     this.name = "RpcNotFoundError";
   }
+}
+
+/**
+ * Shared classifier for negative "not found" RPC responses (such as getMempoolEntry on a pruned/mined tx).
+ * Transport/timeout/connection errors return false and must propagate rather than turning into absence (MB-11).
+ */
+export function isNotFoundRpcError(error: unknown): boolean {
+  if (error instanceof RpcNotFoundError) return true;
+  const code = String((error as any)?.code ?? "").toUpperCase();
+  const msg = String((error instanceof Error ? error.message : (error as any)?.message) ?? error ?? "").toLowerCase();
+  return code.includes("NOT_FOUND") || msg.includes("not found") || msg.includes("no_data") || msg.includes("entry not found") || msg.includes("does not exist") || msg.includes("no such");
+}
+
+/**
+ * MB-07 · shared classifier for kaspad 2.1.0 pruned/missing virtual-chain cursor errors.
+ */
+export function isPrunedCursorError(error: unknown): boolean {
+  return error instanceof RpcNotFoundError || coreIsPrunedCursorError(error);
 }
 
 export function normalizeRpcError(
@@ -315,7 +337,7 @@ export function normalizeRpcError(
      }
   }
 
-  if (msg.includes("not found") || code === -32601 || msg.includes("no such")) {
+  if (msg.includes("not found") || code === -32601 || msg.includes("no such") || msg.includes("does not exist") || msg.includes("entry not found")) {
     return new RpcNotFoundError(((error instanceof Error) ? error.message : String(error)), code);
   }
 

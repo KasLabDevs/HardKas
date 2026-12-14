@@ -11,9 +11,11 @@
  *    per input: the signer checks that every key controls its input);
  *  - SENDS through `sdk.tx.send` (synced node, one submission per txId, node identity, the records), then records the
  *    change index as used.
- * No second planner, no second signer, no raw submit. Mainnet is refused before any key is read or any connection is
- * opened. A plan or a send opens the wallet with its password first, so the change address and the keys come from the
- * authenticated wallet, never from an unverified file header.
+ * No second planner, no second signer, no raw submit. On mainnet a plan or a send is refused before any key is read or
+ * any connection is opened (the wallet's keys are HardKAS's own, which never sign there); a scan without the password
+ * reads the mainnet node while MAINNET_CONNECTIONS_ENABLED is on, as in this build. A plan or a send opens the wallet
+ * with its password first, so the change address and the keys come from the authenticated wallet, never from an
+ * unverified file header.
  * Limit of a UTXO scan: an address whose outputs were all spent has no UTXO and counts as unused for the gap; the
  * wallet's recorded indices extend the scan over every address it handed out, and a scan lists each of those as used
  * (zero balance when it holds nothing now).
@@ -21,6 +23,7 @@
 import {
   HardkasError,
   assertMainnetTransactionsDisabled,
+  assertNoHardkasKeyOnMainnet,
   declaredNetworkIdOf,
   getCoinbaseMaturity,
   isSimnetNetworkId,
@@ -46,7 +49,7 @@ import {
 import { TxPlanService, assertFeeWithinLimitInForce, covenantIdOf, feeLimitInForce, type UtxoProvider } from "@hardkas/tx-builder";
 import { createTxPlanArtifact, type SignedTxArtifact, type TxPlanArtifact } from "@hardkas/artifacts";
 import { assertSdkMayConnect } from "./mainnet-lockdown.js";
-import { recordAuthoredPlan } from "./plan-authorship.js";
+import { recordPlanAuthoredHere } from "./plan-authorship.js";
 import type { SendTxOptions } from "./tx.js";
 import type { Hardkas } from "./index.js";
 
@@ -279,7 +282,8 @@ export class HardkasHdWallets {
    */
   async scan(ref: string, options: { account?: number; gapLimit?: number; password?: string; passphrase?: string } = {}): Promise<HdWalletScan> {
     const described = this.manager.describe(ref);
-    // MAINNET TOTAL LOCKDOWN: a scan reads the node; refused before anything is opened or read
+    // MAINNET POLICY: a scan reads the node; refused before anything is opened or read while MAINNET_CONNECTIONS_ENABLED
+    // is off (on in this build; with a password, opening the wallet refuses mainnet)
     assertSdkMayConnect(this.sdk, "hd wallet scan", described.network);
     this.assertWorld(described);
     const account = options.account ?? 0;
@@ -417,8 +421,8 @@ export class HardkasHdWallets {
         ...(result.plannerAuthorityDetail ? { plannerAuthorityDetail: result.plannerAuthorityDetail } : {})
       } as any
     }) as unknown as TxPlanArtifact;
-    // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: this user made this plan (tx.sign reads the record)
-    recordAuthoredPlan(plan);
+    // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: this user made this plan (tx.sign reads the record); the SDK's own record
+    recordPlanAuthoredHere(plan);
 
     const inputs: HdWalletPlannedInput[] = (plan.inputs as any[]).map((input, i) => {
       const where = byAddress.get(String(input.address));
@@ -447,8 +451,14 @@ export class HardkasHdWallets {
 
   private async openForSpend(ref: string, options: HdWalletPaymentOptions, operation: "plan" | "send"): Promise<OpenedHdWallet> {
     const described = this.manager.describe(ref);
-    // MAINNET TOTAL LOCKDOWN: before the password is used, a key derived or the node asked
+    // MAINNET POLICY: refused before the password is used, a key derived or the node asked — a send by the permanent
+    // own-key ban here, a plan by the same ban when the wallet is opened below (assertMainnetTransactionsDisabled and
+    // assertSdkMayConnect return at once in this build)
     if (operation === "send") {
+      assertNoHardkasKeyOnMainnet(
+        [described.network, this.sdk.network, declaredNetworkIdOf(this.sdk.config.config, this.sdk.network)],
+        "hd wallet send"
+      );
       assertMainnetTransactionsDisabled(
         "broadcast",
         [described.network, this.sdk.network, declaredNetworkIdOf(this.sdk.config.config, this.sdk.network)],
@@ -493,7 +503,7 @@ export class HardkasHdWallets {
       }
       // FORENSIC 2026-11-27 · TX-01: the change goes to the wallet's own change address, derived here, never read from the plan
       const signed = (await this.sdk.tx.sign(planned.plan, { authorizers, expectedChangeAddress: planned.change.address })) as SignedTxArtifact;
-      const sent = await this.sdk.tx.send(signed, options.send ?? {});
+      const sent = await this.sdk.tx.send(signed, { resolveOnFailure: true, ...(options.send ?? {}) });
       if (sent?.submitted === true || sent?.alreadySubmitted === true) {
         const account = options.account ?? 0;
         if (planned.change.amountSompi > 0n) {

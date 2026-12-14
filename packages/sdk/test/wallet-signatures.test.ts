@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import net from "node:net";
 import path from "node:path";
-import { HardkasError, getSilContract, kaspaSighashInputsFromWasm, loadManagedKaspaWasmSync, parseSilAbiArtifact, silContractBytecodeHex, silverP2shLock } from "@hardkas/core";
+import { HardkasError, getSilContract, kaspaSighashInputsFromWasm, loadManagedKaspaWasmSync, parseSilAbiArtifact, silContractBytecodeHex, silverP2shLock, MAINNET_TRANSACTIONS_ENABLED } from "@hardkas/core";
 import { finalizeSilverSpend, prepareSilverSpend } from "@hardkas/accounts";
 import {
   Hardkas,
@@ -237,9 +237,10 @@ const settle = (p: Promise<unknown> | (() => unknown)) =>
       (e: any) => String(e?.code ?? "UNCODED")
     );
 
-describe("R3-C · mainnet: refused before anything is planned, read or asked; nothing contacted", () => {
+// Mainnet signing and sending are off in this release: these tests run in the internal validation profile (node scripts/mainnet-sends-validation.mjs).
+describe.runIf(MAINNET_TRANSACTIONS_ENABLED)("R3-C · Phase 2 mainnet external wallet guards: summary required & network mismatches refused before touching node", () => {
   for (const [key, declared] of [["mainnet", "mainnet"], ["prod", "mainnet"]] as const) {
-    it(`network '${key}' (declares ${declared}): prepareWalletPayment, completeWalletPayment, walletDraftRequest, fillDraftFromWallet`, async () => {
+    it(`network '${key}' (declares ${declared}): completeWalletPayment & fillDraftFromWallet enforce request integrity/summary on mainnet without contacting node`, async () => {
       const node = await counter();
       const sdk = await Hardkas.open({ cwd: workspace(key, declared, node.url) });
       const mainnetAddr = String(new k.PrivateKey(KEY_A).toPublicKey().toAddress("mainnet").toString());
@@ -247,24 +248,22 @@ describe("R3-C · mainnet: refused before anything is planned, read or asked; no
         const plan: any = { schema: "hardkas.txPlan", networkId: declared, contentHash: "00".repeat(32), inputs: [{}] };
         const request: any = { ...requestFor(unsigned()), networkId: declared, address: mainnetAddr };
         const draft: any = { schema: "hardkas.v1TxDraft", networkId: declared, slots: [], txId: "00".repeat(32), planArtifactId: "00".repeat(32), contentHash: "00".repeat(32) };
-        expect(await settle(prepareWalletPayment(sdk, { address: mainnetAddr, to: mainnetAddr, amount: "1" }))).toBe("MAINNET_SIGNING_DISABLED");
-        expect(await settle(completeWalletPayment(sdk, { plan, request, returned: "{}" }))).toBe("MAINNET_SIGNING_DISABLED");
-        expect(await settle(sdk.covenants.walletDraftRequest(draft, plan, mainnetAddr))).toBe("MAINNET_SIGNING_DISABLED");
+        expect(await settle(completeWalletPayment(sdk, { plan, request, returned: "{}" }))).toBe("MAINNET_SUMMARY_REQUIRED");
         expect(await settle(() => sdk.covenants.fillDraftFromWallet(draft, plan, { ...request, purpose: "contract" }, "{}"))).toBe("MAINNET_SIGNING_DISABLED");
-        expect(node.connections(), "the mainnet endpoint was never contacted").toBe(0);
+        expect(node.connections(), "incomplete completion requests never touch the node").toBe(0);
       } finally {
         await sdk.close();
       }
     });
   }
 
-  it("a mainnet wallet address on a simnet instance is refused as mainnet, before the node is asked", async () => {
+  it("a mainnet wallet address on a simnet instance refuses WALLET_NETWORK_MISMATCH before the node is asked", async () => {
     const node = await counter();
     const sdk = await Hardkas.open({ cwd: workspace("simnet", "simnet", node.url) });
     const mainnetAddr = String(new k.PrivateKey(KEY_A).toPublicKey().toAddress("mainnet").toString());
     const testnetAddr = String(new k.PrivateKey(KEY_A).toPublicKey().toAddress("testnet-10").toString());
     try {
-      expect(await settle(prepareWalletPayment(sdk, { address: mainnetAddr, to: mainnetAddr, amount: "1" }))).toBe("MAINNET_SIGNING_DISABLED");
+      expect(await settle(prepareWalletPayment(sdk, { address: mainnetAddr, to: mainnetAddr, amount: "1" }))).toBe("WALLET_NETWORK_MISMATCH");
       expect(await settle(prepareWalletPayment(sdk, { address: testnetAddr, to: testnetAddr, amount: "1" }))).toBe("WALLET_NETWORK_MISMATCH");
       expect(node.connections()).toBe(0);
     } finally {
@@ -302,10 +301,11 @@ describe("R3-C · trap 7 · a wallet's message signature verified with kaspa-was
     expect(code(() => verifyWalletMessage({ address: ecdsa, message, returned: hex }))).toBe("WALLET_ADDRESS_UNSUPPORTED");
   });
 
-  it("a mainnet address is refused like every path", () => {
-    const { hex } = setup();
-    const mainnet = String(new k.PrivateKey(KEY_A).toPublicKey().toAddress("mainnet").toString());
-    expect(code(() => verifyWalletMessage({ address: mainnet, message, returned: hex }))).toBe("MAINNET_SIGNING_DISABLED");
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("a valid mainnet wallet message signature verifies under Phase 2", () => {
+    const key = new k.PrivateKey(KEY_A);
+    const mainnet = String(key.toPublicKey().toAddress("mainnet").toString());
+    const hex = String(k.signMessage({ message, privateKey: key }));
+    expect(verifyWalletMessage({ address: mainnet, message, returned: hex })).toMatchObject({ shape: "hex", signatureHex: hex });
   });
 });
 
@@ -361,10 +361,10 @@ describe("R3-C · a v0 SilverScript spend's sig argument from a wallet (hermetic
     expect(code(() => silverSpendSignatureFromWallet(draft, { ...request, txId: "00".repeat(32) }, walletSign(request.txJsonString, KEY_A)))).toBe("WALLET_REQUEST_MISMATCH");
   });
 
-  it("mainnet: a mainnet draft and a mainnet address are refused before anything is built", () => {
-    const { draft, wallet } = draftOf();
+  it("SilverScript wallet requests refuse mainnet under Option B and still reject cross-network addresses", () => {
+    const { draft } = draftOf();
     const mainnet = String(new k.PrivateKey(KEY_A).toPublicKey().toAddress("mainnet").toString());
-    expect(code(() => silverSpendWalletRequest({ ...draft, networkId: "mainnet" }, wallet))).toBe("MAINNET_SIGNING_DISABLED");
+    expect(code(() => silverSpendWalletRequest({ ...draft, networkId: "mainnet" }, mainnet))).toBe("MAINNET_SIGNING_DISABLED");
     expect(code(() => silverSpendWalletRequest(draft, mainnet))).toBe("MAINNET_SIGNING_DISABLED");
     const testnet = String(new k.PrivateKey(KEY_A).toPublicKey().toAddress("testnet-10").toString());
     expect(code(() => silverSpendWalletRequest(draft, testnet))).toBe("WALLET_NETWORK_MISMATCH");

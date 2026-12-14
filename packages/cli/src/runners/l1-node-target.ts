@@ -25,8 +25,8 @@ const norm = (u: string) => u.trim().replace(/\/+$/, "").replace("://localhost:"
 export async function resolveL1NodeTarget(network: string, url: string | undefined): Promise<L1NodeTarget> {
   const { loadHardkasConfig, resolveNodeEndpoint, isPublicKaspaNetwork } = await import("@hardkas/config");
   const { nodeRpcUrl, isMainnetNetworkId, declaredNetworkIdOf, MAINNET_CONNECTION_DISABLED, mainnetConnectionDisabledMessage } = await import("@hardkas/core");
-  // INT9-A: never mainnet, whatever the caller checked (defence in depth: nothing is loaded or contacted). MAINNET TOTAL
-  // LOCKDOWN: the command never gets as far as signing — its first step is the node, so the refusal is the connection
+  // INT9-A: never mainnet, whatever the caller checked (defence in depth: nothing is loaded or contacted). MAINNET
+  // POLICY: the command never gets as far as signing — its first step is the node, so the refusal is the connection
   // one (MAINNET_CONNECTION_DISABLED; it was MAINNET_TRANSACTIONS_DISABLED), for the name asked and what it declares
   const mainnetRefusal = () =>
     new HardkasCliError(MAINNET_CONNECTION_DISABLED, mainnetConnectionDisabledMessage(`the node of ${network}; nothing was loaded, signed or sent`), {

@@ -25,6 +25,8 @@
     "test:simnet": "vitest run --config vitest.simnet.config.ts",
     "test:silverc": "vitest run --config vitest.silverc.config.ts",
     "test:silver-runner": "vitest run --config vitest.silver-runner.config.ts",
+    "test:perf": "vitest run --config vitest.perf.config.ts",
+    "test:mainnet-sends": "node scripts/mainnet-sends-validation.mjs",
     "test:localnet": "vitest run --config vitest.localnet.config.ts",
     "test:e2e:docker": "vitest run --config vitest.e2e.config.ts --no-file-parallelism",
     "test:workflows": "vitest run packages/cli/test/workflow-corpus.test.ts",
@@ -112,7 +114,7 @@
     "vitest": "^2.1.9",
     "ws": "^8.18.0"
   },
-  "version": "1.0.1",
+  "version": "1.0.2",
   "dependencies": {},
   "pnpm": {
     "overrides": {

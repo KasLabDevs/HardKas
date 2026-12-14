@@ -940,8 +940,9 @@ in site/ (the build copies .pdf files) and remove these comment markers to bring
 <div class="warning">
 <strong>Scope (<span class="version-string">1.0.0</span>).</strong> HardKAS is developer
                 infrastructure, not production custody software. It confines artifact IDs and
-                store paths to the workspace, refuses mainnet signing and broadcast, and verifies
-                artifact lineage strictly.
+                store paths to the workspace and verifies artifact lineage strictly. HardKAS 1.0.2
+                reads mainnet only (experimental): it signs and sends nothing there. 1.0.1 and
+                earlier refuse mainnet reads, signatures and broadcasts.
               </div>
 </div>
 </div>
@@ -1067,7 +1068,7 @@ Account kind = synthetic · target mode = rpc<br/>
 <tr><td>🟢 <strong>REAL_NODE_EVIDENCE</strong></td><td>Proven end to end against a real rusty-kaspa node (local simnet), with recorded evidence.</td></tr>
 <tr><td>🟡 <strong>PARTIAL</strong></td><td>Works for some cases; the limits are stated next to it.</td></tr>
 <tr><td>🟡 <strong>EXPERIMENTAL</strong></td><td>Available, but the command or API may change.</td></tr>
-<tr><td>🔴 <strong>BLOCKED_BY_POLICY</strong></td><td>Not claimed: testnet readiness (Testnet-10 use is an explicit, experimental opt-in with test funds) and mainnet (locked down).</td></tr>
+<tr><td>🔴 <strong>BLOCKED_BY_POLICY</strong></td><td>Not claimed: testnet readiness (Testnet-10 use is an explicit, experimental opt-in with test funds) and mainnet readiness (HardKAS 1.0.2 reads mainnet only, experimentally, and signs and sends nothing there; 1.0.1 and earlier refuse mainnet).</td></tr>
 <tr><td>⚪ <strong>NOT_CLAIMED</strong></td><td>Explicitly not supported or guaranteed by HardKAS.</td></tr>
 </tbody>
 </table>
@@ -1215,7 +1216,7 @@ Account kind = synthetic · target mode = rpc<br/>
 <tr><td>MCP server</td><td>Lets an AI agent compile, deploy and query the project through the IDE. It never sees private keys.</td></tr>
 </tbody>
 </table>
-<div class="note"><strong>What it needs.</strong> Node.js 24.22.1 with npm (the IDE runs the <code>hardkas</code> CLI), and Docker Desktop for the local node. The simulator needs neither Docker nor a node. Mainnet is blocked by HardKAS policy, so the IDE works with the simulator, the local simnet node and testnet-10. The installer is not code-signed yet, so Windows SmartScreen may ask you to confirm.</div>
+<div class="note"><strong>What it needs.</strong> Node.js 24.22.1 with npm (the IDE runs the <code>hardkas</code> CLI), and Docker Desktop for the local node. The simulator needs neither Docker nor a node. HardKAS 1.0.1 and earlier refuse mainnet, and 1.0.2 only reads it (it signs and sends nothing there), so the IDE works with the simulator, the local simnet node and testnet-10. The installer is not code-signed yet, so Windows SmartScreen may ask you to confirm.</div>
 </section>
 <section id="examples">
 <h2>Examples &amp; Builder Labs</h2>
@@ -1349,7 +1350,7 @@ Replay Verification:
 <div class="grid cols-2">
 <div class="box">
 <h3>Policy Gates</h3>
-<p>HardKAS makes no connection to mainnet in this release (reads included, even to an endpoint you declare) and refuses to sign and to broadcast mainnet transactions; the release claims mark testnet and mainnet readiness as <code>BLOCKED_BY_POLICY</code>.</p>
+<p>HardKAS 1.0.2 reads mainnet only (experimental): it reads a node you name, and signs nothing, asks no wallet to sign and sends nothing there; no flag, option or configuration changes that. 1.0.1 and earlier make no connection to mainnet (reads included, even to an endpoint you declare). The <a href="/docs/concepts/security-model/#mainnet">security model</a> says what it does and what it refuses. The release claims mark testnet and mainnet readiness as <code>BLOCKED_BY_POLICY</code>.</p>
 </div>
 <div class="box">
 <h3>Infrastructure, not Custody</h3>
@@ -1689,7 +1690,7 @@ hardkas chaos replay --run-seed 42">
 </table>
 </div>
 <div class="command">
-<code>hardkas rpc doctor --endpoints &lt;url&gt; &lt;url&gt;</code><span>Diagnose one or more endpoints: TCP reach, wRPC connection, server and DAG info. It exits 1 when any endpoint is not ready (<code>RPC_DOCTOR_NOT_READY</code>); a mainnet endpoint is refused.</span>
+<code>hardkas rpc doctor --endpoints &lt;url&gt; &lt;url&gt;</code><span>Diagnose one or more endpoints: TCP reach, wRPC connection, server and DAG info. It exits 1 when any endpoint is not ready (<code>RPC_DOCTOR_NOT_READY</code>); an L2 mainnet endpoint (chain id 1 or 38833, or one the config declares as an L2 mainnet) is refused, and 1.0.1 and earlier refuse a Kaspa mainnet endpoint too.</span>
 <table class="flags">
 <tr>
 <td><code>--endpoints &lt;urls...&gt;</code></td>
@@ -1968,7 +1969,7 @@ hardkas chaos replay --run-seed 42">
 </tr>
 <tr>
 <td><code>--network &lt;name&gt;</code></td>
-<td><code>simulated</code> or <code>local</code> read the simulator; simnet, devnet or testnet-10 ask a node on 127.0.0.1 (default: the workspace's default target); mainnet is never contacted (<code>MAINNET_CONNECTION_DISABLED</code>)</td>
+<td><code>simulated</code> or <code>local</code> read the simulator; simnet, devnet or testnet-10 ask a node on 127.0.0.1 (default: the workspace's default target); 1.0.1 and earlier never contact mainnet (<code>MAINNET_CONNECTION_DISABLED</code>)</td>
 </tr>
 <tr>
 <td><code>--url &lt;url&gt;</code></td>
@@ -2231,7 +2232,7 @@ hardkas chaos replay --run-seed 42">
 </table>
 </div>
 <div class="command">
-<code>hardkas tx send &lt;signedPath&gt;</code><span>Send a signed artifact: simulated in the simulator, broadcast to its recorded network otherwise. Mainnet broadcast is always blocked. With <code>--wait</code>, it then waits for CONFIRMED on the same node, as <code>tx wait</code> does.</span>
+<code>hardkas tx send &lt;signedPath&gt;</code><span>Send a signed artifact: simulated in the simulator, broadcast to its recorded network otherwise. Every mainnet broadcast is refused (<code>MAINNET_BROADCAST_DISABLED</code>): HardKAS 1.0.2 reads mainnet only. With <code>--wait</code>, it then waits for CONFIRMED on the same node, as <code>tx wait</code> does.</span>
 <table class="flags">
 <tr>
 <td><code>&lt;signedPath&gt;</code></td>

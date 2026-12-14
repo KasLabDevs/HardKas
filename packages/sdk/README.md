@@ -39,14 +39,31 @@ const { receipt } = await sdk.tx.simulate(signed);
 
 For a real RPC-backed node, create the SDK with an explicit network/provider configuration and treat the send step as network-state dependent.
 
-### Mainnet is locked down (breaking)
+### Mainnet (experimental, read-only)
 
-The SDK makes **no connection to mainnet**, reads included, even to an endpoint the workspace declares (MAINNET TOTAL LOCKDOWN, owner decision 2026-11-09; it revokes the former "reading and planning on mainnet stay allowed"). `Hardkas.open` on a mainnet network (any spelling, or an alias whose config entry declares one; `policy.allowPublic` is still needed to open it) gives an **offline** instance: its `rpc` never connects and refuses every request with `MAINNET_CONNECTION_DISABLED`, and so do `tx.plan`, `tx.observe` / the waits, `accounts.getBalance`, `fees.estimate`, `observe.address`, `node.fundDevWallets` / `waitForSettlement` and `wallet.open`, before anything is read. `tx.sign` is `MAINNET_SIGNING_DISABLED` (no signer is asked, offline signing included) and `tx.send` `MAINNET_BROADCAST_DISABLED`, both before any connection or record. What needs no node keeps working (local records, `artifacts.verify` of a mainnet record offline). The raw clients of `@hardkas/kaspa-rpc` apply the same rule: a client used as a mainnet network never connects, and every connection asks the node its network once (`getServerInfo`) before anything else, closing it when the node answers mainnet. No option, flag, environment variable or configuration (`allowPublic`, `experimental`, `allowMainnet`, `HARDKAS_*`) changes this.
+1.0.1 and earlier refuse mainnet. In 1.0.2, `Hardkas.open` on a mainnet network (any spelling, or an alias whose config entry declares one) needs `policy.allowPublic` (or `network.allowPublic` in the config) and a node endpoint you name: `rpcUrl`, or the one the config declares, over `wss://` for a node on another machine. Reads, plans and observations then work against that node.
+
+HardKAS 1.0.2 signs nothing, asks no wallet to sign and sends nothing on mainnet, on any route (no wallet is asked and no transaction is handed to a node): `tx.sign`, a wallet connection, `prepareWalletPayment` and message signatures are `MAINNET_SIGNING_DISABLED`; `tx.send`, the mobile client's `submitTransaction` and `WalletToolkit` are `MAINNET_BROADCAST_DISABLED`. The RPC clients never submit to mainnet (`sdk.rpc`, a `hardkas run` script's client, the exported clients: `MAINNET_DIRECT_SUBMIT_REFUSED`). No flag, option, environment variable or configuration turns signing or sending on. Also refused, whatever the mainnet switches say:
+
+- signing with a HardKAS key: `tx.sign` with an account of the workspace is `MAINNET_SIGNING_DISABLED`, offline signing included, and an input that spends from a key HardKAS manages for the workspace is refused by key (`MAINNET_HARDKAS_KEY_REFUSED`).
+- `recordAuthoredPlan` of a mainnet plan (`MAINNET_PLAN_AUTHORSHIP_REFUSED`), an unplanned send (`allowUnplannedSignedTransaction`: `MAINNET_UNPLANNED_SEND_REFUSED`), covenants, KCC-20, escrow, ZK, version-1 transactions and `WalletToolkit` spends.
 
 ```typescript
-const sdk = await Hardkas.open({ network: "mainnet", policy: { allowPublic: true } });
-await sdk.rpc.getBlockDagInfo(); // throws MAINNET_CONNECTION_DISABLED — nothing was contacted
+import { Hardkas } from "@hardkas/sdk";
+import type { SignedTxArtifact } from "@hardkas/artifacts";
+
+// a signed artifact that names mainnet
+declare const signed: SignedTxArtifact;
+
+const sdk = await Hardkas.open({ network: "mainnet", policy: { allowPublic: true }, rpcUrl: "wss://<your mainnet node>" });
+try {
+  await sdk.tx.send(signed, { confirm: "terminal" });
+} catch (e: any) {
+  // HardKAS 1.0.2 sends nothing on mainnet: e.code is "MAINNET_BROADCAST_DISABLED", and nothing was sent or recorded
+}
 ```
+
+The code of the mainnet send is in the release, switched off; it is tested only in an internal validation profile that is not published. When it is on, an external wallet signs (`prepareWalletPayment` / `completeWalletPayment` in the browser, whose request must carry a summary: `MAINNET_SUMMARY_REQUIRED`), a plan this user did not make on this computer with `tx.plan` is refused (`MAINNET_FOREIGN_PLAN_REFUSED`; `allowForeignPlan` does not apply on mainnet), and the only route that sends is `tx.send(signed, { confirm: "terminal" })`: without `confirm: "terminal"`, or in a process whose stdin is not a terminal, it is `MAINNET_CONFIRMATION_REQUIRED`; with it, it runs the preflight (`preflight: false` is `MAINNET_PREFLIGHT_REQUIRED`) and asks the person at this computer's console to confirm that exact transaction by typing the code it shows. `mainnetConfirmation` was removed (`SEND_OPTION_INVALID`). That question is meant for a person; it does not prove that one typed the code, and none of these rules is a boundary against code running in the same process ([security model](https://github.com/KasLabDevs/HardKas/blob/main/docs/concepts/security-model.md#mainnet)). HardKAS's tests reach mainnet only through local stand-in nodes.
 
 ### Sending to a real node: the node must say it is synced
 
@@ -65,7 +82,7 @@ try {
 await sdk.tx.send(signed, { allowUnsyncedNode: true });
 ```
 
-`allowUnsyncedNode` must be `true` or `false` (`SEND_OPTION_INVALID`), is refused on every network other than simnet and devnet (`SEND_UNSYNCED_NODE_NOT_ALLOWED`), and is never implied by another option. Mainnet broadcast stays disabled whatever it says. Being synced says nothing about a transaction: mempool, acceptance and confirmation are read with `sdk.tx.observe` / `sdk.tx.status`.
+`allowUnsyncedNode` must be `true` or `false` (`SEND_OPTION_INVALID`), is refused on every network other than simnet and devnet (`SEND_UNSYNCED_NODE_NOT_ALLOWED`), and is never implied by another option. Being synced says nothing about a transaction: mempool, acceptance and confirmation are read with `sdk.tx.observe` / `sdk.tx.status`.
 
 A plan can hold an absolute lock time (`lockTime: { daaScore } | { timestampMs }`; `tx.send` refuses to broadcast before the node passes it, `LOCK_TIME_NOT_REACHED`) and can spend from an ECDSA account. The simulator and consolidations keep lock time 0 (`LOCK_TIME_NOT_SUPPORTED`), and v1 transactions stay Schnorr-only (`ECDSA_SPEND_NOT_SUPPORTED`). See `docs/status/limitations.md`.
 
@@ -130,7 +147,7 @@ The SDK should be used from Node.js. Browser applications should not import `@ha
     is never built for a proof-only lock of a program whose receipts are published
     (`PUBLIC_R0_TEST_VECTORS`, matched on the image id); a proof-and-output-bound lock of such a
     program is built, with the warning `ZK_PUBLIC_PROGRAM_PAYOUT_TRIGGERABLE`. Mainnet (any spelling, or a bound payout or change address
-    of mainnet) throws `MAINNET_SIGNING_DISABLED` while mainnet is locked down: no lock is built.
+    of mainnet) throws `MAINNET_SIGNING_DISABLED`: ZK stays off mainnet, and no lock is built.
   - `IMAGE_ID_AND_OUTPUTS` (`bindingPolicy: { mode: "proof-and-output-bound", payout, change?,
     maxFeeSompi? }`): the redeem script also checks the output count and the payout/change script
     public key and amount by introspection, exactly one input, and an input of at most the bound

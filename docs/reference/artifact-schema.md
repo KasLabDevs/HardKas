@@ -10,7 +10,7 @@ Every artifact shares a common header:
 {
   "schema": HardkasSchemas.TxPlan,
   "schemaVersion": HardkasSchemas.ArtifactV1,
-  "hardkasVersion": "1.0.1",
+  "hardkasVersion": "1.0.2",
   "hashVersion": 5,
   "createdAt": "2026-06-06T12:00:00Z"
 }
@@ -40,7 +40,7 @@ Every artifact shares a common header:
 
 Rules:
 
-- **Mainnet is offline only.** `artifact verify` never contacts a mainnet node, whatever `--url` says: the network levels are `NOT_CHECKED` (`MAINNET_NETWORK_CHECK_BLOCKED`).
+- **Mainnet needs a node you name.** For a mainnet artifact (experimental, read-only in 1.0.2) the network levels read a mainnet node from `--url` or the workspace config (`wss://` for a node on another machine); with none they are `NOT_CHECKED` (`NETWORK_ENDPOINT_REQUIRED`). 1.0.1 and earlier verify mainnet artifacts offline only (`MAINNET_NETWORK_CHECK_BLOCKED`).
 - **Mempool is not confirmation** (`MEMPOOL_IS_NOT_CONFIRMATION`). A node that does not say it is synced never confirms (`NODE_NOT_SYNCED`).
 - **A simulated artifact exists on no network.** Its only node evidence is the simulator's own; the network levels are `NOT_CHECKED` (`SIMULATED_ARTIFACT`). The HardKAS simulator answering at a URL is never a node.
 - **One network is never read as another.** `--network` must be the artifact's own (`ARTIFACT_NETWORK_MISMATCH`), and the node must report it. An address prefix proves no network: every testnet shares `kaspatest`.

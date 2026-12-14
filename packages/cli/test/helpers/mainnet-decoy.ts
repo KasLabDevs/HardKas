@@ -88,6 +88,44 @@ export async function startDecoy(network: string, evmChainId = 38833): Promise<D
           return ok({ entries: [] });
         case "getMempoolEntries":
           return ok({ mempoolEntries: [] });
+        case "getBlock": {
+          const reqHash = String(params?.hash ?? hash(1));
+          const isPruning = reqHash === hash(2);
+          return ok({
+            block: {
+              header: {
+                hash: reqHash,
+                version: 1,
+                parentsByLevel: isPruning ? [] : [[hash(2)]],
+                hashMerkleRoot: hash(0),
+                acceptedIdMerkleRoot: hash(0),
+                utxoCommitment: hash(0),
+                timestamp: Date.now(),
+                bits: 1,
+                nonce: 0,
+                daaScore: isPruning ? 599_999_000 : 600_000_000,
+                blueWork: "0",
+                blueScore: isPruning ? 589_999_000 : 590_000_000,
+                pruningPoint: hash(2)
+              },
+              transactions: [],
+              verboseData: {
+                hash: reqHash,
+                difficulty: 1,
+                selectedParentHash: isPruning ? hash(0) : hash(2),
+                transactionIds: [],
+                isHeaderOnly: true,
+                blueScore: isPruning ? 589_999_000 : 590_000_000,
+                childrenHashes: [],
+                mergeSetBluesHashes: [],
+                mergeSetRedsHashes: [],
+                isChainBlock: true
+              }
+            }
+          });
+        }
+        case "getVirtualChainFromBlockV2":
+          return ok({ addedChainBlockHashes: [], removedChainBlockHashes: [], chainBlockAcceptedTransactions: [] });
         default:
           return err(`decoy does not implement ${method}`);
       }

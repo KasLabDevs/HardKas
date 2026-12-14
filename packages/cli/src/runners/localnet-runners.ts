@@ -5,7 +5,7 @@ import { JsonWrpcKaspaClient } from "@hardkas/kaspa-rpc";
 import { forkFromNetwork, saveLocalnetState } from "@hardkas/localnet";
 import { resolve } from "node:path";
 import fs from "node:fs/promises";
-import { withLock, sha256hex, getCoinbaseMaturity, CPUMINER_REFERENCE_IMAGE, CANONICAL_LOCALNET, nodeRpcUrl } from "@hardkas/core";
+import { withLock, sha256hex, getCoinbaseMaturity, CPUMINER_REFERENCE_IMAGE, CANONICAL_LOCALNET, nodeRpcUrl, managedNodeImage } from "@hardkas/core";
 import { DockerKaspadRunner, verifyNodeIdentity, requireNodeIdentity, DOCKER_PROBE_TIMEOUT_MS } from "@hardkas/node-runner";
 import { resolveHardkasAccountAddress, listHardkasAccounts } from "@hardkas/accounts";
 import { execa } from "execa";
@@ -140,7 +140,9 @@ export async function runLocalnetStart(opts: LocalnetStartOptions): Promise<void
 
   const runner = new DockerKaspadRunner({
     cwd: opts.workspaceRoot || process.cwd(),
-    image: TOCCATA_IMAGE,
+    // A custom node (HARDKAS_KASPAD_IMAGE) is left to the runner, which refuses an image not pinned by digest and
+    // proves it as custom; otherwise the official reference image.
+    ...(managedNodeImage(process.env).custom ? {} : { image: TOCCATA_IMAGE }),
     containerName: TOCCATA_NODE_CONTAINER,
     network: "simnet",
     allowFloatingImage: false
@@ -272,7 +274,7 @@ export async function runLocalnetStatus(opts: LocalnetStatusOptions): Promise<vo
   UI.info(`Miner: ${miner.running ? "TOCCATA_MINER_RUNNING" : "TOCCATA_MINER_STOPPED"}`);
   // CA-TX-04: the digest shown is the one observed on the container (absent when none was), not the expected one
   const observedDigest = identity.observedImageDigest ? `${identity.observedImageDigest.slice(0, 19)}…` : "no container observed";
-  UI.info(`Identity: ${identity.verified ? "VERIFIED" : "UNVERIFIED"} ${identity.kind} (${TOCCATA_NODE_CONTAINER}, observed ${observedDigest})`);
+  UI.info(`Identity: ${identity.verified ? "VERIFIED" : "UNVERIFIED"} ${identity.kind}${identity.custom ? " CUSTOM BUILD (not the official release)" : ""} (${TOCCATA_NODE_CONTAINER}, observed ${observedDigest})`);
   for (const problem of identity.problems) UI.info(`  - ${problem}`);
   if (node.serverVersion) UI.info(`Version: ${node.serverVersion}`);
   if (node.virtualDaaScore) UI.info(`DAA: ${node.virtualDaaScore}`);
@@ -683,10 +685,9 @@ export async function runLocalnetFork(opts: {
   UI.header(`HardKAS Localnet Fork`);
 
   const { config } = await loadHardkasConfig();
-  // MAINNET TOTAL LOCKDOWN (lockdown oracle D2b): mainnet first — every spelling and an alias that declares one — before the
-  // name is resolved as a HardKAS network ("Unknown HardKAS network")
-  const { refuseMainnetConnection } = await import("../mainnet-guard.js");
-  refuseMainnetConnection(config as any, [opts.network], "localnet fork");
+  // MB-01: spawning a local fork node on mainnet is permanently forbidden
+  const { refuseMainnetNodeManagement } = await import("../mainnet-guard.js");
+  refuseMainnetNodeManagement(config as any, [opts.network], "localnet fork");
   const { target } = resolveExecutionTarget({ config, network: opts.network });
 
   if (target.kind === "simulated") {

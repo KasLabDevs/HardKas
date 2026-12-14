@@ -17,6 +17,12 @@ export interface TxSendRunnerInput {
   preflight?: boolean;
   /** HK-11 · send a signed transaction that names no plan (SDK `allowUnplannedSignedTransaction`). */
   allowUnplanned?: boolean;
+  /**
+   * MAINNET-ONE-DOOR-1 · a mainnet send asks the person at this computer's console (SDK `confirm: "terminal"`): the SDK
+   * asks after its checks, for that exact transaction, and sends it through the one door. Without it a mainnet send is
+   * refused (MAINNET_CONFIRMATION_REQUIRED). It does not confirm anything by itself.
+   */
+  confirm?: "terminal";
 }
 
 export interface TxSendRunnerResult {
@@ -49,9 +55,10 @@ export interface TxSendRunnerResult {
 export async function runTxSend(input: TxSendRunnerInput): Promise<TxSendRunnerResult> {
   const { targetName, signedArtifact, network, config, url } = input;
 
-  // MAINNET TOTAL LOCKDOWN (lockdown oracle D2): the broadcast refusal first, for every caller of this runner — before the
-  // artifact's target is resolved, a --network compared (EXECUTION_NETWORK_MISMATCH) or the SDK opened
-  // (PUBLIC_NETWORK_BLOCKED)
+  // MAINNET POLICY (lockdown oracle D2): while MAINNET_BROADCAST_ENABLED is off, the broadcast refusal first, for every
+  // caller of this runner — before the artifact's target is resolved, a --network compared (EXECUTION_NETWORK_MISMATCH) or
+  // the SDK opened (PUBLIC_NETWORK_BLOCKED). The switch is off in this release, so this refuses; with it on, a mainnet send goes on to the
+  // SDK's send in its terminal mode (`confirm: "terminal"`), which checks the plan that authorized the transaction and asks
   {
     const { refuseMainnetBroadcast, targetNetworkOf } = await import("../mainnet-guard.js");
     const claimed = signedArtifact as { networkId?: unknown; execution?: { network?: unknown } };
@@ -178,9 +185,13 @@ export async function runTxSend(input: TxSendRunnerInput): Promise<TxSendRunnerR
     try {
       const { receipt, receiptPath, alreadySubmitted, derived, nodeCheck } = await sdk.tx.send(
       signedArtifact,
-      input.preflight || input.allowUnplanned
-        ? { url: rpcUrl, ...(input.preflight ? { preflight: true } : {}), ...(input.allowUnplanned ? { allowUnplannedSignedTransaction: true } : {}) }
-        : rpcUrl
+      {
+        url: rpcUrl,
+        resolveOnFailure: true,
+        ...(input.preflight ? { preflight: true } : {}),
+        ...(input.allowUnplanned ? { allowUnplannedSignedTransaction: true } : {}),
+        ...(input.confirm === "terminal" ? { confirm: "terminal" as const } : {})
+      }
     );
 
       // R-iii part 1 / IC-2′.8: the outcome comes from the submission's

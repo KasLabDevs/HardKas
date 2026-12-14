@@ -57,6 +57,12 @@ the key ([Accounts](../accounts.md)).
   folds dust change into the fee; any larger change that is still too small for a standard output makes the plan
   refused (`CHANGE_BELOW_STANDARD_OUTPUT`: change the amount, or send the whole balance). A payment output that is too
   small is refused as `OUTPUT_BELOW_STANDARD_AMOUNT`.
+- **The whole balance.** `sdk.tx.plan({ amount: "all" })` and the toolkit's `wallet.sweep()` send every spendable UTXO
+  to one destination, and the network fee comes out of what is sent. A single UTXO is swept too. Its fee is priced as
+  if the transaction had a change output, because the Generator reserves room for one: 203,600 sompi at the relay
+  minimum for one Schnorr P2PK UTXO, where the transaction's own mass would cost 162,400. A balance that does not
+  cover the fee is refused (`INSUFFICIENT_FUNDS_UPSTREAM`), and so is a remainder after the fee that is too small for a
+  standard output (`OUTPUT_BELOW_STANDARD_AMOUNT`).
 - **One transaction.** If the inputs needed do not fit in one standard transaction the plan is refused
   (`MULTI_TRANSACTION_PLAN_REQUIRED`). See [Fragmented wallets](#fragmented-wallets) below.
 
@@ -91,10 +97,10 @@ hardkas accounts consolidate <account> --network simnet --dry-run
 hardkas accounts consolidate <account> --network simnet --execute --yes --password-env <VAR>
 ```
 
-`accounts consolidate` takes the account's outputs smallest first, in batches of `--batch-size` inputs (default 256,
-at most 512), each batch one transaction to the account's own address, until `--target-utxos` outputs are left
-(default 20). Without `--execute` it only estimates the batches; `--execute` needs `--yes` on every network. A batch
-that is still too heavy for one transaction fails with `MULTI_TRANSACTION_PLAN_REQUIRED`: use a smaller
-`--batch-size`.
+`accounts consolidate` takes the account's outputs smallest first, in batches of `--batch-size` inputs (default 70),
+each batch one transaction to the account's own address, until `--target-utxos` outputs or fewer are left
+(default 20). Without `--execute` it only estimates the batches; `--execute` needs `--yes` on every network. One
+standard transaction holds at most 88 Schnorr P2PK inputs: a larger `--batch-size` is refused when the batch is
+planned (`MULTI_TRANSACTION_PLAN_REQUIRED`), before anything is signed.
 
 <!-- qualification: mempoolContamination -->

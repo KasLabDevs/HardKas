@@ -21,6 +21,12 @@ mkdirSync("./coverage/internal/.tmp", { recursive: true });
  *   *.anvil.test.ts     vitest.anvil.config.ts     local Anvil (native, or Docker with the pinned image present; no pulls)
  *   *.live.test.ts      vitest.l2-live.config.ts   read-only calls to public L2 endpoints (opt-in env)
  *   *.foundry.test.ts   vitest.foundry.config.ts   the pinned Foundry release assets on disk (offline)
+ *   *.perf.test.ts      vitest.perf.config.ts      time limits that measure the disk as much as HardKAS (`pnpm test:perf`)
+ *
+ * The internal validation profile of the mainnet sends (vitest.mainnet-sends.config.ts, run only through
+ * `node scripts/mainnet-sends-validation.mjs`) runs the tests this gate skips with `.runIf(MAINNET_TRANSACTIONS_ENABLED)`:
+ * mainnet signing and sending are off in the release, so here those tests are skipped and the release's refusals are
+ * tested instead (packages/sdk/test/mainnet-read-only-release.sdk.test.ts and its CLI counterpart).
  *
  * `@hardkas/*` imports resolve to workspace sources through each package's own
  * `exports` map (vitest.workspace-resolver.ts), so subpath exports are tested
@@ -53,7 +59,8 @@ export default defineConfig({
       "**/*.localnet.test.ts",
       "**/*.simnet.test.ts",
       "**/*.silverc.test.ts",
-      "**/*.silver-runner.test.ts"
+      "**/*.silver-runner.test.ts",
+      "**/*.perf.test.ts"
     ],
     coverage: {
       provider: "v8",

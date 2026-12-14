@@ -109,6 +109,11 @@ export interface TxPlanResult {
 // lifecycle tolerance against mempool-vs-virtual-DAA races, not a protocol override.
 const MATURITY_MARGIN_DAA = 10n;
 
+/** Two spellings of one Kaspa address (addresses are lowercase; the comparison folds case). */
+function sameAddress(a: string | undefined, b: string | undefined): boolean {
+  return typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
+}
+
 /** The network's coinbase maturity, from the SDK's network parameters. */
 function networkCoinbaseMaturity(networkId: string): bigint {
   return filterMatureUtxos({ networkId, virtualDaaScore: 0n, utxos: [] }).coinbaseMaturity;
@@ -288,6 +293,11 @@ export class TxPlanService {
    * transaction are refused (MULTI_TRANSACTION_PLAN_REQUIRED): consolidate them in
    * smaller batches. A covenant's UTXO among them is refused
    * (COVENANT_UTXO_NOT_PAYMENT_INPUT): consolidating it would end the covenant.
+   * SWEEP-ONE-UTXO: a single UTXO (after the coinbase filter) goes to another address
+   * as one output of its whole value, the fee taken from that output; to its own
+   * address it is CONSOLIDATION_NOT_REQUIRED. UTXOs that do not cover the network
+   * fee are INSUFFICIENT_FUNDS_UPSTREAM; a remainder after the fee that is dust or too
+   * small for a standard output is OUTPUT_BELOW_STANDARD_AMOUNT.
    */
   async planConsolidation(request: ConsolidationRequest): Promise<TxPlanResult> {
     // RC1 · D7: no spend from an ECDSA address, named by the sender or by any selected UTXO's address or script. ECDSA
@@ -355,31 +365,55 @@ export class TxPlanService {
     }
     const totalAmount = utxos.reduce((s, u) => s + u.amountSompi, 0n);
 
+    // SWEEP-ONE-UTXO: the Generator's compound (no outputs, everything to the change address) builds nothing from a single
+    // UTXO (rusty-kaspa 2.1.0 wallet/core generator.rs: fewer than two aggregated UTXOs is a no-op), so one UTXO was never
+    // swept (UPSTREAM_PLANNER_EMPTY). To another address it is now one output of its whole value with the network fee
+    // taken from that output; to the address that already holds it there is nothing to consolidate.
+    const single = utxos.length === 1 ? utxos[0]! : undefined;
+    if (single && sameAddress(request.toAddress, single.address || request.fromAddress)) {
+      throw new GeneratorPlanError(
+        "CONSOLIDATION_NOT_REQUIRED",
+        `the only UTXO to spend (${single.outpoint.transactionId}:${single.outpoint.index}, ${single.amountSompi} sompi) is already at ` +
+          `${request.toAddress}: one UTXO to its own address is nothing to consolidate. Nothing was planned.`
+      );
+    }
+
     let outcome;
     try {
       outcome = await planWithGenerator({
         networkId: request.networkId,
         utxos,
-        outputs: [],
-        changeAddress: request.toAddress,
+        ...(single
+          ? { outputs: [{ address: request.toAddress, amountSompi: single.amountSompi }], changeAddress: request.fromAddress, feeFromOutput: true }
+          : { outputs: [], changeAddress: request.toAddress }),
         feeRate: request.feeRate,
         syntheticIdentities: synthetic
       });
     } catch (e: any) {
       if (e?.code === "INSUFFICIENT_FUNDS_UPSTREAM") {
-        const err = new Error(
-          `Consolidation failed: Total selected UTXO amount (${totalAmount}) does not cover the network fee for this consolidation.`
+        // SWEEP-ONE-UTXO: the figures travel with the refusal (`totalSompi`; `feeSompi` when the fee is known, as for one
+        // UTXO), so a caller can say how much is missing
+        const fee: bigint | undefined = typeof e.feeSompi === "bigint" ? e.feeSompi : undefined;
+        throw Object.assign(
+          new Error(
+            `Consolidation failed: Total selected UTXO amount (${totalAmount}) does not cover the network fee` +
+              `${fee !== undefined ? ` (${fee} sompi)` : ""} for this consolidation.`
+          ),
+          { code: "INSUFFICIENT_FUNDS_UPSTREAM", totalSompi: totalAmount, ...(fee !== undefined ? { feeSompi: fee } : {}) }
         );
-        (err as any).code = "INSUFFICIENT_FUNDS_UPSTREAM";
-        throw err;
       }
       throw e;
     }
 
+    // a compound sends everything as change to the destination; a one-UTXO sweep pays it as its one output, and leaves
+    // no change (its output is the UTXO's whole value, less the fee)
+    if (single && outcome.changeSompi !== 0n) {
+      throw new GeneratorPlanError("GENERATOR_PLAN_INCONSISTENT", `a sweep of one UTXO left ${outcome.changeSompi} sompi of change`);
+    }
     const plan: TxPlan = {
       version: 0,
       inputs: outcome.inputs,
-      outputs: [{ address: request.toAddress, amountSompi: outcome.changeSompi }],
+      outputs: [{ address: request.toAddress, amountSompi: single ? outcome.outputs[0]!.amountSompi : outcome.changeSompi }],
       estimatedMass: outcome.mass,
       estimatedFeeSompi: outcome.feeSompi
     };

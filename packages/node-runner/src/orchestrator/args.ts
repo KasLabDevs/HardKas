@@ -1,16 +1,16 @@
-import { HardkasError, assertMainnetConnectionsDisabled } from "@hardkas/core";
+import { HardkasError, assertMainnetNodeManagementDisabled } from "@hardkas/core";
 import type { KaspaNodeConfig, KaspaNodeRuntimeConfig } from "./types";
 
 /**
  * MAINNET-PATH-AUDIT MB-01 · the network flags of a native kaspad, decided before anything is built. rusty-kaspad with no
  * network flag runs MAINNET, so every supported network names its flag explicitly and nothing defaults:
  *  - a mainnet spelling (`mainnet`, `mainnet-1`, `kaspa`, `kaspa-mainnet`, any case) is MAINNET_CONNECTION_DISABLED
- *    (HardKAS runs no mainnet node and makes no mainnet connection);
+ *    (HardKAS runs no mainnet node — permanently blocked even when Phase 1 read-only RPC connections are enabled);
  *  - `simnet` → `--simnet`, `devnet` → `--devnet`, `testnet` / `testnet-<n>` → `--testnet` (and `--netsuffix=<n>`);
  *  - any other name is NODE_NETWORK_UNSUPPORTED, as the Docker runner refuses one.
  */
 export function kaspadNetworkFlags(network: unknown): string[] {
-  assertMainnetConnectionsDisabled([network], "node-runner (native kaspad)");
+  assertMainnetNodeManagementDisabled([network], "node-runner (native kaspad)");
   const name = typeof network === "string" ? network : "";
   if (name === "simnet") return ["--simnet"];
   if (name === "devnet") return ["--devnet"];

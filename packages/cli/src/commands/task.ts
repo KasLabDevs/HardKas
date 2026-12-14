@@ -6,7 +6,7 @@ import type { LoadedHardkasConfig } from "@hardkas/config";
 export function registerTaskCommands(program: Command, loadedConfig?: LoadedHardkasConfig) {
   const taskGroup = program
     .command("task")
-    .description("Execute an evidence-aware custom task");
+    .description(`Execute an evidence-aware custom task ${UI.maturity("stable")}`);
 
   const tasks = loadedConfig?.config?.tasks || {};
   
@@ -67,6 +67,15 @@ export function registerTaskCommands(program: Command, loadedConfig?: LoadedHard
       // and its recording are done, whatever they end with. What the task creates itself is the task's (RL-I2).
       let release: (() => Promise<void>) | undefined;
       try {
+        // P3b (confirmed by the owner, 2026-12-07): a task is code the user wrote, run in this process with an SDK
+        // instance, as `hardkas run` runs a script, and it reads mainnet only, whatever network it runs on. From here until
+        // this process ends, HardKAS signs no mainnet transaction, asks no wallet to, and broadcasts none
+        // (MAINNET_RUN_READ_ONLY): in the task, in what it leaves behind (a timer, a promise, a handler that runs after it
+        // returned) and in the processes it starts with this environment. Nothing puts the rule back, and changing the
+        // environment does not lift it (@hardkas/core enterMainnetRunReadOnly). Reading mainnet goes on, and so does every
+        // other network. A rule of HardKAS's routes, not a sandbox: the task runs as the user.
+        const { enterMainnetRunReadOnly, declaredNetworkIdOf, isMainnetNetworkId, mainnetSendRouteText } = await import("@hardkas/core");
+        enterMainnetRunReadOnly();
         const { Hardkas } = await import("@hardkas/sdk");
         const hk = await Hardkas.open({
           cwd: ".",
@@ -112,6 +121,15 @@ export function registerTaskCommands(program: Command, loadedConfig?: LoadedHard
         const recording = hk.artifacts.record();
         let resultData;
         let failure: any;
+        // P3b: the process is under the read-only rule since the command began (above); on mainnet the person is told so
+        const taskOnMainnet = [hk.network, declaredNetworkIdOf(hk.config?.config, String(hk.network ?? ""))].some(isMainnetNetworkId);
+        if (taskOnMainnet) {
+          process.stderr.write(
+            `hardkas task on ${String(hk.network)}: read-only. The task can read the node through HardKAS; until this command ends, HardKAS ` +
+              "signs no mainnet transaction, asks no wallet to and sends none (MAINNET_RUN_READ_ONLY; the RPC clients never submit to mainnet). " +
+              `${mainnetSendRouteText()} This is a rule of HardKAS's own routes, not a sandbox: the task runs as you.\n`
+          );
+        }
         try {
           if (definition.actionFn) {
              resultData = await definition.actionFn(typedArgs, hk);

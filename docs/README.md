@@ -12,8 +12,10 @@ afterwards (artifacts), on a simulated ledger, on a `rusty-kaspad` simnet node o
 your own, or on testnet-10 behind an explicit opt-in.
 
 > [!WARNING]
-> **Mainnet is locked down:** no keys, no connection, no broadcast. HardKAS
-> verifies a mainnet artifact offline only, and no flag or setting changes that.
+> **Mainnet is read-only and experimental.** HardKAS 1.0.2 reads a mainnet node you
+> name; it signs nothing, asks no wallet to sign and sends nothing there. 1.0.1 and
+> earlier refuse mainnet entirely. HardKAS never holds a mainnet key. See the
+> [security model](./concepts/security-model.md#mainnet).
 
 ## Why it is built this way
 
@@ -46,7 +48,7 @@ It is:
   network evidence), a simnet node in Docker (`rusty-kaspad` v2.1.0, pinned by
   digest), and testnet-10 for teams that hold test funds (experimental).
 - SilverScript (the pinned `silverc` v1.0.0) and Toccata covenants on a node,
-  plus experimental ZK and KCC-20 tools.
+  plus KCC-20 tools (preview) and ZK tools (experimental).
 - Test helpers for vitest (`@hardkas/testing`).
 
 It is not:

@@ -104,26 +104,26 @@ description: "Reference for the hardkas zk commands (capabilities, proof inspect
 
 ### Synopsis (Generated)
 
-**Purpose:** Build P2SH redeem and signature scripts for a RISC Zero Groth16 receipt (the receipt's claim is cross-checked against imageId/journalHash). Modes: proof-only (default; the lock binds the image id only: any holder of a valid receipt spends) or proof-and-output-bound (the redeem script also enforces the payout/change outputs by introspection). Simnet address only unless public networks are requested (proof-only also needs the acknowledgement)
+**Purpose:** Build P2SH redeem and signature scripts for a RISC Zero Groth16 receipt (the receipt's claim is cross-checked against imageId/journalHash). Modes: proof-and-output-bound (default; the redeem script enforces the payout/change outputs by introspection, requiring --payout-address and --payout-amount) or proof-only (blocked unless --mode proof-only --ack-image-id-only-lock are passed; the lock binds the image id only, so anyone holding a valid receipt can spend or front-run). Simnet address only unless public networks are requested
 
 #### Options
 
 - `--image-id &lt;hex&gt;`: 32-byte hex Image ID
 - `--journal-hash &lt;hex&gt;`: 32-byte hex Journal Hash
 - `--receipt &lt;pathOrHex&gt;`: Path to receipt file (.hex) or raw receipt hex string
-- `--mode &lt;mode&gt;` (Default: `proof-only`): Binding mode: 'proof-only' (unbound outputs) or 'proof-and-output-bound' (consensus output introspection)
+- `--mode &lt;mode&gt;` (Default: `proof-and-output-bound`): Binding mode: 'proof-and-output-bound' (default, consensus output introspection) or 'proof-only' (unbound outputs; requires --ack-image-id-only-lock)
 - `--payout-address &lt;address&gt;`: Consensus-bound recipient address (required if mode is proof-and-output-bound)
 - `--payout-amount &lt;sompi&gt;`: Consensus-bound payout amount in sompi (required if mode is proof-and-output-bound)
 - `--change-address &lt;address&gt;`: Optional consensus-bound change address
 - `--change-amount &lt;sompi&gt;`: Optional consensus-bound change amount in sompi
 - `--max-fee &lt;sompi&gt;`: proof-and-output-bound: the most the lock may pay as fee; a UTXO above the bound outputs plus this stays locked (default 50000000)
-- `--address-network &lt;networks&gt;`: Also return the P2SH address for testnet-10; proof-only needs --ack-image-id-only-lock, and is never built for a public test program (an output-bound lock of one is, with a warning: anyone can trigger its payout). mainnet (any spelling) is refused while mainnet is locked down (MAINNET_SIGNING_DISABLED): nothing is built
-- `--ack-image-id-only-lock` (Default: `false`): Acknowledge that a proof-only lock binds only the image id (anyone with a valid receipt can spend, replay or front-run)
+- `--address-network &lt;networks&gt;`: Also return the P2SH address for testnet-10; proof-only is never built for a public test program (an output-bound lock of one is, with a warning: anyone can trigger its payout). mainnet (any spelling) is refused (MAINNET_SIGNING_DISABLED): ZK stays off mainnet, so nothing is built
+- `--ack-image-id-only-lock` (Default: `false`): Required explicit opt-in for --mode proof-only: acknowledge that the lock binds only the image id (anyone with a valid receipt can spend, replay or front-run)
 - `--json` (Default: `false`): Output as JSON
 
 ### Semantic Contract (Curated)
 
-- **Environments:** Local (kaspa-wasm ZkScriptBuilder); simnet address always, testnet-10/mainnet only on request
+- **Environments:** Local (kaspa-wasm ZkScriptBuilder); simnet address always, testnet-10 only on request; mainnet refused (MAINNET_SIGNING_DISABLED)
 - **Reads:** RISC Zero Groth16 receipt (file or hex)
 - **Evidence Semantics:** Scripts built and parsed, and the receipt's claim matches (imageId, journalHash). This command signs and broadcasts nothing: `hardkas zk toccata spend` sends a lock's spend through HardKAS's send, the node verifies the proof, and HardKAS claims no on-chain verification of its own.
 
@@ -203,7 +203,7 @@ description: "Reference for the hardkas zk commands (capabilities, proof inspect
 - `--scripts &lt;file&gt;`: The lock's record: the JSON 'zk toccata build-scripts --json' printed (its parameters are used; its scripts must be the ones the receipt rebuilds)
 - `--image-id &lt;hex&gt;`: Without --scripts: the lock's 32-byte hex Image ID
 - `--journal-hash &lt;hex&gt;`: Without --scripts: the lock's 32-byte hex Journal Hash
-- `--mode &lt;mode&gt;`: Without --scripts: the lock's binding mode, 'proof-only' (default) or 'proof-and-output-bound'
+- `--mode &lt;mode&gt;`: Without --scripts: the lock's binding mode, 'proof-and-output-bound' (default) or 'proof-only' (requires --ack-image-id-only-lock)
 - `--payout-address &lt;address&gt;`: Without --scripts, proof-and-output-bound: the lock's bound payout address
 - `--payout-amount &lt;sompi&gt;`: Without --scripts, proof-and-output-bound: the lock's bound payout amount in sompi
 - `--change-address &lt;address&gt;`: Without --scripts, proof-and-output-bound: the lock's bound change address
@@ -212,7 +212,7 @@ description: "Reference for the hardkas zk commands (capabilities, proof inspect
 - `--to &lt;address&gt;`: proof-only: where the UTXO minus the fee goes (required); proof-and-output-bound: the bound payout (default; another address is refused)
 - `--fee &lt;sompi&gt;`: proof-only: the fee in sompi (default: the recommended fee for the measured spend); proof-and-output-bound: implied by the lock (a different one is refused)
 - `--compute-budget &lt;n&gt;`: The input's compute budget (default 1600; at least what the verifier needs)
-- `--ack-image-id-only-lock` (Default: `false`): testnet-10, proof-only: acknowledge that the lock binds only the image id (whoever sees the proof in the mempool can redirect the spend)
+- `--ack-image-id-only-lock` (Default: `false`): Required explicit opt-in for proof-only: acknowledge that the lock binds only the image id (whoever sees the proof in the mempool can redirect the spend)
 - `--network &lt;name&gt;`: Network: simnet or testnet-10 (default: the workspace's, else simnet). mainnet is refused; testnet-10 needs experimental + network.allowPublic in the config
 - `--url &lt;url&gt;`: Node wRPC (JSON) endpoint (default: the one the workspace declares for the network; simnet: the canonical localnet)
 - `--yes` (Default: `false`): Confirm the broadcast. Required unless the network is simnet: without it the spend is refused (NOT EXECUTED, exit 3) and nothing is written

@@ -99,11 +99,11 @@ describe("WALLET-HD-1 · create: one encrypted file, the phrase never in clear, 
 });
 
 describe("WALLET-HD-1 · mainnet: no wallet with keys is made or opened; nothing is written", () => {
-  it.each(["mainnet", "MAINNET", "kaspa", "mainnet-1", "kaspa-mainnet"])("create / import on %s → MAINNET_SIGNING_DISABLED", async (network) => {
+  it.each(["mainnet", "MAINNET", "kaspa", "mainnet-1", "kaspa-mainnet"])("create / import on %s → MAINNET_SIGNING_DISABLED (watch-only allowed in Phase 1)", async (network) => {
     expect(await codeOfAsync(m.create({ label: "x", network, password: PW }))).toBe("MAINNET_SIGNING_DISABLED");
     expect(await codeOfAsync(m.importMnemonic({ label: "y", network, mnemonic: VA.mnemonic, password: PW }))).toBe("MAINNET_SIGNING_DISABLED");
-    expect(await codeOfAsync(m.importWatchOnly({ label: "z", network, xpub: VA.accountKpub }))).toBe("MAINNET_CONNECTION_DISABLED");
     expect(walletFiles()).toEqual([]);
+    await expect(m.importWatchOnly({ label: "z", network, xpub: VA.accountKpub })).resolves.toMatchObject({ kind: "watch-only", network });
   });
 
   it("a wallet file that says mainnet (written by hand) is refused before anything is decrypted", async () => {

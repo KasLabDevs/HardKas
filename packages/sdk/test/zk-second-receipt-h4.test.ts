@@ -49,20 +49,20 @@ describe("H4 · a second, independent RISC Zero receipt", () => {
   // proof-only testnet lock is refused for it exactly as for the official vector.
   it("is a public test program now: a testnet-10 proof-only lock is refused for it (acknowledged or not), as for the official vector", () => {
     expect(findPublicR0TestVector(hardkas.imageId, hardkas.journalHash)?.name).toMatch(/r0-groth16-hardkas/);
-    const own = buildR0Groth16Scripts({ ...hardkas, addressNetworks: ["testnet-10"], acknowledgeImageIdOnlyLock: true });
+    const own = buildR0Groth16Scripts({ ...hardkas, bindingPolicy: { mode: "proof-only" }, addressNetworks: ["testnet-10"], acknowledgeImageIdOnlyLock: true });
     expect(own.ok).toBe(false);
     expect(own.issues.map((i) => i.code)).toContain("ZK_PUBLIC_VECTOR_PUBLIC_NETWORK_REFUSED");
     expect(own.p2shAddresses.testnet10).toBeUndefined();
-    const pub = buildR0Groth16Scripts({ ...official, addressNetworks: ["testnet-10"], acknowledgeImageIdOnlyLock: true });
+    const pub = buildR0Groth16Scripts({ ...official, bindingPolicy: { mode: "proof-only" }, addressNetworks: ["testnet-10"], acknowledgeImageIdOnlyLock: true });
     expect(pub.ok).toBe(false);
     expect(pub.issues.map((i) => i.code)).toContain("ZK_PUBLIC_VECTOR_PUBLIC_NETWORK_REFUSED");
-    // simnet stays available for both (the suites' own node)
-    expect(buildR0Groth16Scripts({ ...hardkas }).p2shAddresses.simnet).toMatch(/^kaspasim:p/);
+    // simnet stays available for both when proof-only is opted in explicitly (the suites' own node)
+    expect(buildR0Groth16Scripts({ ...hardkas, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true }).p2shAddresses.simnet).toMatch(/^kaspasim:p/);
   });
 
   it("its scripts differ from the public vector's only where the program, journal and proof differ; both pass the structural check", () => {
-    const own = buildR0Groth16Scripts({ ...hardkas });
-    const pub = buildR0Groth16Scripts({ ...official });
+    const own = buildR0Groth16Scripts({ ...hardkas, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
+    const pub = buildR0Groth16Scripts({ ...official, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     expect(own.ok && pub.ok).toBe(true);
     expect(own.redeemScript).not.toBe(pub.redeemScript);
     expect(own.redeemScript.length).toBe(pub.redeemScript.length);

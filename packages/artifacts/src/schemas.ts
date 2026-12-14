@@ -613,6 +613,10 @@ export const TxObservationSchema = BaseArtifactSchema.extend({
     kind: z.enum(["rpc", "synthetic"]),
     networkId: kaspaNetworkIdSchema,
     serverVersion: z.string().optional(),
+    /** MB-05: node sync state reported by getServerInfo at observation time (unsynced nodes cannot upgrade status). */
+    isSynced: z.boolean().optional(),
+    /** MB-06: transport security of the RPC connection ("tls" vs "plaintext"). */
+    transport: z.enum(["tls", "plaintext"]).optional(),
     capabilities: z.object({
       reorgAware: z.boolean(),
       prunedBelowBlueScore: decimalString.optional()
@@ -1070,7 +1074,9 @@ const SilverNodeRefSchema = z
     // it was synced, so a stored record says "synced"; records written before the field existed have none: unknown, never
     // assumed), and the endpoint asked (credentials redacted)
     sync: z.literal("synced").optional(),
-    endpoint: z.string().optional()
+    endpoint: z.string().optional(),
+    // a custom rusty-kaspa build (HARDKAS_KASPAD_IMAGE), never the official release; absent for the official node
+    custom: z.literal(true).optional()
   })
   .superRefine((node, ctx) => {
     if (node.verification === "endpoint") {
@@ -1087,9 +1093,10 @@ const SilverNodeRefSchema = z
  * INT9-A (I-1): the networks a Silver record can name. Deploy, spend and covenant records name the network they ran
  * on: simnet, devnet (an own `rusty-kaspad --devnet`, proven by its endpoint), or testnet-<n> behind the payments'
  * opt-in (it was simnet and testnet-<n> only: a devnet run was sent and its record then failed `artifact verify`).
- * `mainnet` is accepted ONLY so a record can be read and its integrity verified offline: no HardKAS command writes one
- * (Silver is refused on mainnet) and `artifact verify` never contacts a mainnet node. `simulated` is never a Silver
- * network: HardKAS has no Silver simulator, and a Silver record must name a verified rusty-kaspad.
+ * `mainnet` is accepted ONLY so a record can be read and verified: no HardKAS command writes one (Silver is refused on
+ * mainnet); `artifact verify` checks its integrity offline, and contacts a mainnet node only for a network check asked
+ * for while MAINNET_CONNECTIONS_ENABLED is on (as in this build). `simulated` is never a Silver network: HardKAS has no
+ * Silver simulator, and a Silver record must name a verified rusty-kaspad.
  */
 export const SilverRecordNetworkIdSchema = z.union([z.literal("simnet"), z.literal("devnet"), z.string().regex(/^testnet-\d+$/), z.literal("mainnet")]);
 
@@ -1763,7 +1770,7 @@ export const ZkToccataScriptsSchema = z.object({
     version: z.number().int(),
     script: z.string()
   }),
-  /** testnet10 / mainnet only on explicit, acknowledged request, never for a proof-only lock of a public test program (HK-16). */
+  /** testnet10 only on explicit, acknowledged request, never for a proof-only lock of a public test program (HK-16); a mainnet address is never built (P37: MAINNET_SIGNING_DISABLED). */
   p2shAddresses: z.object({
     simnet: z.string(),
     testnet10: z.string().optional(),

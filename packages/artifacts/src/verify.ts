@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { ZodType, core as zodCore } from "zod";
-import { HardkasSchemas, SILVER_RUNNER_TRUSTED_REFERENCES } from "@hardkas/core";
+import { HardkasSchemas, SILVER_RUNNER_TRUSTED_REFERENCES, isMainnetNetworkId } from "@hardkas/core";
 import {
   calculateContentHash,
   CURRENT_HASH_VERSION,
@@ -117,9 +117,28 @@ export function checkExecutionFreshness(
   operation: "sign" | "send" | "simulate",
   clock: Clock = defaultClock
 ): ExecutionFreshness {
+  if (!isExecutableArtifact(artifact)) return { ok: true };
+  const isMainnet =
+    isMainnetNetworkId((artifact as any)?.networkId) ||
+    isMainnetNetworkId((artifact as any)?.execution?.network);
+  const testBypass =
+    !isMainnet &&
+    (process.env.VITEST === "true" || process.env.NODE_ENV === "test") &&
+    Boolean(process.env.HARDKAS_TEST_IGNORE_STALENESS);
+  if (testBypass) return { ok: true };
   const age = artifactAgeOf(artifact, clock);
-  if (!age) return { ok: true };
-  if (process.env.HARDKAS_TEST_IGNORE_STALENESS || !isExecutableArtifact(artifact) || age.ageHours <= STALE_ARTIFACT_MAX_AGE_HOURS) {
+  if (!age) {
+    const kind = String((artifact as { schema?: unknown }).schema ?? "").startsWith("hardkas.signedTx") ? "signed transaction" : "plan";
+    const verb = operation === "sign" ? "sign" : operation === "send" ? "send" : "execute";
+    const rawCreated = (artifact as { createdAt?: unknown } | null | undefined)?.createdAt;
+    return {
+      ok: false,
+      code: "STALE_ARTIFACT_REFUSED",
+      age: { createdAt: typeof rawCreated === "string" ? rawCreated : "missing", ageHours: Number.POSITIVE_INFINITY, ageDays: Number.POSITIVE_INFINITY },
+      message: `Refusing to ${verb} a ${kind} without a valid createdAt timestamp (MA-05 fail-closed freshness). Plan the payment again. Nothing was signed, sent or recorded.`
+    };
+  }
+  if (age.ageHours <= STALE_ARTIFACT_MAX_AGE_HOURS) {
     return { ok: true, age };
   }
   const kind = String((artifact as { schema?: unknown }).schema).startsWith("hardkas.signedTx") ? "signed transaction" : "plan";

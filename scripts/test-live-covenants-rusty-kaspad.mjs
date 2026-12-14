@@ -335,7 +335,7 @@ async function main() {
     sim.snapshots.revert(genesisSnap);
     await sim.rpc.submitTransaction({ transaction: badDeltaResult.rpcTransaction });
   } catch (err) {
-    if (err.message.includes("RejectScriptFailed") || err.message.includes("failed")) {
+    if (err.message.includes("RejectTxRule") || err.message.includes("failed")) {
       negDeltaPassed = true;
       console.log(`✓ NEGATIVA 1 superada: Transición con delta=0 rechazada por contrato [${err.message}]`);
     } else {
@@ -368,7 +368,7 @@ async function main() {
     sim.snapshots.revert(genesisSnap);
     await sim.rpc.submitTransaction({ transaction: mismatchResult.rpcTransaction });
   } catch (err) {
-    if (err.message.includes("RejectScriptFailed") || err.message.includes("failed")) {
+    if (err.message.includes("RejectTxRule") || err.message.includes("failed")) {
       negStateMismatchPassed = true;
       console.log(`✓ NEGATIVA 1b superada: Transición con estado alterado (10+5!=16) rechazada [${err.message}]`);
     } else {

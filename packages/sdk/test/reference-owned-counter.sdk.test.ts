@@ -128,7 +128,7 @@ describe("V1-ENGINE-2 · reference contract OwnedCounter: signed covenant transi
     const plan = await sdk.covenants.planTransition(bump(g, 0, "owner", 10), { facts });
     const t = await sdk.covenants.sign(plan, { facts, keys });
     node.rejectNext = "Rejected transaction $TX: failed to verify the signature script: script ran, but verification failed";
-    const sent = await sdk.covenants.send(t.signed, { facts });
+    const sent = await sdk.covenants.send(t.signed, { facts, resolveOnFailure: true });
     expect(sent.submitted).toBe(false);
     expect(sent.rejection).toMatchObject({ code: "SCRIPT_POLICY_REJECTED", retriable: false });
     await expect(sdk.covenants.send(t.signed, { facts })).rejects.toMatchObject({ code: "TX_ALREADY_SUBMITTED" });

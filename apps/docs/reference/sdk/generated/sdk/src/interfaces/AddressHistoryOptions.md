@@ -6,7 +6,7 @@
 
 # Interface: AddressHistoryOptions
 
-Defined in: packages/query/dist/index.d.ts:852
+Defined in: packages/query/dist/index.d.ts:859
 
 ## Properties
 
@@ -14,7 +14,7 @@ Defined in: packages/query/dist/index.d.ts:852
 
 > `readonly` **address**: `string`
 
-Defined in: packages/query/dist/index.d.ts:853
+Defined in: packages/query/dist/index.d.ts:860
 
 ***
 
@@ -22,7 +22,7 @@ Defined in: packages/query/dist/index.d.ts:853
 
 > `readonly` `optional` **cursor?**: `string`
 
-Defined in: packages/query/dist/index.d.ts:870
+Defined in: packages/query/dist/index.d.ts:880
 
 A page cursor from a previous result (`page.nextCursor`): the same window, the next entries.
 
@@ -32,7 +32,7 @@ A page cursor from a previous result (`page.nextCursor`): the same window, the n
 
 > `readonly` `optional` **limit?**: `number`
 
-Defined in: packages/query/dist/index.d.ts:868
+Defined in: packages/query/dist/index.d.ts:878
 
 Entries per page (default 100, at most 1000).
 
@@ -42,7 +42,7 @@ Entries per page (default 100, at most 1000).
 
 > `readonly` `optional` **lookback?**: `number`
 
-Defined in: packages/query/dist/index.d.ts:864
+Defined in: packages/query/dist/index.d.ts:874
 
 The default window, in chain blocks back from the sink (default 1000).
 
@@ -52,7 +52,7 @@ The default window, in chain blocks back from the sink (default 1000).
 
 > `readonly` `optional` **maxChainBlocks?**: `number`
 
-Defined in: packages/query/dist/index.d.ts:866
+Defined in: packages/query/dist/index.d.ts:876
 
 At most this many chain blocks walked back, and read forward, by this call (default 10000 each).
 
@@ -62,9 +62,10 @@ At most this many chain blocks walked back, and read forward, by this call (defa
 
 > `readonly` **networkId**: `string`
 
-Defined in: packages/query/dist/index.d.ts:855
+Defined in: packages/query/dist/index.d.ts:865
 
-The network the caller reads as (declared; never adopted from the node). Mainnet is refused before any read.
+The network the caller reads as (declared; never adopted from the node). Mainnet is refused before any read only
+while MAINNET_CONNECTIONS_ENABLED is off (it is on in this build).
 
 ***
 
@@ -72,7 +73,7 @@ The network the caller reads as (declared; never adopted from the node). Mainnet
 
 > `readonly` `optional` **now?**: () => `number`
 
-Defined in: packages/query/dist/index.d.ts:876
+Defined in: packages/query/dist/index.d.ts:886
 
 Test injection.
 
@@ -86,7 +87,7 @@ Test injection.
 
 > `readonly` `optional` **since?**: `string` \| `number` \| `bigint`
 
-Defined in: packages/query/dist/index.d.ts:862
+Defined in: packages/query/dist/index.d.ts:872
 
 Where the window starts: a chain block hash (64 hex: the transactions accepted by the chain blocks after it), or a
 DAA score (decimal string, bigint or number: the transactions accepted by chain blocks at or above it). Default:
@@ -99,7 +100,7 @@ up to it, and the coverage says so).
 
 > `readonly` `optional` **timeoutMs?**: `number`
 
-Defined in: packages/query/dist/index.d.ts:872
+Defined in: packages/query/dist/index.d.ts:882
 
 One deadline for the whole read, in ms (default 60000).
 
@@ -109,6 +110,6 @@ One deadline for the whole read, in ms (default 60000).
 
 > `readonly` `optional` **workspaceRoot?**: `string`
 
-Defined in: packages/query/dist/index.d.ts:874
+Defined in: packages/query/dist/index.d.ts:884
 
 The workspace whose own records (submissions, receipts and their plans) are merged in.

@@ -10,6 +10,8 @@ import {
 } from "./torture-engine.js";
 import {
   calculateContentHash,
+  createLineageTransition,
+  finalizeTxPlanIdentity,
   ARTIFACT_VERSION,
   CURRENT_HASH_VERSION
 } from "@hardkas/artifacts";
@@ -45,6 +47,73 @@ function cleanupSandbox(sandboxDir: string) {
 }
 
 /**
+ * Seals a mock plan the way the product does (hash version 5), so the verifier
+ * accepts it: `execution` present, `hashVersion` declared, `planId` derived from
+ * the content hash, no top-level `artifactId`. The store indexes an artifact by
+ * its recomputed content hash, so that hash is the id the buckets look up.
+ *
+ * `planId` is a derived label and `createdAt` is unauthenticated, so neither
+ * makes two plans different. The label a bucket gives its mock in `planId` is
+ * kept in `metadata.tortureLabel`, which IS authenticated: two mocks with
+ * different labels stay two artifacts.
+ */
+function sealMockPlan(payload: Record<string, any>): Record<string, any> & {
+  contentHash: string;
+  planId: string;
+} {
+  const { planId: label, artifactId: _oldId, contentHash: _oldHash, ...rest } = payload;
+  const body: Record<string, any> = {
+    ...rest,
+    execution: rest.execution ?? {
+      mode: rest.mode,
+      domain: "kaspa-l1",
+      network: rest.networkId
+    },
+    // a root, as the product writes it: only its own identity and a sequence
+    lineage: rest.lineage ?? { artifactId: "", sequence: 1 },
+    metadata: {
+      ...(rest.metadata ?? {}),
+      ...(label !== undefined ? { tortureLabel: label } : {})
+    }
+  };
+  return finalizeTxPlanIdentity(body);
+}
+
+/** A well-formed identity (64 hex) that no artifact in a sandbox has. */
+const MISSING_PARENT_ID = "e".repeat(64);
+
+/** The content hash (= store id) of a mock plan sealed by {@link sealMockPlan}. */
+function mockPlanHash(payload: Record<string, any>): string {
+  return sealMockPlan(payload).contentHash;
+}
+
+/**
+ * Seals a mock receipt as a child of `parent` (a sealed artifact): the lineage
+ * names the parent by its content hash, as `createLineageTransition` builds it,
+ * and the receipt's own identity is its content hash.
+ */
+function sealMockReceipt(
+  payload: Record<string, any>,
+  parent: { contentHash: string; lineage?: any }
+): Record<string, any> & { contentHash: string } {
+  const { artifactId: _oldId, contentHash: _oldHash, lineage: _oldLineage, ...rest } = payload;
+  const body: Record<string, any> = {
+    ...rest,
+    hashVersion: CURRENT_HASH_VERSION,
+    execution: rest.execution ?? {
+      mode: rest.mode,
+      domain: "kaspa-l1",
+      network: rest.networkId
+    },
+    lineage: createLineageTransition(parent, "hardkas.txReceipt")
+  };
+  const hash = calculateContentHash(body, CURRENT_HASH_VERSION);
+  body.contentHash = hash;
+  body.lineage.artifactId = hash;
+  return body as Record<string, any> & { contentHash: string };
+}
+
+/**
  * Bucket 1: authority-deleteability
  * Invariant: sqlite_is_not_authority
  * Reconstruct projections from source artifacts if DB or events.jsonl are deleted.
@@ -63,7 +132,7 @@ registerTortureBucket({
       for (let i = 0; i < artifactCount; i++) {
         const payload = {
           schema: "hardkas.txPlan" as const,
-          hardkasVersion: "1.0.1",
+          hardkasVersion: "1.0.2",
           version: ARTIFACT_VERSION,
           networkId: "simnet" as const,
           mode: "simulator" as const,
@@ -87,13 +156,9 @@ registerTortureBucket({
             }
           ]
         };
-        const hash = calculateContentHash(payload);
-        const artifactId = `plan-${hash.slice(0, 16)}`;
-        const artifact = {
-          ...payload,
-          artifactId,
-          contentHash: hash
-        };
+        const hash = mockPlanHash(payload);
+        const artifactId = hash;
+        const artifact = sealMockPlan(payload);
 
         const file = path.join(artifactsDir, `${artifactId}.json`);
         fs.writeFileSync(file, JSON.stringify(artifact, null, 2), "utf-8");
@@ -180,7 +245,7 @@ registerTortureBucket({
       // 1. Create a valid mock artifact
       const payload = {
         schema: "hardkas.txPlan" as const,
-        hardkasVersion: "1.0.1",
+        hardkasVersion: "1.0.2",
         version: ARTIFACT_VERSION,
         networkId: "simnet" as const,
         mode: "simulator" as const,
@@ -204,13 +269,9 @@ registerTortureBucket({
           }
         ]
       };
-      const validHash = calculateContentHash(payload);
-      const artifactId = `plan-${validHash.slice(0, 16)}`;
-      const validArtifact = {
-        ...payload,
-        artifactId,
-        contentHash: validHash
-      };
+      const validHash = mockPlanHash(payload);
+      const artifactId = validHash;
+      const validArtifact = sealMockPlan(payload);
 
       const file = path.join(artifactsDir, `${artifactId}.json`);
       fs.writeFileSync(file, JSON.stringify(validArtifact, null, 2), "utf-8");
@@ -341,7 +402,7 @@ registerTortureBucket({
       // 1. Write initial artifact
       const payloadV1 = {
         schema: "hardkas.txPlan" as const,
-        hardkasVersion: "1.0.1",
+        hardkasVersion: "1.0.2",
         version: ARTIFACT_VERSION,
         networkId: "simnet" as const,
         mode: "simulator" as const,
@@ -366,15 +427,11 @@ registerTortureBucket({
         ],
         state: "initial" // Custom field for test assertion
       };
-      const hashV1 = calculateContentHash(payloadV1);
-      const artifactId = `plan-${hashV1.slice(0, 16)}`;
+      const hashV1 = mockPlanHash(payloadV1);
+      const artifactId = hashV1;
       const file = path.join(artifactsDir, `${artifactId}.json`);
 
-      const artifactV1 = {
-        ...payloadV1,
-        artifactId,
-        contentHash: hashV1
-      };
+      const artifactV1 = sealMockPlan(payloadV1);
       fs.writeFileSync(file, JSON.stringify(artifactV1, null, 2), "utf-8");
 
       // Set timestamp manually to simulate past write
@@ -397,12 +454,10 @@ registerTortureBucket({
         state: "progressed",
         nonce: ctx.prng.nextInt(100, 999)
       };
-      const hashV2 = calculateContentHash(payloadV2);
-      const artifactV2 = {
-        ...payloadV2,
-        artifactId, // same ID, updated content/hash
-        contentHash: hashV2
-      };
+      // The identity of an artifact is its content hash: new content in the same
+      // file is a new artifact, and the old one must leave the projection.
+      const artifactV2 = sealMockPlan(payloadV2);
+      const hashV2 = artifactV2.contentHash;
 
       // Overwrite the file and force mtime to be in the future relative to originalTime
       fs.writeFileSync(file, JSON.stringify(artifactV2, null, 2), "utf-8");
@@ -411,12 +466,19 @@ registerTortureBucket({
 
       // 3. Invariant Check: run sync and verify projection is updated
       await backend.sync({ strict: true, cwd: sandboxDir });
-      const artAfter = await backend.getArtifact(artifactId);
+      const artAfter = await backend.getArtifact(hashV2);
+      const staleBefore = await backend.getArtifact(artifactId);
 
       store.disconnect();
 
       if (!artAfter) {
         throw new Error("Artifact deleted unexpectedly after update sync");
+      }
+
+      if (staleBefore) {
+        throw new Error(
+          "Staleness invariant failure. The content that was replaced on disk is still indexed under its old identity"
+        );
       }
 
       if (artAfter.contentHash !== hashV2 || artAfter.payload.state !== "progressed") {
@@ -470,7 +532,7 @@ registerTortureBucket({
       // Convert harness plan structure into fully conforming TxPlanSchema
       const planArtifact = {
         schema: "hardkas.txPlan" as const,
-        hardkasVersion: "1.0.1",
+        hardkasVersion: "1.0.2",
         version: ARTIFACT_VERSION,
         networkId: "simnet" as const,
         mode: "simulator" as const,
@@ -494,13 +556,9 @@ registerTortureBucket({
         }))
       };
 
-      const planHash = calculateContentHash(planArtifact);
-      const planId = `plan-${planHash.slice(0, 16)}`;
-      const conformingPlan = {
-        ...planArtifact,
-        artifactId: planId,
-        contentHash: planHash
-      };
+      const planHash = mockPlanHash(planArtifact);
+      const planId = planHash;
+      const conformingPlan = sealMockPlan(planArtifact);
 
       const planFile = path.join(artifactsDir, `${planId}.json`);
       fs.writeFileSync(planFile, JSON.stringify(conformingPlan, null, 2), "utf-8");
@@ -541,7 +599,7 @@ registerTortureBucket({
       // 5. Resume and Complete Flow: Produce signed receipt linked to recovered parent plan
       const receiptArtifact = {
         schema: "hardkas.txReceipt" as const,
-        hardkasVersion: "1.0.1",
+        hardkasVersion: "1.0.2",
         version: ARTIFACT_VERSION,
         networkId: "simnet" as const,
         mode: "simulator" as const,
@@ -552,22 +610,12 @@ registerTortureBucket({
         to: { address: "kaspa:sim_qq0d6h0prjm5mpdld5pncst3adu0yam6xch9fkr6eg" },
         amountSompi: tx.plan.outputs[0].amountSompi.toString(),
         feeSompi: tx.plan.estimatedFeeSompi.toString(),
-        mass: tx.plan.estimatedMass.toString(),
-        lineage: {
-          artifactId: `receipt-${tx.receipt.txId.slice(0, 16)}`,
-          lineageId: "l-" + ctx.caseSeed,
-          parentArtifactId: planId, // linked to the parent plan!
-          rootArtifactId: planId
-        }
+        mass: tx.plan.estimatedMass.toString()
       };
 
-      const receiptHash = calculateContentHash(receiptArtifact);
-      const receiptId = `receipt-${receiptHash.slice(0, 16)}`;
-      const conformingReceipt = {
-        ...receiptArtifact,
-        artifactId: receiptId,
-        contentHash: receiptHash
-      };
+      // linked to the parent plan by the plan's identity (its content hash)
+      const conformingReceipt = sealMockReceipt(receiptArtifact, conformingPlan);
+      const receiptId = conformingReceipt.contentHash;
 
       // Write resumed receipt artifact to filesystem
       const receiptFile = path.join(artifactsDir, `${receiptId}.json`);
@@ -626,7 +674,7 @@ registerTortureBucket({
       const planId = `plan-mock-${ctx.caseId}-${ctx.caseSeed}`;
       const payload = {
         schema: "hardkas.txPlan" as const,
-        hardkasVersion: "1.0.1",
+        hardkasVersion: "1.0.2",
         version: ARTIFACT_VERSION,
         networkId: "simnet" as const,
         mode: "simulator" as const,
@@ -648,12 +696,12 @@ registerTortureBucket({
         ]
       };
 
-      const validHash = calculateContentHash(payload);
-      const artifactId = `plan-${validHash.slice(0, 16)}`;
+      const validHash = mockPlanHash(payload);
+      const artifactId = validHash;
       const file = path.join(artifactsDir, `${artifactId}.json`);
 
       // Write valid artifact first to verify subsequent indexing
-      const validArtifact = { ...payload, artifactId, contentHash: validHash };
+      const validArtifact = sealMockPlan(payload);
       fs.writeFileSync(file, JSON.stringify(validArtifact, null, 2));
 
       // Now write a corrupted / partial file based on the subCase
@@ -685,8 +733,7 @@ registerTortureBucket({
           // content hash mismatch
           const hashMismatchArt = {
             ...validArtifact,
-            amountSompi: "9999",
-            artifactId: "plan-mismatch"
+            amountSompi: "9999"
           };
           fs.writeFileSync(badFile, JSON.stringify(hashMismatchArt, null, 2));
           shouldSyncThrow = true;
@@ -724,7 +771,7 @@ registerTortureBucket({
           // missing parent artifact link (orphan receipt)
           const orphanReceipt = {
             schema: "hardkas.txReceipt" as const,
-            hardkasVersion: "1.0.1",
+            hardkasVersion: "1.0.2",
             version: ARTIFACT_VERSION,
             networkId: "simnet" as const,
             mode: "simulator" as const,
@@ -735,22 +782,15 @@ registerTortureBucket({
             to: { address: "kaspa:sim_qq0d6h0prjm5mpdld5pncst3adu0yam6xch9fkr6eg" },
             amountSompi: "1000",
             feeSompi: "100",
-            lineage: {
-              artifactId: "receipt-orphan",
-              lineageId: "lineage-orphan",
-              parentArtifactId: "non-existent-parent-id",
-              rootArtifactId: "non-existent-parent-id"
-            }
+            feeDerivation: "orphan"
           };
-          const receiptHash = calculateContentHash(orphanReceipt);
-          const receiptId = `receipt-${receiptHash.slice(0, 16)}`;
+          // a well-sealed receipt whose parent (a content hash) is in no file
+          const sealedOrphan = sealMockReceipt(orphanReceipt, {
+            contentHash: MISSING_PARENT_ID
+          });
           fs.writeFileSync(
-            path.join(artifactsDir, `${receiptId}.json`),
-            JSON.stringify(
-              { ...orphanReceipt, artifactId: receiptId, contentHash: receiptHash },
-              null,
-              2
-            )
+            path.join(artifactsDir, `${sealedOrphan.contentHash}.json`),
+            JSON.stringify(sealedOrphan, null, 2)
           );
           // Does not throw under sync, but parent/child lineage must not return a link to the non-existent parent!
           break;
@@ -797,12 +837,14 @@ registerTortureBucket({
       const records = await backend.findArtifacts();
 
       if (checkIgnored) {
-        // Temp files must never be indexed
-        const badFound = records.some(
-          (r) =>
-            r.artifactId.includes(`bad-artifact-${subCase}`) ||
-            r.artifactId.includes(`.tmp-`)
-        );
+        // A temp copy must never add to the canonical set: the store holds the one valid
+        // artifact, once, and nothing else. (The store reads every `*.json` in the artifact
+        // directory, so a `.tmp-*.json` holding a complete, valid copy is the same artifact:
+        // it may be the file the record points to, but it is never a second record.)
+        const badFound =
+          records.length !== 1 ||
+          records[0]!.artifactId !== artifactId ||
+          records.some((r) => String(r.path ?? "").includes(`bad-artifact-${subCase}`));
         if (badFound) {
           throw new TortureInvariantError(
             `Temp or ignored file was indexed into the query-store under case ${subCase}`,
@@ -816,7 +858,7 @@ registerTortureBucket({
         // Lineage edges must be consistent
         const edges = await backend.getLineageEdges();
         const hasBadEdge = edges.some(
-          (e) => e.parentArtifactId === "non-existent-parent-id"
+          (e) => e.parentArtifactId === MISSING_PARENT_ID
         );
         if (hasBadEdge) {
           throw new TortureInvariantError(
@@ -876,7 +918,7 @@ registerTortureBucket({
         const pId = `plan-race-${i}-${ctx.caseSeed}`;
         const payload = {
           schema: "hardkas.txPlan" as const,
-          hardkasVersion: "1.0.1",
+          hardkasVersion: "1.0.2",
           version: ARTIFACT_VERSION,
           networkId: "simnet" as const,
           mode: "simulator" as const,
@@ -895,8 +937,8 @@ registerTortureBucket({
           ],
           outputs: [{ address: `kaspa:sim_to_${i}`, amountSompi: "5000" }]
         };
-        const hash = calculateContentHash(payload);
-        const artId = `plan-${hash.slice(0, 16)}`;
+        const hash = mockPlanHash(payload);
+        const artId = hash;
         generatedIds.push(artId);
 
         promises.push(
@@ -905,7 +947,7 @@ registerTortureBucket({
             fs.writeFileSync(
               file,
               JSON.stringify(
-                { ...payload, artifactId: artId, contentHash: hash },
+                sealMockPlan(payload),
                 null,
                 2
               )
@@ -977,7 +1019,7 @@ registerTortureBucket({
       const planId = `plan-stale-${ctx.caseSeed}`;
       const payload = {
         schema: "hardkas.txPlan" as const,
-        hardkasVersion: "1.0.1",
+        hardkasVersion: "1.0.2",
         version: ARTIFACT_VERSION,
         networkId: "simnet" as const,
         mode: "simulator" as const,
@@ -999,12 +1041,12 @@ registerTortureBucket({
         ]
       };
 
-      const hash = calculateContentHash(payload);
-      const artId = `plan-${hash.slice(0, 16)}`;
+      const hash = mockPlanHash(payload);
+      const artId = hash;
       const file = path.join(artifactsDir, `${artId}.json`);
       fs.writeFileSync(
         file,
-        JSON.stringify({ ...payload, artifactId: artId, contentHash: hash }, null, 2)
+        JSON.stringify(sealMockPlan(payload), null, 2)
       );
 
       await backend.sync({ strict: true, cwd: sandboxDir });
@@ -1016,15 +1058,9 @@ registerTortureBucket({
 
       // Mutation: Modifying the file on-disk without running a rebuild/sync
       // We alter the content and update the file modification time
-      const mutatedPayload = { ...payload, amountSompi: "9999" };
-      fs.writeFileSync(
-        file,
-        JSON.stringify(
-          { ...mutatedPayload, artifactId: artId, contentHash: hash },
-          null,
-          2
-        )
-      );
+      // (the sealed artifact with one value changed: it keeps the hash of the old content)
+      const mutatedArtifact = { ...sealMockPlan(payload), amountSompi: "9999" };
+      fs.writeFileSync(file, JSON.stringify(mutatedArtifact, null, 2));
 
       // Update mtime to trigger staleness detection
       const futureTime = Date.now() + 50000;
@@ -1186,7 +1222,7 @@ registerTortureBucket({
       for (let i = 0; i < 10; i++) {
         const payload = {
           schema: "hardkas.txPlan" as const,
-          hardkasVersion: "1.0.1",
+          hardkasVersion: "1.0.2",
           version: ARTIFACT_VERSION,
           networkId: "simnet" as const,
           mode: "simulator" as const,
@@ -1210,14 +1246,14 @@ registerTortureBucket({
             }
           ]
         };
-        const hash = calculateContentHash(payload);
-        const artId = `plan-${hash.slice(0, 16)}`;
+        const hash = mockPlanHash(payload);
+        const artId = hash;
         generatedIds.push(artId);
 
         const file = path.join(artifactsDir, `${artId}.json`);
         fs.writeFileSync(
           file,
-          JSON.stringify({ ...payload, artifactId: artId, contentHash: hash }, null, 2)
+          JSON.stringify(sealMockPlan(payload), null, 2)
         );
 
         // Event log simulations
@@ -1299,7 +1335,7 @@ registerTortureBucket({
       const traverseArtId = "../../traversal-escape";
       const payload = {
         schema: "hardkas.txPlan" as const,
-        hardkasVersion: "1.0.1",
+        hardkasVersion: "1.0.2",
         version: ARTIFACT_VERSION,
         networkId: "simnet" as const,
         mode: "simulator" as const,
@@ -1321,7 +1357,7 @@ registerTortureBucket({
         ]
       };
 
-      const hash = calculateContentHash(payload);
+      const hash = mockPlanHash(payload);
 
       // Write file outside using relative traversal
       const traverseFile = path.join(
@@ -1333,7 +1369,7 @@ registerTortureBucket({
       fs.writeFileSync(
         traverseFile,
         JSON.stringify(
-          { ...payload, artifactId: traverseArtId, contentHash: hash },
+          sealMockPlan(payload),
           null,
           2
         )
@@ -1343,7 +1379,10 @@ registerTortureBucket({
       const records = await backend.findArtifacts();
 
       // Check that traversals were completely ignored / sandboxed
-      const escaped = records.some((r) => r.artifactId.includes("traversal"));
+      // (the store's id is the content hash, so the file is recognised by its identity or its path)
+      const escaped = records.some(
+        (r) => r.artifactId === hash || String(r.path ?? "").includes(`traversal-${ctx.caseSeed}`)
+      );
       if (escaped) {
         throw new TortureInvariantError(
           "Path traversal artifact escaped sandbox and was indexed",
@@ -1358,7 +1397,7 @@ registerTortureBucket({
       const validFile = path.join(artifactsDir, `${validId}.json`);
       fs.writeFileSync(
         validFile,
-        JSON.stringify({ ...payload, artifactId: validId, contentHash: hash }, null, 2)
+        JSON.stringify(sealMockPlan(payload), null, 2)
       );
 
       await backend.sync({ strict: true, cwd: sandboxDir });
@@ -1389,7 +1428,7 @@ registerTortureBucket({
       }
 
       const movedRecords = await newBackend.findArtifacts();
-      const movedRecord = movedRecords.find((r) => r.artifactId === validId);
+      const movedRecord = movedRecords.find((r) => r.artifactId === hash);
 
       newStore.disconnect();
 
@@ -1605,15 +1644,10 @@ registerTortureBucket({
         throw new Error("Harness failed to build initial transaction plan or receipt");
       }
 
-      const planId = tx.plan.planId;
-      const conformingPlan = {
-        ...tx.plan,
-        artifactId: planId
-      };
-      conformingPlan.contentHash = calculateContentHash(
-        conformingPlan,
-        CURRENT_HASH_VERSION
-      );
+      // The harness seals its plan and receipt as the product does: they are written
+      // as they are, and their identity is their content hash.
+      const conformingPlan = tx.plan;
+      const planId = conformingPlan.contentHash as string;
 
       // Write to artifactsDir for reindexing and root sandboxDir for replay verification
       fs.writeFileSync(
@@ -1627,22 +1661,8 @@ registerTortureBucket({
         "utf-8"
       );
 
-      const receiptId = `receipt-${tx.receipt.txId.slice(0, 16)}`;
-      const conformingReceipt = {
-        ...tx.receipt,
-        artifactId: receiptId,
-        lineage: {
-          artifactId: receiptId,
-          lineageId: "l-" + ctx.caseSeed,
-          parentArtifactId: planId,
-          rootArtifactId: planId
-        }
-      };
-
-      conformingReceipt.contentHash = calculateContentHash(
-        conformingReceipt,
-        CURRENT_HASH_VERSION
-      );
+      const conformingReceipt = tx.receipt;
+      const receiptId = conformingReceipt.contentHash as string;
 
       // Write to artifactsDir for reindexing and root sandboxDir for replay verification
       fs.writeFileSync(
@@ -1802,7 +1822,7 @@ registerTortureBucket({
 
       for (let chain = 0; chain < numChains; chain++) {
         const chainIds: string[] = [];
-        let parentId: string | null = null;
+        let parentArtifact: { contentHash: string; lineage?: any } | null = null;
 
         const thisChainDepth = Math.min(chainDepth, artifactCount - generatedIds.length);
         if (thisChainDepth <= 0) break;
@@ -1811,7 +1831,7 @@ registerTortureBucket({
           const idx = generatedIds.length;
           const payload: Record<string, any> = {
             schema: "hardkas.txPlan" as const,
-            hardkasVersion: "1.0.1",
+            hardkasVersion: "1.0.2",
             version: ARTIFACT_VERSION,
             networkId: "simnet" as const,
             mode: "simulator" as const,
@@ -1837,25 +1857,19 @@ registerTortureBucket({
           };
 
           // Add lineage information for non-root nodes
-          if (parentId) {
-            payload.lineage = {
-              artifactId: `plan-scale-child-${idx}`,
-              lineageId: `lineage-chain-${chain}-${ctx.caseSeed}`,
-              parentArtifactId: parentId,
-              rootArtifactId: chainIds[0]
-            };
+          // (a child names its parent, lineage and root by content hash)
+          if (parentArtifact) {
+            payload.lineage = createLineageTransition(parentArtifact, "hardkas.txPlan");
           }
 
-          const hash = calculateContentHash(payload);
-          const artId = `plan-${hash.slice(0, 16)}`;
-
-          const artifact = { ...payload, artifactId: artId, contentHash: hash };
+          const artifact = sealMockPlan(payload);
+          const artId = artifact.contentHash;
           const file = path.join(artifactsDir, `${artId}.json`);
           fs.writeFileSync(file, JSON.stringify(artifact, null, 2), "utf-8");
 
           generatedIds.push(artId);
           chainIds.push(artId);
-          parentId = artId;
+          parentArtifact = artifact;
         }
         lineageChains.push(chainIds);
       }
@@ -2013,7 +2027,7 @@ registerTortureBucket({
             for (let i = 0; i < artifactsPerWorker; i++) {
               const payload = {
                 schema: "hardkas.txPlan" as const,
-                hardkasVersion: "1.0.1",
+                hardkasVersion: "1.0.2",
                 version: ARTIFACT_VERSION,
                 networkId: "simnet" as const,
                 mode: "simulator" as const,
@@ -2032,15 +2046,15 @@ registerTortureBucket({
                 ],
                 outputs: [{ address: `kaspa:sim_target_${w}`, amountSompi: "1000" }]
               };
-              const hash = calculateContentHash(payload);
-              const artId = `plan-${hash.slice(0, 16)}`;
+              const hash = mockPlanHash(payload);
+              const artId = hash;
               workerIds.push(artId);
 
               const file = path.join(artifactsDir, `${artId}.json`);
               fs.writeFileSync(
                 file,
                 JSON.stringify(
-                  { ...payload, artifactId: artId, contentHash: hash },
+                  sealMockPlan(payload),
                   null,
                   2
                 )
@@ -2374,7 +2388,7 @@ registerTortureBucket({
 
       const payload = {
         schema: "hardkas.txPlan" as const,
-        hardkasVersion: "1.0.1",
+        hardkasVersion: "1.0.2",
         version: ARTIFACT_VERSION,
         networkId: "simnet" as const,
         mode: "simulator" as const,
@@ -2395,12 +2409,12 @@ registerTortureBucket({
           }
         ]
       };
-      const hash = calculateContentHash(payload);
-      const artId = `plan-${hash.slice(0, 16)}`;
+      const hash = mockPlanHash(payload);
+      const artId = hash;
       const file = path.join(artifactsDir, `${artId}.json`);
       fs.writeFileSync(
         file,
-        JSON.stringify({ ...payload, artifactId: artId, contentHash: hash }, null, 2)
+        JSON.stringify(sealMockPlan(payload), null, 2)
       );
 
       const syncResult = await backend.sync({ strict: true, cwd: sandboxDir });
@@ -2453,7 +2467,7 @@ registerTortureBucket({
           // Case-insensitive collision: write Plan.json and plan.json
           const payload1 = {
             schema: "hardkas.txPlan" as const,
-            hardkasVersion: "1.0.1",
+            hardkasVersion: "1.0.2",
             version: ARTIFACT_VERSION,
             networkId: "simnet" as const,
             mode: "simulator" as const,
@@ -2477,24 +2491,16 @@ registerTortureBucket({
               }
             ]
           };
-          const hash1 = calculateContentHash(payload1);
-          const art1 = {
-            ...payload1,
-            artifactId: `Plan-Upper-${hash1.slice(0, 8)}`,
-            contentHash: hash1
-          };
+          const hash1 = mockPlanHash(payload1);
+          const art1 = sealMockPlan(payload1);
 
           const payload2 = {
             ...payload1,
             planId: `plan-case-lower-${ctx.caseSeed}`,
             amountSompi: "2000"
           };
-          const hash2 = calculateContentHash(payload2);
-          const art2 = {
-            ...payload2,
-            artifactId: `plan-lower-${hash2.slice(0, 8)}`,
-            contentHash: hash2
-          };
+          const hash2 = mockPlanHash(payload2);
+          const art2 = sealMockPlan(payload2);
 
           // Write with different casing - on Windows, second may overwrite first
           const file1 = path.join(artifactsDir, `CaseTest.json`);
@@ -2553,7 +2559,7 @@ registerTortureBucket({
           // Write a safe artifact to verify store is still functional
           const safePayload = {
             schema: "hardkas.txPlan" as const,
-            hardkasVersion: "1.0.1",
+            hardkasVersion: "1.0.2",
             version: ARTIFACT_VERSION,
             networkId: "simnet" as const,
             mode: "simulator" as const,
@@ -2577,14 +2583,10 @@ registerTortureBucket({
               }
             ]
           };
-          const safeHash = calculateContentHash(safePayload);
-          const safeArt = {
-            ...safePayload,
-            artifactId: `plan-${safeHash.slice(0, 16)}`,
-            contentHash: safeHash
-          };
+          const safeHash = mockPlanHash(safePayload);
+          const safeArt = sealMockPlan(safePayload);
           fs.writeFileSync(
-            path.join(artifactsDir, `${safeArt.artifactId}.json`),
+            path.join(artifactsDir, `${safeArt.contentHash}.json`),
             JSON.stringify(safeArt, null, 2)
           );
 
@@ -2603,7 +2605,7 @@ registerTortureBucket({
           // Backslash normalization: paths with \ vs / must not affect artifact identity
           const payload = {
             schema: "hardkas.txPlan" as const,
-            hardkasVersion: "1.0.1",
+            hardkasVersion: "1.0.2",
             version: ARTIFACT_VERSION,
             networkId: "simnet" as const,
             mode: "simulator" as const,
@@ -2627,9 +2629,9 @@ registerTortureBucket({
               }
             ]
           };
-          const hash = calculateContentHash(payload);
-          const artId = `plan-${hash.slice(0, 16)}`;
-          const art = { ...payload, artifactId: artId, contentHash: hash };
+          const hash = mockPlanHash(payload);
+          const artId = hash;
+          const art = sealMockPlan(payload);
 
           // Write using normalized path
           const normalizedPath = path.join(artifactsDir, `${artId}.json`);
@@ -2681,7 +2683,7 @@ registerTortureBucket({
           // Try to write an artifact at the deepest accessible level
           const payload = {
             schema: "hardkas.txPlan" as const,
-            hardkasVersion: "1.0.1",
+            hardkasVersion: "1.0.2",
             version: ARTIFACT_VERSION,
             networkId: "simnet" as const,
             mode: "simulator" as const,
@@ -2705,11 +2707,11 @@ registerTortureBucket({
               }
             ]
           };
-          const hash = calculateContentHash(payload);
-          const artId = `plan-${hash.slice(0, 16)}`;
+          const hash = mockPlanHash(payload);
+          const artId = hash;
 
           // Also write a safe artifact in the normal location
-          const safeArt = { ...payload, artifactId: artId, contentHash: hash };
+          const safeArt = sealMockPlan(payload);
           fs.writeFileSync(
             path.join(artifactsDir, `${artId}.json`),
             JSON.stringify(safeArt, null, 2)
@@ -2755,12 +2757,13 @@ registerTortureBucket({
           // CRLF in artifact content: verify hash stability across line endings
           const payloadWithCRLF = {
             schema: "hardkas.txPlan" as const,
-            hardkasVersion: "1.0.1",
+            hardkasVersion: "1.0.2",
             version: ARTIFACT_VERSION,
             networkId: "simnet" as const,
             mode: "simulator" as const,
             createdAt: new Date().toISOString(), // hardkas-determinism-allow: mock timestamp
-            planId: `plan-crlf-test-${ctx.caseSeed}`,
+            // the label carries a line break, so the CRLF variant below really differs in bytes
+            planId: `plan-crlf-test\n${ctx.caseSeed}`,
             from: { address: "kaspa:sim_qz0s9xrz5y5e8dq5azmpg756aeepm6fesq82ye7wv" },
             to: { address: "kaspa:sim_qq0d6h0prjm5mpdld5pncst3adu0yam6xch9fkr6eg" },
             amountSompi: "9000",
@@ -2781,17 +2784,14 @@ registerTortureBucket({
           };
 
           // Hash with \n and \r\n content should be identical under v3 canonicalization
-          const hashLF = calculateContentHash(payloadWithCRLF, CURRENT_HASH_VERSION);
+          const hashLF = mockPlanHash(payloadWithCRLF);
 
           // Create a version with CRLF injected into a string field
           const payloadCRLFInjected = {
             ...payloadWithCRLF,
-            planId: `plan-crlf-test-${ctx.caseSeed}`.replace(/\n/g, "\r\n")
+            planId: `plan-crlf-test\n${ctx.caseSeed}`.replace(/\n/g, "\r\n")
           };
-          const hashCRLF = calculateContentHash(
-            payloadCRLFInjected,
-            CURRENT_HASH_VERSION
-          );
+          const hashCRLF = mockPlanHash(payloadCRLFInjected);
 
           // V3 canonicalization normalizes \r\n to \n, so hashes MUST be identical
           if (hashLF !== hashCRLF) {
@@ -2803,8 +2803,8 @@ registerTortureBucket({
           }
 
           // Write and sync
-          const artId = `plan-${hashLF.slice(0, 16)}`;
-          const art = { ...payloadWithCRLF, artifactId: artId, contentHash: hashLF };
+          const artId = hashLF;
+          const art = sealMockPlan(payloadWithCRLF);
           // Write with Windows CRLF line endings in the JSON
           const jsonStr = JSON.stringify(art, null, 2).replace(/\n/g, "\r\n");
           fs.writeFileSync(path.join(artifactsDir, `${artId}.json`), jsonStr, "utf-8");
@@ -2817,7 +2817,7 @@ registerTortureBucket({
           // Locked file during sync: hold file handle open
           const payload = {
             schema: "hardkas.txPlan" as const,
-            hardkasVersion: "1.0.1",
+            hardkasVersion: "1.0.2",
             version: ARTIFACT_VERSION,
             networkId: "simnet" as const,
             mode: "simulator" as const,
@@ -2841,9 +2841,9 @@ registerTortureBucket({
               }
             ]
           };
-          const hash = calculateContentHash(payload);
-          const artId = `plan-${hash.slice(0, 16)}`;
-          const art = { ...payload, artifactId: artId, contentHash: hash };
+          const hash = mockPlanHash(payload);
+          const artId = hash;
+          const art = sealMockPlan(payload);
           const filePath = path.join(artifactsDir, `${artId}.json`);
           fs.writeFileSync(filePath, JSON.stringify(art, null, 2));
 
@@ -2853,12 +2853,12 @@ registerTortureBucket({
             planId: `plan-unlocked-${ctx.caseSeed}`,
             amountSompi: "99000"
           };
-          const hash2 = calculateContentHash(payload2);
-          const artId2 = `plan-${hash2.slice(0, 16)}`;
+          const hash2 = mockPlanHash(payload2);
+          const artId2 = hash2;
           fs.writeFileSync(
             path.join(artifactsDir, `${artId2}.json`),
             JSON.stringify(
-              { ...payload2, artifactId: artId2, contentHash: hash2 },
+              sealMockPlan(payload2),
               null,
               2
             )
@@ -2921,7 +2921,7 @@ registerTortureBucket({
 
           const payload1 = {
             schema: "hardkas.txPlan" as const,
-            hardkasVersion: "1.0.1",
+            hardkasVersion: "1.0.2",
             version: ARTIFACT_VERSION,
             networkId: "simnet" as const,
             mode: "simulator" as const,
@@ -2951,8 +2951,8 @@ registerTortureBucket({
             planId: `plan-nfc-${nfdString}-${ctx.caseSeed}`
           };
 
-          const hash1 = calculateContentHash(payload1, CURRENT_HASH_VERSION);
-          const hash2 = calculateContentHash(payload2, CURRENT_HASH_VERSION);
+          const hash1 = mockPlanHash(payload1);
+          const hash2 = mockPlanHash(payload2);
 
           // V3 canonicalization applies NFC normalization — hashes MUST be identical
           if (hash1 !== hash2) {
@@ -2964,8 +2964,8 @@ registerTortureBucket({
           }
 
           // Write and sync
-          const artId = `plan-${hash1.slice(0, 16)}`;
-          const art = { ...payload1, artifactId: artId, contentHash: hash1 };
+          const artId = hash1;
+          const art = sealMockPlan(payload1);
           fs.writeFileSync(
             path.join(artifactsDir, `${artId}.json`),
             JSON.stringify(art, null, 2)
@@ -2981,7 +2981,7 @@ registerTortureBucket({
 
           const payload = {
             schema: "hardkas.txPlan" as const,
-            hardkasVersion: "1.0.1",
+            hardkasVersion: "1.0.2",
             version: ARTIFACT_VERSION,
             networkId: "simnet" as const,
             mode: "simulator" as const,
@@ -3005,9 +3005,9 @@ registerTortureBucket({
               }
             ]
           };
-          const hash = calculateContentHash(payload);
-          const artId = `plan-${hash.slice(0, 16)}`;
-          const art = { ...payload, artifactId: artId, contentHash: hash };
+          const hash = mockPlanHash(payload);
+          const artId = hash;
+          const art = sealMockPlan(payload);
           fs.writeFileSync(
             path.join(artifactsDir, `${artId}.json`),
             JSON.stringify(art, null, 2)
@@ -3048,7 +3048,7 @@ registerTortureBucket({
 
           const payload = {
             schema: "hardkas.txPlan" as const,
-            hardkasVersion: "1.0.1",
+            hardkasVersion: "1.0.2",
             version: ARTIFACT_VERSION,
             networkId: "simnet" as const,
             mode: "simulator" as const,
@@ -3072,19 +3072,19 @@ registerTortureBucket({
               }
             ]
           };
-          const hash = calculateContentHash(payload);
+          const hash = mockPlanHash(payload);
 
           // Hash with and without invisible char must differ (they're semantically different)
           const payloadWithout = {
             ...payload,
             planId: `plan-invisiblechar-${ctx.caseSeed}`
           };
-          const hashWithout = calculateContentHash(payloadWithout);
+          const hashWithout = mockPlanHash(payloadWithout);
 
           // These SHOULD be different — invisible chars are real content
           // The invariant is that the hash is STABLE, not that invisibles are stripped
-          const artId = `plan-${hash.slice(0, 16)}`;
-          const art = { ...payload, artifactId: artId, contentHash: hash };
+          const artId = hash;
+          const art = sealMockPlan(payload);
           fs.writeFileSync(
             path.join(artifactsDir, `${artId}.json`),
             JSON.stringify(art, null, 2)
@@ -3112,7 +3112,7 @@ registerTortureBucket({
 
           const payloadLatin = {
             schema: "hardkas.txPlan" as const,
-            hardkasVersion: "1.0.1",
+            hardkasVersion: "1.0.2",
             version: ARTIFACT_VERSION,
             networkId: "simnet" as const,
             mode: "simulator" as const,
@@ -3143,8 +3143,8 @@ registerTortureBucket({
             from: { address: cyrillicAddr }
           };
 
-          const hashLatin = calculateContentHash(payloadLatin);
-          const hashCyrillic = calculateContentHash(payloadCyrillic);
+          const hashLatin = mockPlanHash(payloadLatin);
+          const hashCyrillic = mockPlanHash(payloadCyrillic);
 
           // These MUST produce DIFFERENT hashes — homoglyphs are different codepoints
           if (hashLatin === hashCyrillic) {
@@ -3156,23 +3156,15 @@ registerTortureBucket({
           }
 
           // Write both and verify both are indexed as separate artifacts
-          const art1 = {
-            ...payloadLatin,
-            artifactId: `plan-${hashLatin.slice(0, 16)}`,
-            contentHash: hashLatin
-          };
-          const art2 = {
-            ...payloadCyrillic,
-            artifactId: `plan-${hashCyrillic.slice(0, 16)}`,
-            contentHash: hashCyrillic
-          };
+          const art1 = sealMockPlan(payloadLatin);
+          const art2 = sealMockPlan(payloadCyrillic);
 
           fs.writeFileSync(
-            path.join(artifactsDir, `${art1.artifactId}.json`),
+            path.join(artifactsDir, `${art1.contentHash}.json`),
             JSON.stringify(art1, null, 2)
           );
           fs.writeFileSync(
-            path.join(artifactsDir, `${art2.artifactId}.json`),
+            path.join(artifactsDir, `${art2.contentHash}.json`),
             JSON.stringify(art2, null, 2)
           );
 
@@ -3195,7 +3187,7 @@ registerTortureBucket({
 
           const payload = {
             schema: "hardkas.txPlan" as const,
-            hardkasVersion: "1.0.1",
+            hardkasVersion: "1.0.2",
             version: ARTIFACT_VERSION,
             networkId: "simnet" as const,
             mode: "simulator" as const,
@@ -3225,8 +3217,8 @@ registerTortureBucket({
             ...payload,
             planId: `plan-mixed-${mixedString.normalize("NFC")}-${ctx.caseSeed}`
           };
-          const hash = calculateContentHash(payload, CURRENT_HASH_VERSION);
-          const hashNFC = calculateContentHash(allNFC, CURRENT_HASH_VERSION);
+          const hash = mockPlanHash(payload);
+          const hashNFC = mockPlanHash(allNFC);
 
           if (hash !== hashNFC) {
             throw new TortureInvariantError(
@@ -3236,8 +3228,8 @@ registerTortureBucket({
             );
           }
 
-          const artId = `plan-${hash.slice(0, 16)}`;
-          const art = { ...payload, artifactId: artId, contentHash: hash };
+          const artId = hash;
+          const art = sealMockPlan(payload);
           fs.writeFileSync(
             path.join(artifactsDir, `${artId}.json`),
             JSON.stringify(art, null, 2)
@@ -3281,7 +3273,7 @@ registerTortureBucket({
       function writeArtifact(suffix: string, amount: string): string {
         const payload = {
           schema: "hardkas.txPlan" as const,
-          hardkasVersion: "1.0.1",
+          hardkasVersion: "1.0.2",
           version: ARTIFACT_VERSION,
           networkId: "simnet" as const,
           mode: "simulator" as const,
@@ -3308,12 +3300,12 @@ registerTortureBucket({
             }
           ]
         };
-        const hash = calculateContentHash(payload);
-        const artId = `plan-${hash.slice(0, 16)}`;
+        const hash = mockPlanHash(payload);
+        const artId = hash;
         const filePath = path.join(artifactsDir, `${artId}.json`);
         fs.writeFileSync(
           filePath,
-          JSON.stringify({ ...payload, artifactId: artId, contentHash: hash }, null, 2)
+          JSON.stringify(sealMockPlan(payload), null, 2)
         );
         return filePath;
       }
@@ -3429,7 +3421,7 @@ registerTortureBucket({
           // Write DIFFERENT content (simulating a race)
           const newPayload = {
             schema: "hardkas.txPlan" as const,
-            hardkasVersion: "1.0.1",
+            hardkasVersion: "1.0.2",
             version: ARTIFACT_VERSION,
             networkId: "simnet" as const,
             mode: "simulator" as const,
@@ -3453,15 +3445,11 @@ registerTortureBucket({
               }
             ]
           };
-          const newHash = calculateContentHash(newPayload);
+          const newHash = mockPlanHash(newPayload);
           fs.writeFileSync(
             filePath,
             JSON.stringify(
-              {
-                ...newPayload,
-                artifactId: `plan-${newHash.slice(0, 16)}`,
-                contentHash: newHash
-              },
+              sealMockPlan(newPayload),
               null,
               2
             )
@@ -3518,7 +3506,7 @@ registerTortureBucket({
       for (let i = 0; i < artifactCount; i++) {
         const payload = {
           schema: "hardkas.txPlan" as const,
-          hardkasVersion: "1.0.1",
+          hardkasVersion: "1.0.2",
           version: ARTIFACT_VERSION,
           networkId: "simnet" as const,
           mode: "simulator" as const,
@@ -3542,8 +3530,8 @@ registerTortureBucket({
             }
           ]
         };
-        const hash = calculateContentHash(payload);
-        const artId = `plan-${hash.slice(0, 16)}`;
+        const hash = mockPlanHash(payload);
+        const artId = hash;
         payloads.push({ id: artId, hash, payload });
       }
 
@@ -3554,7 +3542,7 @@ registerTortureBucket({
       for (const { id, hash, payload } of shuffled) {
         fs.writeFileSync(
           path.join(artifactsDir, `${id}.json`),
-          JSON.stringify({ ...payload, artifactId: id, contentHash: hash }, null, 2)
+          JSON.stringify(sealMockPlan(payload), null, 2)
         );
       }
 
@@ -3642,7 +3630,7 @@ registerTortureBucket({
           for (let i = 0; i < extraCount; i++) {
             const payload = {
               schema: "hardkas.txPlan" as const,
-              hardkasVersion: "1.0.1",
+              hardkasVersion: "1.0.2",
               version: ARTIFACT_VERSION,
               networkId: "simnet" as const,
               mode: "simulator" as const,
@@ -3666,12 +3654,12 @@ registerTortureBucket({
                 }
               ]
             };
-            const hash = calculateContentHash(payload);
-            const artId = `plan-${hash.slice(0, 16)}`;
+            const hash = mockPlanHash(payload);
+            const artId = hash;
             fs.writeFileSync(
               path.join(artifactsDir, `${artId}.json`),
               JSON.stringify(
-                { ...payload, artifactId: artId, contentHash: hash },
+                sealMockPlan(payload),
                 null,
                 2
               )
@@ -3725,7 +3713,7 @@ registerTortureBucket({
       for (let i = 0; i < 5; i++) {
         const payload = {
           schema: "hardkas.txPlan" as const,
-          hardkasVersion: "1.0.1",
+          hardkasVersion: "1.0.2",
           version: ARTIFACT_VERSION,
           networkId: "simnet" as const,
           mode: "simulator" as const,
@@ -3749,12 +3737,12 @@ registerTortureBucket({
             }
           ]
         };
-        const hash = calculateContentHash(payload);
-        const artId = `plan-${hash.slice(0, 16)}`;
+        const hash = mockPlanHash(payload);
+        const artId = hash;
         artifactIds.push(artId);
         fs.writeFileSync(
           path.join(artifactsDir, `${artId}.json`),
-          JSON.stringify({ ...payload, artifactId: artId, contentHash: hash }, null, 2)
+          JSON.stringify(sealMockPlan(payload), null, 2)
         );
       }
 
@@ -3864,7 +3852,7 @@ registerTortureBucket({
           // Phantom artifact: valid JSON structure but wrong hash
           const phantomPayload = {
             schema: "hardkas.txPlan",
-            hardkasVersion: "1.0.1",
+            hardkasVersion: "1.0.2",
             version: ARTIFACT_VERSION,
             networkId: "simnet",
             mode: "simulator",
@@ -3901,7 +3889,10 @@ registerTortureBucket({
           const result = await backend.sync({ strict: false, cwd: sandboxDir });
           // The phantom should be indexed but flagged as CORRUPTED
           const artifacts = await backend.findArtifacts();
-          const phantom = artifacts.find((a) => a.artifactId === "phantom-fake-id-12345");
+          // (the store never indexes under the id a file claims: the phantom is found by its path)
+          const phantom = artifacts.find((a) =>
+            String(a.path ?? "").includes("phantom-fake-id-12345")
+          );
 
           // Phantom was indexed but its hash should show MISMATCH
           if (
@@ -3959,7 +3950,7 @@ registerTortureBucket({
       ): { artId: string; file: string; payload: any } {
         const payload = {
           schema: "hardkas.txPlan" as const,
-          hardkasVersion: "1.0.1",
+          hardkasVersion: "1.0.2",
           version: ARTIFACT_VERSION,
           networkId: "simnet" as const,
           mode: "simulator" as const,
@@ -3983,12 +3974,12 @@ registerTortureBucket({
             }
           ]
         };
-        const hash = calculateContentHash(payload);
-        const artId = `plan-${hash.slice(0, 16)}`;
+        const hash = mockPlanHash(payload);
+        const artId = hash;
         const file = path.join(artifactsDir, `${artId}.json`);
         fs.writeFileSync(
           file,
-          JSON.stringify({ ...payload, artifactId: artId, contentHash: hash }, null, 2)
+          JSON.stringify(sealMockPlan(payload), null, 2)
         );
         return { artId, file, payload };
       }
@@ -4179,7 +4170,7 @@ registerTortureBucket({
 
     const outsidePayload = {
       schema: "hardkas.txPlan" as const,
-      hardkasVersion: "1.0.1",
+      hardkasVersion: "1.0.2",
       version: ARTIFACT_VERSION,
       networkId: "simnet" as const,
       mode: "simulator" as const,
@@ -4200,15 +4191,11 @@ registerTortureBucket({
         }
       ]
     };
-    const outsideHash = calculateContentHash(outsidePayload);
+    const outsideHash = mockPlanHash(outsidePayload);
     fs.writeFileSync(
       outsideFile,
       JSON.stringify(
-        {
-          ...outsidePayload,
-          artifactId: `plan-${outsideHash.slice(0, 16)}`,
-          contentHash: outsideHash
-        },
+        sealMockPlan(outsidePayload),
         null,
         2
       )
@@ -4251,7 +4238,7 @@ registerTortureBucket({
       function writePlan(id: string, amount: string): { artId: string; file: string } {
         const payload = {
           schema: "hardkas.txPlan" as const,
-          hardkasVersion: "1.0.1",
+          hardkasVersion: "1.0.2",
           version: ARTIFACT_VERSION,
           networkId: "simnet" as const,
           mode: "simulator" as const,
@@ -4275,12 +4262,12 @@ registerTortureBucket({
             }
           ]
         };
-        const hash = calculateContentHash(payload);
-        const artId = `plan-${hash.slice(0, 16)}`;
+        const hash = mockPlanHash(payload);
+        const artId = hash;
         const file = path.join(artifactsDir, `${artId}.json`);
         fs.writeFileSync(
           file,
-          JSON.stringify({ ...payload, artifactId: artId, contentHash: hash }, null, 2)
+          JSON.stringify(sealMockPlan(payload), null, 2)
         );
         return { artId, file };
       }
@@ -4296,7 +4283,7 @@ registerTortureBucket({
             await backend.sync({ strict: false, cwd: sandboxDir });
             const artifacts = await backend.findArtifacts();
             const foundOutside = artifacts.find(
-              (a) => a.payload.planId === `plan-outside-${ctx.caseSeed}`
+              (a) => a.payload.metadata?.tortureLabel === `plan-outside-${ctx.caseSeed}`
             );
 
             if (foundOutside) {
@@ -4344,7 +4331,7 @@ registerTortureBucket({
             }
             const payload = {
               schema: "hardkas.txPlan" as const,
-              hardkasVersion: "1.0.1",
+              hardkasVersion: "1.0.2",
               version: ARTIFACT_VERSION,
               networkId: "simnet" as const,
               mode: "simulator" as const,
@@ -4368,15 +4355,11 @@ registerTortureBucket({
                 }
               ]
             };
-            const hash = calculateContentHash(payload);
+            const hash = mockPlanHash(payload);
             fs.writeFileSync(
               path.join(currentDir, `plan-deep-${hash.slice(0, 8)}.json`),
               JSON.stringify(
-                {
-                  ...payload,
-                  artifactId: `plan-${hash.slice(0, 16)}`,
-                  contentHash: hash
-                },
+                sealMockPlan(payload),
                 null,
                 2
               )
@@ -4423,7 +4406,7 @@ registerTortureBucket({
             await backend.sync({ strict: false, cwd: sandboxDir });
             const artifacts = await backend.findArtifacts();
             const foundOutside = artifacts.find(
-              (a) => a.payload.planId === `plan-outside-${ctx.caseSeed}`
+              (a) => a.payload.metadata?.tortureLabel === `plan-outside-${ctx.caseSeed}`
             );
 
             if (foundOutside) {
@@ -4499,7 +4482,7 @@ registerTortureBucket({
       ): { artId: string; file: string; payload: any } {
         const payload = {
           schema: "hardkas.txPlan" as const,
-          hardkasVersion: "1.0.1",
+          hardkasVersion: "1.0.2",
           version: ARTIFACT_VERSION,
           networkId: "simnet" as const,
           mode: "simulator" as const,
@@ -4523,12 +4506,12 @@ registerTortureBucket({
             }
           ]
         };
-        const hash = calculateContentHash(payload);
-        const artId = `plan-${hash.slice(0, 16)}`;
+        const hash = mockPlanHash(payload);
+        const artId = hash;
         const file = path.join(artifactsDir, `${artId}.json`);
         fs.writeFileSync(
           file,
-          JSON.stringify({ ...payload, artifactId: artId, contentHash: hash }, null, 2)
+          JSON.stringify(sealMockPlan(payload), null, 2)
         );
         return { artId, file, payload };
       }
@@ -4662,7 +4645,7 @@ registerTortureBucket({
       ): { artId: string; file: string; payload: any } {
         const payload = {
           schema: "hardkas.txPlan" as const,
-          hardkasVersion: "1.0.1",
+          hardkasVersion: "1.0.2",
           version: ARTIFACT_VERSION,
           networkId: "simnet" as const,
           mode: "simulator" as const,
@@ -4686,12 +4669,12 @@ registerTortureBucket({
             }
           ]
         };
-        const hash = calculateContentHash(payload);
-        const artId = `plan-${hash.slice(0, 16)}`;
+        const hash = mockPlanHash(payload);
+        const artId = hash;
         const file = path.join(artifactsDir, `${artId}.json`);
         fs.writeFileSync(
           file,
-          JSON.stringify({ ...payload, artifactId: artId, contentHash: hash }, null, 2)
+          JSON.stringify(sealMockPlan(payload), null, 2)
         );
         return { artId, file, payload };
       }
@@ -4854,7 +4837,7 @@ registerTortureBucket({
       ): { artId: string; file: string; payload: any } {
         const payload = {
           schema: "hardkas.txPlan" as const,
-          hardkasVersion: "1.0.1",
+          hardkasVersion: "1.0.2",
           version: ARTIFACT_VERSION,
           networkId: "simnet" as const,
           mode: "simulator" as const,
@@ -4878,12 +4861,12 @@ registerTortureBucket({
             }
           ]
         };
-        const hash = calculateContentHash(payload);
-        const artId = `plan-${hash.slice(0, 16)}`;
+        const hash = mockPlanHash(payload);
+        const artId = hash;
         const file = path.join(artifactsDir, `${artId}.json`);
         fs.writeFileSync(
           file,
-          JSON.stringify({ ...payload, artifactId: artId, contentHash: hash }, null, 2)
+          JSON.stringify(sealMockPlan(payload), null, 2)
         );
         return { artId, file, payload };
       }
@@ -4900,7 +4883,7 @@ registerTortureBucket({
           // Overwrite with different amount
           const payload = {
             schema: "hardkas.txPlan" as const,
-            hardkasVersion: "1.0.1",
+            hardkasVersion: "1.0.2",
             version: ARTIFACT_VERSION,
             networkId: "simnet" as const,
             mode: "simulator" as const,
@@ -4924,11 +4907,11 @@ registerTortureBucket({
               }
             ]
           };
-          const hash = calculateContentHash(payload);
+          const hash = mockPlanHash(payload);
           fs.writeFileSync(
             file,
             JSON.stringify(
-              { ...payload, artifactId: `plan-${hash.slice(0, 16)}`, contentHash: hash },
+              sealMockPlan(payload),
               null,
               2
             )

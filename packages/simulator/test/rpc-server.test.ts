@@ -130,7 +130,8 @@ describe("SimulatorRpcServer (wRPC & JSON-RPC)", () => {
       (await fetch(httpUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 11, method, params }) })).json();
     expect((await call("getNoSuchThing")).error.message).toMatch(/SIMULATOR_RPC_METHOD_UNSUPPORTED/);
     expect((await call("getBlock", { hash: "ab".repeat(32) })).error.message).toMatch(/SIMULATOR_BLOCK_NOT_FOUND/);
-    expect((await call("submitTransactionReplacement", { transaction: {} })).error.message).toMatch(/SIMULATOR_RBF_UNSUPPORTED/);
+    // replace by fee is implemented (mempool.ts, as rusty-kaspad 2.1.0); an empty transaction is a rejection, not null
+    expect((await call("submitTransactionReplacement", { transaction: {} })).error.message).toMatch(/^Rejected transaction /);
   });
 
   it("CA-TX-07: getFeeEstimate has only the node's shape, at the minimum relay feerate", async () => {

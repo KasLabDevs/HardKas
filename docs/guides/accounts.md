@@ -16,8 +16,8 @@ key in another.
 | Real accounts | `simnet`, `testnet-10` | random, in an encrypted keystore | `hardkas accounts real generate` or `import` |
 | An external address | any | held outside HardKAS | an address given instead of an account name |
 
-Mainnet is locked down: no mainnet key is generated or imported (`MAINNET_SIGNING_DISABLED`), and nothing connects to
-mainnet.
+HardKAS never generates or imports a mainnet key (`MAINNET_SIGNING_DISABLED`), and HardKAS 1.0.2 asks no wallet to sign
+on mainnet either: it only reads there ([security model](../concepts/security-model.md#mainnet)).
 
 ```bash
 hardkas accounts list

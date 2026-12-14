@@ -7,7 +7,7 @@ import {
   HardkasObserveWatchOptions
 } from "./types.js";
 import { ARTIFACT_SCHEMAS, calculateContentHash, CURRENT_HASH_VERSION, HARDKAS_VERSION } from "@hardkas/artifacts";
-import { HardkasError } from "@hardkas/core";
+import { HardkasError, isMainnetNetworkId } from "@hardkas/core";
 import { assertSdkMayConnect } from "../mainnet-lockdown.js";
 
 export class HardkasObserve {
@@ -18,7 +18,8 @@ export class HardkasObserve {
    */
   async address(options: HardkasObserveAddressOptions): Promise<AddressObservationSnapshot> {
     const target = options.target || (this.sdk.network as string);
-    // MAINNET TOTAL LOCKDOWN: observing an address on mainnet is a mainnet read (watchAddress / waitForAddress too)
+    // MAINNET POLICY: observing an address on mainnet is a mainnet read (watchAddress / waitForAddress too), refused here
+    // only while MAINNET_CONNECTIONS_ENABLED is off (on in this build)
     assertSdkMayConnect(this.sdk, "sdk.observe.address", options.target);
 
     if (options.target !== undefined) {
@@ -40,7 +41,7 @@ export class HardkasObserve {
       }
     }
 
-    const allowMainnet = (this.sdk.config.config.networks?.mainnet as any)?.allowMainnet === true;
+    const allowMainnet = isMainnetNetworkId(target) && this.sdk.policy.allowPublic === true;
     
     try {
       const { validateAddressNetwork } = await import("@hardkas/accounts");

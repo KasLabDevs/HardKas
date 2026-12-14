@@ -4,7 +4,25 @@
 
 // ── Node & Factory ──────────────────────────────────────────────────────────
 export { KaspaSimulatorNode, createKaspaSimulator, SOMPI_PER_KAS, scriptPublicKeyForAddress } from "./simulator-node.js";
-export { CONSENSUS_BPS, CONSENSUS_COINBASE_MATURITY, CONSENSUS_GHOSTDAG_K, COINBASE_MATURITY_SECONDS } from "./params.js";
+export {
+  CONSENSUS_BPS,
+  CONSENSUS_COINBASE_MATURITY,
+  CONSENSUS_GHOSTDAG_K,
+  COINBASE_MATURITY_SECONDS,
+  CONSENSUS_MAX_BLOCK_PARENTS,
+  SIMNET_MAX_BLOCK_PARENTS,
+  CONSENSUS_MERGESET_SIZE_LIMIT,
+  CONSENSUS_LANES_PER_BLOCK_LIMIT,
+  CONSENSUS_GAS_PER_LANE_LIMIT,
+  maxBlockParents,
+  CONSENSUS_DIFFICULTY_WINDOW_SIZE,
+  CONSENSUS_DIFFICULTY_SAMPLE_RATE,
+  CONSENSUS_DIFFICULTY_FULL_WINDOW_SIZE,
+  CONSENSUS_PAST_MEDIAN_TIME_WINDOW_SIZE,
+  CONSENSUS_PAST_MEDIAN_TIME_SAMPLE_RATE,
+  CONSENSUS_TIMESTAMP_DEVIATION_TOLERANCE_MS,
+  SIMNET_GENESIS_TIMESTAMP_MS
+} from "./params.js";
 
 // ── Legacy Simulation Primitives ────────────────────────────────────────────
 export type { TxLifecyclePhase, TxTraceEvent, SimulationResult } from "./tx-simulator.js";
@@ -74,7 +92,8 @@ export {
   MAX_SCRIPT_ELEMENT_SIZE,
   type ScriptUtxoEntry,
   type ScriptExecutionContext,
-  type ScriptExecutionResult
+  type ScriptExecutionResult,
+  type SeqCommitAccessor
 } from "./script/vm.js";
 export {
   buildCovenantsContext,
@@ -107,8 +126,17 @@ export {
   estimateTxMass,
   DEFAULT_MIN_FEE_RATE,
   DEFAULT_MAX_BLOCK_MASS,
-  UNACCEPTED_DAA_SCORE
+  UNACCEPTED_DAA_SCORE,
+  MAXIMUM_ORPHAN_TRANSACTION_COUNT,
+  MAXIMUM_ORPHAN_TRANSACTION_NORMALIZED_MASS,
+  type RbfPolicy,
+  type OrphanPolicy,
+  type SubmitOptions,
+  type Acceptance as MempoolAcceptance,
+  type Rejection as MempoolRejection
 } from "./mempool/mempool.js";
+export { scriptClass, p2shSigScanner, MAX_STANDARD_P2SH_SIG_OPS, type ScriptClass } from "./mempool/standard.js";
+export { Frontier, FeerateEstimator, feerateKey, type FeerateEstimations, type FeerateBucket } from "./mempool/feerate.js";
 export {
   measureTransactionMass,
   minimumRelayFee,
@@ -119,10 +147,54 @@ export {
   type MeasuredTransactionMass,
   type TransactionMass
 } from "./mass.js";
-export { transactionId, transactionIdV0, transactionHash } from "./crypto/tx-hashing.js";
+export { transactionId, transactionIdV0, transactionIdV1, transactionHash } from "./crypto/tx-hashing.js";
 
 // ── DAG Chain & Mining ──────────────────────────────────────────────────────
-export { DagChain, DEFAULT_BLOCK_REWARD_SOMPI, assertBlockMassCommitments, type BlockUtxoDiff } from "./dag/dag-chain.js";
+export {
+  DagChain,
+  DEFAULT_BLOCK_REWARD_SOMPI,
+  BLOCK_HEADER_VERSION,
+  assertBlockMassCommitments,
+  type SubmittedBlock,
+  type BlockUtxoDiff,
+  type AcceptanceDiff,
+  type DagAcceptanceState
+} from "./dag/dag-chain.js";
+export {
+  calcDaaScore,
+  calcPastMedianTime,
+  medianTimeWindow,
+  lowestDaaBlueScore,
+  mergesetNonDaa,
+  difficultyWindow,
+  calcDifficultyBits,
+  compactTargetBits,
+  DEFAULT_DIFFICULTY_PARAMS,
+  type DifficultyParams,
+  type SortableWindowBlock,
+  type DagWindowView
+} from "./dag/window.js";
+export {
+  computeSeqCommit,
+  seqCommitWithinThreshold,
+  EMPTY_LANES_ROOT_HEX,
+  type LaneVersion,
+  type MergedBlockSeqData,
+  type SeqCommitInputs
+} from "./dag/seq-commit.js";
+export {
+  calcBlockSubsidy,
+  coinbaseParams,
+  serializeCoinbasePayload,
+  deserializeCoinbasePayload,
+  expectedCoinbaseTransaction,
+  genesisCoinbaseTransaction,
+  type CoinbaseParams,
+  type CoinbaseData,
+  type CoinbaseMinerData,
+  type BlockRewardData
+} from "./dag/coinbase.js";
+export { blockHeaderHash, hashMerkleRoot, merkleRoot, type ConsensusHeaderFields } from "./dag/header-hash.js";
 
 // ── RPC Client & Server ─────────────────────────────────────────────────────
 export {
@@ -160,6 +232,9 @@ export {
   blockBlueWork,
   blockBlueScore,
   headerWork,
+  calcWork,
+  compactTargetFromBits,
+  SIMNET_BLOCK_BITS,
   compactFromFull
 } from "./ghostdag/ghostdag-types.js";
 

@@ -10,7 +10,7 @@ HardKAS is published to npm as a set of scoped packages. This page covers the
 prerequisites, which packages you actually need, what HardKAS downloads on first
 use, and how to confirm the install worked.
 
-The versioned commands below install `1.0.1` from npm. The last candidate,
+The versioned commands below install `1.0.2` from npm. The last candidate,
 `0.13.0-rc.3`, has its own [release notes](../release/0.13.0-rc.3-notes.md).
 
 If you would rather see a transaction first and read afterwards, go to the
@@ -18,11 +18,11 @@ If you would rather see a transaction first and read afterwards, go to the
 a node of your own, [Build on your own simnet](./build-on-simnet.md).
 
 > [!WARNING]
-> **Mainnet is NO-GO in this release, and locked down.** HardKAS makes no
-> connection to a mainnet node — reads included, even to an endpoint you declare
-> yourself (`MAINNET_CONNECTION_DISABLED`) — and refuses to sign or broadcast on
-> mainnet. No flag or setting enables it. `artifact verify` checks a mainnet
-> artifact offline only. Use simnet, or testnet-10 if you hold testnet funds.
+> **Mainnet support is experimental and read-only:** HardKAS 1.0.2 reads a
+> mainnet node you name; it signs nothing, asks no wallet to sign and sends
+> nothing there. 1.0.1 and earlier refuse mainnet. HardKAS never holds a mainnet
+> key ([security model](../concepts/security-model.md#mainnet)). Use simnet, or
+> testnet-10 if you hold testnet funds.
 
 ## Prerequisites
 
@@ -115,8 +115,8 @@ installs whatever npm's `latest` tag points to, which can be an earlier
 candidate. Do not use the `rc` dist-tag: it still points to the 0.12 line.
 
 ```bash
-npm install --save-dev @hardkas/cli@1.0.1
-npm install @hardkas/sdk@1.0.1
+npm install --save-dev @hardkas/cli@1.0.2
+npm install @hardkas/sdk@1.0.2
 ```
 
 In a TypeScript project, also install the Node.js type definitions. The
@@ -152,7 +152,7 @@ networks, as the rest of this guide does.
 A global install gives you a bare `hardkas` command:
 
 ```bash
-npm install --global @hardkas/cli@1.0.1
+npm install --global @hardkas/cli@1.0.2
 ```
 
 This is convenient for exploration, but a globally installed CLI can drift from
@@ -183,7 +183,7 @@ already created it, so `init` adds no test script or test dependencies, and its
 "npm test" hint does not apply yet. To run the example test:
 
 ```bash
-npm install --save-dev @hardkas/testing@1.0.1 vitest@^2
+npm install --save-dev @hardkas/testing@1.0.2 vitest@^2
 npm pkg set scripts.test="vitest run"
 npm test
 ```

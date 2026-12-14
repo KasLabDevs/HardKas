@@ -68,12 +68,14 @@ export async function openSdkForTx(
   network?: string,
   /**
    * INT9-A (I-3b): `tx wait` needs the current chain state, so its node must say it is synced (`tx status` does not).
-   * MAINNET TOTAL LOCKDOWN: `observe` — the caller will look at the node (`tx wait`, `tx status` without
-   * `--no-observe`, a network txId): a mainnet network (the explicit one, any spelling or alias; the workspace's own
-   * when none is given; the recorded submission's) is refused first, MAINNET_CONNECTION_DISABLED, before any name is
-   * resolved and before the public-network gate — never UNKNOWN_NETWORK, PUBLIC_NETWORK_BLOCKED or a timeout.
+   * MAINNET POLICY: `observe` — the caller will look at the node (`tx wait`, `tx status` without
+   * `--no-observe`, a network txId): while MAINNET_CONNECTIONS_ENABLED is off, a mainnet network (the explicit one, any
+   * spelling or alias; the workspace's own when none is given; the recorded submission's) is refused first,
+   * MAINNET_CONNECTION_DISABLED, before any name is resolved and before the public-network gate — never UNKNOWN_NETWORK,
+   * PUBLIC_NETWORK_BLOCKED or a timeout. The switch is on in this build: a mainnet look goes on, to the public-network
+   * gate and the node configured for mainnet.
    */
-  options: { requireSyncedNode?: boolean; observe?: boolean } = {}
+  options: { requireSyncedNode?: boolean; observe?: boolean; allowInsecureTransport?: boolean } = {}
 ): Promise<{ sdk: Sdk; network: string }> {
   const observing = options.observe === true && NETWORK_TXID.test(txId);
   if (observing) {
@@ -82,7 +84,8 @@ export async function openSdkForTx(
   }
   const { Hardkas } = await import("@hardkas/sdk");
   const sync = options.requireSyncedNode === true ? { requireSyncedNode: true } : {};
-  const probe: Sdk = await Hardkas.open({ cwd: workspaceRoot, ...sync });
+  const transport = options.allowInsecureTransport === true ? { allowInsecureTransport: true } : {};
+  const probe: Sdk = await Hardkas.open({ cwd: workspaceRoot, ...sync, ...transport });
   let recorded: string | undefined;
   try {
     const submission: any = await probe.artifacts.read({ tx: txId });
@@ -103,7 +106,7 @@ export async function openSdkForTx(
   if (target === String(probe.network)) return { sdk: probe, network: target };
   // RESOURCE-LIFECYCLE-1: the probe is not handed out, so it is released here; the caller owns the SDK returned.
   await probe.close();
-  return { sdk: await Hardkas.open({ cwd: workspaceRoot, network: target, ...sync }), network: target };
+  return { sdk: await Hardkas.open({ cwd: workspaceRoot, network: target, ...sync, ...transport }), network: target };
 }
 
 /** ONE look (unless disabled or synthetic), then the derived state from the stored evidence. */
@@ -118,12 +121,16 @@ export async function runTxStatus(input: {
   /** R3-D: with `address` and no `since`, the history's window in chain blocks back from the sink (default 1000). */
   lookback?: number;
   workspaceRoot?: string;
+  allowInsecureTransport?: boolean;
   sdk?: Sdk;
 }): Promise<TxStatusRunnerResult> {
   const workspaceRoot = input.workspaceRoot ?? process.cwd();
   const opened = input.sdk
     ? { sdk: input.sdk, network: String(input.network ?? input.sdk.network) }
-    : await openSdkForTx(input.txId, workspaceRoot, input.network, { observe: input.observe !== false });
+    : await openSdkForTx(input.txId, workspaceRoot, input.network, {
+        observe: input.observe !== false,
+        ...(input.allowInsecureTransport === true ? { allowInsecureTransport: true } : {})
+      });
   const { sdk, network } = opened;
   // RESOURCE-LIFECYCLE-1: an SDK opened here is released here (RL-I1); an injected one is its caller's (RL-I2).
   try {
@@ -156,8 +163,14 @@ async function addressLookupFor(sdk: Sdk, input: { txId: string; since?: string;
       }
     };
   } catch (e: any) {
-    // MAINNET TOTAL LOCKDOWN: a mainnet refusal is the command's answer, never a lookup "not made"
-    if (/^MAINNET_(CONNECTION|SIGNING|BROADCAST)_DISABLED$/.test(String(e?.code ?? ""))) throw e;
+    // MAINNET / TRANSPORT / IDENTITY DECISIONS: never hide a refusal or wrong-network mismatch as a degraded lookup
+    if (
+      /^(MAINNET_(CONNECTION|SIGNING|BROADCAST)_DISABLED|INSECURE_TRANSPORT_FORBIDDEN|NODE_NETWORK_MISMATCH|NODE_NETWORK_UNKNOWN|NETWORK_ENDPOINT_REQUIRED|NETWORK_ENDPOINT_INVALID|PUBLIC_NETWORK_BLOCKED)$/.test(
+        String(e?.code ?? "")
+      )
+    ) {
+      throw e;
+    }
     return { address: input.address, found: false, error: `${e?.code ? `[${e.code}] ` : ""}${e?.message ?? String(e)}` };
   }
 }
@@ -183,9 +196,15 @@ async function lookAndDerive(
       const r = await sdk.tx.observe(input.txId, since !== undefined ? { since } : {});
       look = { taken: true, artifactId: r.observation.contentHash, ...(r.observationPath ? { path: r.observationPath } : {}) };
     } catch (e: any) {
-      // MAINNET TOTAL LOCKDOWN: a mainnet refusal is the command's answer (its JSON code), never a look "not taken" —
-      // e.g. a node declared as another network that answered mainnet to its one identity question
-      if (/^MAINNET_(CONNECTION|SIGNING|BROADCAST)_DISABLED$/.test(String(e?.code ?? ""))) throw e;
+      // MAINNET / TRANSPORT / IDENTITY DECISIONS (O4 / O8): never downgrade a wrong-network / insecure / disabled node into a skipped observation
+      // Note: NETWORK_ENDPOINT_REQUIRED stays a degraded skipped look (INSUFFICIENT_EVIDENCE, exit 0) per D-TPC-1/2/4.
+      if (
+        /^(MAINNET_(CONNECTION|SIGNING|BROADCAST)_DISABLED|INSECURE_TRANSPORT_FORBIDDEN|NODE_NETWORK_MISMATCH|NODE_NETWORK_UNKNOWN|NETWORK_ENDPOINT_INVALID|PUBLIC_NETWORK_BLOCKED)$/.test(
+          String(e?.code ?? "")
+        )
+      ) {
+        throw e;
+      }
       look = { taken: false, reason: `the configured observer could not be read: ${e?.code ? `[${e.code}] ` : ""}${e?.message ?? String(e)}` };
     }
   }
@@ -215,7 +234,10 @@ export function stateHeadline(derived: DerivedTxStatus): string {
     case "CONFIRMED":
       return `CONFIRMED (${blue ?? "?"} blue-score confirmations ≥ ${derived.policy.minConfirmations})`;
     case "FINALIZED":
-      return `FINALIZED (${blue ?? "?"} blue-score confirmations; finality depth ${derived.finality?.depth ?? "?"})`;
+      // R-5: a finality only one node saw is said to be that node's view, in the headline itself
+      return `FINALIZED (${blue ?? "?"} blue-score confirmations; finality depth ${derived.finality?.depth ?? "?"}${
+        derived.trust && !derived.trust.corroboratedFinality ? "; one node's view, not corroborated by another node" : ""
+      })`;
     default:
       return derived.status;
   }
@@ -225,7 +247,31 @@ export function stateHeadline(derived: DerivedTxStatus): string {
 export function renderTxStatusRows(result: TxStatusRunnerResult): Record<string, string | undefined> {
   const d = result.derived;
   const p = d.policy;
-  const observers = d.observers.map((o) => `${o.description} (${o.observerId})`).join("; ");
+  const observers = d.observers
+    .map((o) => {
+      const tags = [
+        o.observerId,
+        o.isSynced === false ? "unsynced" : o.isSynced === true ? "synced" : undefined,
+        o.transport
+      ].filter(Boolean);
+      return `${o.description} (${tags.join(", ")})`;
+    })
+    .join("; ");
+  const trustRow = d.trust
+    ? [
+        d.trust.scope === "multi-observer"
+          ? `multi-observer (${d.trust.observerCount} independent node(s))`
+          : "single-observer (not corroborated across independent nodes)",
+        d.trust.unsyncedObservationsIgnored > 0
+          ? `${d.trust.unsyncedObservationsIgnored} unsynced observation(s) ignored`
+          : undefined,
+        // `trust.transport` is optional: observations recorded before the transport was recorded carry none, and the
+        // row then leaves it out instead of printing "transport: undefined" (seen on Testnet-10, 14-dic)
+        d.trust.transport && d.trust.transport.length > 0 ? `transport: ${d.trust.transport.join(", ")}` : undefined
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : undefined;
   const evidence = [
     d.evidence.submissionArtifactId ? `submission ${d.evidence.submissionArtifactId}` : "no submission recorded in this workspace",
     `${d.evidence.observationArtifactIds.length} deciding observation(s)`,
@@ -250,6 +296,7 @@ export function renderTxStatusRows(result: TxStatusRunnerResult): Record<string,
         : undefined,
     Policy: `${p.policyId} v${p.policyVersion}: CONFIRMED at ≥ ${p.minConfirmations} blue-score confirmations (${p.origin === "hardkas-product-default" ? "a HardKAS product default, not a Kaspa parameter" : "set by the caller"})`,
     "Observed Through": observers || undefined,
+    Trust: trustRow,
     "Per Observer": perObserver,
     Evidence: evidence,
     "This Look": result.look.taken ? `new observation ${result.look.artifactId}` : `no new observation: ${result.look.reason}`,
@@ -268,6 +315,17 @@ export function txStatusJson(result: TxStatusRunnerResult): Record<string, unkno
     state: result.derived.status,
     ...(result.derived.confirmations ? { confirmations: result.derived.confirmations } : {}),
     isFinal: result.derived.isFinal,
+    // R-5: next to isFinal, so a script reading it sees whether the finality is one node's view (`derived.trust` holds
+    // the same, deeper in the object)
+    ...(result.derived.trust
+      ? {
+          trust: {
+            scope: result.derived.trust.scope,
+            observerCount: result.derived.trust.observerCount,
+            corroboratedFinality: result.derived.trust.corroboratedFinality
+          }
+        }
+      : {}),
     look: result.look,
     ...(result.addressLookup ? { addressLookup: result.addressLookup } : {}),
     derived: result.derived

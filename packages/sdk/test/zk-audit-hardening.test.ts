@@ -63,7 +63,7 @@ describe("Priority 4 · ZK hardening regressions", () => {
   });
 
   it("buildR0Groth16Plan requires utxo.amountSompi > feeSompi > 0", () => {
-    const scripts = buildR0Groth16Scripts({ imageId, journalHash, receiptHex: officialReceiptHex });
+    const scripts = buildR0Groth16Scripts({ imageId, journalHash, receiptHex: officialReceiptHex, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     expect(scripts.ok).toBe(true);
     const dest = simnetAddr("44");
 
@@ -103,7 +103,7 @@ describe("Priority 4 · ZK hardening regressions", () => {
 
   it("ZK_BINDING_LABEL_NOT_ENFORCED rejects buildR0Groth16Transaction (ok:false) rather than warning only", () => {
     const payee = simnetAddr("44");
-    const proofOnly = buildR0Groth16Scripts({ imageId, journalHash, receiptHex: officialReceiptHex });
+    const proofOnly = buildR0Groth16Scripts({ imageId, journalHash, receiptHex: officialReceiptHex, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     const relabelled = {
       ...proofOnly,
       bindingMode: "proof-and-output-bound" as const,

@@ -3,7 +3,7 @@ import { Hardkas } from "@hardkas/sdk";
 import { UI } from "../ui.js";
 import { TxPlanArtifact, SignedTxArtifact } from "@hardkas/artifacts";
 import { HardkasConfig } from "@hardkas/config";
-import { assertMainnetTransactionsDisabled } from "@hardkas/core";
+import { assertMainnetTransactionsDisabled, assertNoHardkasKeyOnMainnet } from "@hardkas/core";
 
 export interface TxSignRunnerInput {
   planArtifact: TxPlanArtifact;
@@ -55,12 +55,17 @@ export async function runTxSign(input: TxSignRunnerInput): Promise<SignedTxArtif
     signer
   } = input;
 
-  // MAINNET TOTAL LOCKDOWN: the signing refusal first — before the plan's target, a --target or an account is resolved
-  // (an unknown spelling or an account lookup used to answer before it) and before the SDK opens (PUBLIC_NETWORK_BLOCKED)
+  // MAINNET POLICY: the signing refusal first — before the plan's target, a --target or an account is resolved
+  // (an unknown spelling or an account lookup used to answer before it) and before the SDK opens (PUBLIC_NETWORK_BLOCKED):
+  // without a handed-in `signer`, the permanent own-key ban; refuseMainnetSigning only while
+  // MAINNET_WALLET_SIGNING_ENABLED is off (as in this release; with it on and a `signer`, a mainnet plan goes on here; the CLI's only
+  // one, the fixture signer, refuses mainnet itself)
   {
-    const { refuseMainnetSigning, targetNetworkOf } = await import("../mainnet-guard.js");
+    const { refuseMainnetSigning, refuseMainnetOwnKeys, targetNetworkOf } = await import("../mainnet-guard.js");
     const claimed = planArtifact as { networkId?: unknown; execution?: { network?: unknown } };
-    refuseMainnetSigning(config as any, [claimed?.networkId, claimed?.execution?.network, targetNetworkOf(config as any, targetName)], "tx sign");
+    const networks = [claimed?.networkId, claimed?.execution?.network, targetNetworkOf(config as any, targetName)];
+    if (!signer) refuseMainnetOwnKeys(config as any, networks, "tx sign");
+    refuseMainnetSigning(config as any, networks, "tx sign");
   }
 
   const targetAccountName =
@@ -110,9 +115,13 @@ export async function runTxSign(input: TxSignRunnerInput): Promise<SignedTxArtif
   const artifactNetwork = planArtifact.networkId;
   const accountAddressNetwork = getNetworkFromAddress(account.address || "");
 
-  // SDK-MAINNET-BROADCAST-GUARD-1: mainnet signing is refused (MAINNET_SIGNING_DISABLED, the product policy shared
-  // with the SDK); no flag lifts it (`--allow-mainnet-signing` was removed on 2026-11-11).
+  // SDK-MAINNET-BROADCAST-GUARD-1: mainnet signing with a HardKAS key is refused (MAINNET_SIGNING_DISABLED, the product
+  // policy shared with the SDK, permanent); no flag lifts it (`--allow-mainnet-signing` was removed on 2026-11-11). A
+  // handed-in `signer` is refused here only while MAINNET_WALLET_SIGNING_ENABLED is off (as in this release).
   // (the account/artifact network mismatch below keeps its own refusal; the SDK checks the instance's network too)
+  if (!signer) {
+    assertNoHardkasKeyOnMainnet([artifactNetwork, executionTarget?.network], "tx sign");
+  }
   assertMainnetTransactionsDisabled("sign", [artifactNetwork], "tx sign");
 
   // Check for network mismatch

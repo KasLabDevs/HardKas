@@ -10,8 +10,8 @@
  * does (`mnemonic{passphrase}` salt, no Unicode normalisation).
  *
  * Nothing here reads or writes a file, opens a connection or decides custody: mainnet derivation is allowed (the
- * official vectors are mainnet); every path that would SIGN or SEND on mainnet refuses it elsewhere. No function here
- * logs or puts secret material in an error message.
+ * official vectors are mainnet); every path that would SIGN on mainnet with keys derived here refuses it elsewhere
+ * (HardKAS's own keys never sign there). No function here logs or puts secret material in an error message.
  */
 import { HardkasError, isSimnetNetworkId, networkTypeOf } from "@hardkas/core";
 import { loadKaspaWasmSync } from "./signer-backend.js";
@@ -42,7 +42,7 @@ export function hdNetworkTypeOf(network: string): HdNetworkType {
   if (isSimnetNetworkId(network) && String(network).trim().toLowerCase() !== "simulated") return "simnet";
   throw hdError(
     "HD_WALLET_NETWORK_UNKNOWN",
-    `'${String(network)}' is not a Kaspa network id an HD wallet can be declared on (simnet, devnet, testnet-<n>; mainnet is locked down). ` +
+    `'${String(network)}' is not a Kaspa network id an HD wallet can be declared on (simnet, devnet, testnet-<n>, or mainnet for a watch-only wallet). ` +
       "The simulator ('simulated') has no HD wallets."
   );
 }

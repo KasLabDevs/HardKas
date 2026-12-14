@@ -120,7 +120,7 @@ export const cliSemantics: Record<string, CliCommandSemantics> = {
   },
   "hardkas zk toccata build-scripts": {
     commandPath: "hardkas zk toccata build-scripts",
-    environments: ["Local (kaspa-wasm ZkScriptBuilder); simnet address always, testnet-10/mainnet only on request"],
+    environments: ["Local (kaspa-wasm ZkScriptBuilder); simnet address always, testnet-10 only on request; mainnet refused (MAINNET_SIGNING_DISABLED)"],
     reads: ["RISC Zero Groth16 receipt (file or hex)"],
     evidenceMeaning:
       "Scripts built and parsed, and the receipt's claim matches (imageId, journalHash). This command signs and broadcasts nothing: `hardkas zk toccata spend` sends a lock's spend through HardKAS's send, the node verifies the proof, and HardKAS claims no on-chain verification of its own.",

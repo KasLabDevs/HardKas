@@ -19,7 +19,7 @@ needs a proof-based withdrawal path that is actually deployed and live.
 |---|---|---|---|---|
 | `local` (default) | 31337 | local (Anvil) | `http://127.0.0.1:8545` | allowed, built-in fee ceilings |
 | `igra-galleon` | 38836 | testnet | `https://galleon-testnet.igralabs.com:8545` | allowed with explicit fee ceilings |
-| `igra-mainnet` | 38833 | **mainnet** | `https://rpc.igralabs.com:8545` | only with `allowMainnet: true` / `--allow-mainnet` and explicit fee ceilings |
+| `igra-mainnet` | 38833 | **mainnet** | `https://rpc.igralabs.com:8545` | never: refused (`L2_MAINNET_WRITE_BLOCKED`), reads too (`MAINNET_CONNECTION_DISABLED`) |
 | `igra-caravel` | 19416 | deprecated | none | disabled |
 
 - With no profile name, the default is `local`. The name `igra` is ambiguous and is refused.
@@ -32,9 +32,14 @@ needs a proof-based withdrawal path that is actually deployed and live.
 - **Chain binding.** Every write is bound to a chain ID, taken from the profile or from
   `expectedChainId`. The RPC's `eth_chainId` must match it exactly and is parsed strictly. The chain ID
   is never taken from the RPC alone.
-- **Mainnet guard.** A chain is mainnet when its chain ID is 1 or 38833, or when the profile's
-  environment is `mainnet`. The profile name never decides this. Signing or broadcasting on mainnet
-  requires `allowMainnet === true`. The CLI's `--yes` is a confirmation, not a mainnet authorization.
+- **Mainnet guard.** A chain is mainnet when its chain ID is a known mainnet (1 Ethereum, 38833 Igra, and
+  10, 56, 100, 137, 250, 324, 8453, 42161, 43114, 59144, 534352), when the profile's environment is
+  `mainnet`, or when a built-in mainnet profile uses that chain ID. The profile name never decides this.
+  HardKAS keeps L2 mainnet off: it never signs for or broadcasts to one (`L2_MAINNET_WRITE_BLOCKED`) and
+  never reads one (`MAINNET_CONNECTION_DISABLED`; a client bound to a mainnet profile or chain sends
+  nothing, and one whose `eth_chainId` answer names a mainnet chain refuses every later request). `allowMainnet: true` and
+  `--allow-mainnet` are kept for compatibility and have no effect, and the CLI's `--yes` is only a
+  confirmation. This does not depend on the Kaspa L1 mainnet switches.
 - **Fee ceilings.** Gas limit, fee per gas and worst-case total fee are capped. The caps apply to values
   you supply and to RPC estimates alike. Only `local` ships default caps; every other network requires
   explicit caps.
@@ -44,7 +49,7 @@ needs a proof-based withdrawal path that is actually deployed and live.
   raised: poll the hash, do not re-sign.
 - **Every broadcast path is guarded.** The low-level `EvmJsonRpcClient.sendRawTransaction(raw, options)`
   requires write options. Before the RPC call it checks the chain the raw transaction is signed for, the
-  transaction type, mainnet authorization and the fee ceilings. There is no unguarded variant.
+  transaction type, the mainnet refusal and the fee ceilings. There is no unguarded variant.
   `sendRawTransactionResilient` and `sendAndConfirmTransaction` go through it. The generic
   `callRpc(method, params)` forwards only read methods (plus `anvil_` / `evm_` / `hardhat_` dev-node
   control on a client bound to a local chain); anything that can sign or broadcast is refused with

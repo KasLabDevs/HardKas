@@ -9,15 +9,15 @@ import { getOutput, recordNoEffectOption } from "./output.js";
  * flag may suggest it could (the CLI now rejects it as an unknown option). Keyed by the command's path (as
  * `hardkas <path> --help` names it), then by long flag.
  */
-const MAINNET_LOCKED =
-  "mainnet is blocked in this release (MAINNET TOTAL LOCKDOWN): nothing is signed, sent or read on mainnet, whatever this flag says";
+const NO_MAINNET_KEY =
+  "HardKAS keys never sign on mainnet, so executing a consolidation there stays refused, whatever this flag says";
 const NO_LOCK = "the command takes no lock of its own; each store write already waits for the store (up to 30 s)";
 
 export const NO_EFFECT_OPTIONS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "tx plan": { "--wait-lock": NO_LOCK, "--lock-timeout": NO_LOCK },
   "tx sign": { "--wait-lock": NO_LOCK, "--lock-timeout": NO_LOCK },
   "tx send": { "--wait-lock": NO_LOCK, "--lock-timeout": NO_LOCK },
-  "accounts consolidate": { "--allow-mainnet": `${MAINNET_LOCKED} (MAINNET_BROADCAST_DISABLED)` },
+  "accounts consolidate": { "--allow-mainnet": `${NO_MAINNET_KEY} (MAINNET_SIGNING_DISABLED)` },
   init: {
     "--template": "init has one scaffold; for templates use 'hardkas create'",
     "--accounts": "init always creates the 5 simulated accounts alice…erin"

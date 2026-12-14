@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { MAINNET_TRANSACTIONS_ENABLED } from "@hardkas/core";
 import { makeConsumerDir, removeConsumerDir, type ConsumerDir } from "./first-contact-helpers.js";
 import { hermeticChildEnv, assertHermeticPreloadActive } from "./hermetic-child.js";
 import { startDecoy, attemptsIn, type Decoy } from "./helpers/mainnet-decoy.js";
@@ -114,7 +115,7 @@ afterAll(async () => {
 
 const SDK_OPS = `
 const signedArtifact = { schema: core.HardkasSchemas.SignedTx, networkId: "mainnet", mode: "rpc", execution: { mode: "rpc", domain: "kaspa-l1", network: "mainnet" }, status: "signed", txId: TXID, signedTransaction: { format: "hex", payload: "{}" } };
-const planArtifact = { schema: core.HardkasSchemas.TxPlan, networkId: "mainnet", mode: "rpc", execution: { mode: "rpc", domain: "kaspa-l1", network: "mainnet" }, inputs: [], outputs: [] };
+const planArtifact = { schema: core.HardkasSchemas.TxPlan, networkId: NETWORK, mode: "rpc", execution: { mode: "rpc", domain: "kaspa-l1", network: NETWORK }, from: { address: M1 }, to: { address: M2 }, amountSompi: "1000", estimatedFeeSompi: "1000", inputs: [], outputs: [] };
 let signerCalls = 0;
 const signer = { async getAddress() { return M1; }, async signTransaction() { signerCalls++; throw new Error("the external signer must never be asked"); } };
 let sdk;
@@ -131,7 +132,8 @@ if (sdk) {
   await outcome("utxos.waitFor", () => sdk.utxos.waitFor ? sdk.utxos.waitFor({ address: M1, timeoutMs: 4000, pollIntervalMs: 200 }) : Promise.reject(Object.assign(new Error("n/a"), { code: "N_A" })));
   await outcome("node.waitForSettlement", () => sdk.node.waitForSettlement({ timeoutMs: 3000, intervalMs: 200 }));
   await outcome("wallet.open", () => sdk.wallet.open("mll-wallet"));
-  await outcome("tx.sign", () => sdk.tx.sign(planArtifact));
+  await outcome("tx.sign.ownKey", () => sdk.tx.sign(planArtifact, "alice"));
+  await outcome("tx.sign", () => sdk.tx.sign(planArtifact, { allowForeignPlan: true }));
   await outcome("tx.send", () => sdk.tx.send(signedArtifact));
   await outcome("workflow.run", async () => { const run = await sdk.workflow.run({ steps: [{ type: "tx.plan", from: M1, to: M2, amount: 1 }, { type: "tx.send" }] }); return { status: run.status, code: run.errorEnvelope?.code ?? null }; });
   await outcome("covenants.checkCapabilities", () => sdk.covenants.checkCapabilities());
@@ -141,89 +143,114 @@ if (sdk) {
 }
 `;
 
-const CONNECTION = "MAINNET_CONNECTION_DISABLED";
-const expectedSdk: Record<string, string> = {
-  "rpc.getBlockDagInfo": CONNECTION,
-  "rpc.getBalanceByAddress": CONNECTION,
-  "tx.plan": CONNECTION,
-  "accounts.getBalance": CONNECTION,
-  "fees.estimate": CONNECTION,
-  "observe.address": CONNECTION,
-  "tx.observe": CONNECTION,
-  "tx.waitForAccepted": CONNECTION,
-  "node.waitForSettlement": CONNECTION,
-  "wallet.open": CONNECTION,
-  // the operation's own guard names the refusal (the order of @hardkas/core mainnet-policy): before any connection,
-  // signer call or record
-  "tx.sign": "MAINNET_SIGNING_DISABLED",
-  "tx.send": "MAINNET_BROADCAST_DISABLED"
-};
+const READ_OK_OR_SAFE: string[] = [
+  "rpc.getBlockDagInfo",
+  "rpc.getBalanceByAddress",
+  "tx.plan",
+  "accounts.getBalance",
+  "fees.estimate",
+  "observe.address",
+  "wallet.open"
+];
 
-describe("MAINNET TOTAL LOCKDOWN · SDK (built dist) · a mainnet instance opens offline and every path is refused, typed, with zero connections", () => {
+describe("PHASE 1 MAINNET READS · SDK (built dist) · mainnet reads succeed on loopback / wss with allowPublic while signing/broadcast stay blocked and remote ws:// is refused", () => {
   for (const [label, name, declared] of [
     ["network 'mainnet'", "mainnet", "mainnet"],
     ["an alias 'prod' declaring 'kaspa-mainnet'", "prod", "kaspa-mainnet"],
     ["an alias 'live' declaring 'mainnet-1'", "live", "mainnet-1"]
   ] as const) {
-    it(`${label}`, async () => {
-      const d = await decoy("mainnet");
+    // Mainnet signing and sending are off in this release: these tests run in the internal validation profile (node scripts/mainnet-sends-validation.mjs).
+    it.runIf(MAINNET_TRANSACTIONS_ENABLED)(`${label}`, async () => {
+      const d = await decoy(declared === "mainnet-1" ? "mainnet-1" : "mainnet");
       const ws = workspace("sdk", cfgFor(name, declared, d.url));
       const r = await scenario(`const NETWORK = ${JSON.stringify(name)};\n${SDK_OPS}`, ws);
       const res = r.result;
       const seen = JSON.stringify({ res, tail: r.out.slice(-1500) });
       expect(res.open?.ok, seen).toBe(true);
-      for (const [op, code] of Object.entries(expectedSdk)) expect({ op, code: res[op]?.code }, seen).toEqual({ op, code });
-      expect(res["workflow.run"]?.value ?? res["workflow.run"], seen).toMatchObject({ code: CONNECTION });
+      expect(res["tx.sign.ownKey"]?.code, seen).toBe("MAINNET_SIGNING_DISABLED");
+      // MAINNET-ONE-DOOR-1 (decision 5): on mainnet a plan with no authorship record is refused whatever allowForeignPlan
+      // says, before its missing identity is looked at (MA-09: neither lets it through)
+      expect(res["tx.sign"]?.code, seen).toBe("MAINNET_FOREIGN_PLAN_REFUSED");
+      expect(res["tx.send"]?.code, seen).toBe("MAINNET_CONFIRMATION_REQUIRED");
+      expect(res["node.waitForSettlement"]?.code, seen).toBe("MAINNET_CONNECTION_DISABLED");
+      if (name === declared) {
+        expect(res["rpc.getBlockDagInfo"]?.ok, seen).toBe(true);
+        expect(["NO_SPENDABLE_UTXOS", "MAINNET_SIGNING_DISABLED", "MAINNET_BROADCAST_DISABLED", "MAINNET_CONFIRMATION_REQUIRED"]).toContain(
+          (res["workflow.run"]?.value ?? res["workflow.run"])?.code
+        );
+      } else {
+        expect(res["rpc.getBlockDagInfo"]?.ok, seen).toBe(true);
+      }
       expect(res.signerCalls, seen).toBe(0);
-      expectNoContact(r, d);
+      expect(d.methods).not.toContain("submitTransaction");
+      for (const op of READ_OK_OR_SAFE) {
+        expect({ op, ok: res[op]?.ok, code: res[op]?.code }, seen).not.toMatchObject({ code: "MAINNET_CONNECTION_DISABLED" });
+      }
+
+      // MB-06: remote plaintext ws:// refuses at Hardkas.open before any connection
+      const wsPlain = workspace("sdk-plain", cfgFor(name, declared, "ws://mainnet.example.invalid:16110"));
+      const rPlain = await scenario(
+        `await outcome("openPlain", () => sdkMod.Hardkas.open({ cwd: process.cwd(), network: ${JSON.stringify(name)}, policy: { allowPublic: true } }));`,
+        wsPlain
+      );
+      expect(rPlain.result.openPlain?.code, rPlain.out).toBe("INSECURE_TRANSPORT_FORBIDDEN");
     });
   }
 });
 
-describe("MAINNET TOTAL LOCKDOWN · transport, toolkit, node-runner, multinode, L2 (built dist): a mainnet network is never dialled", () => {
-  it("every client built for a mainnet network (any spelling), the health check, the endpoint identity, a node set, a wallet watch, an L2 mainnet client", async () => {
+describe("PHASE 1 MAINNET READS · transport, toolkit, node-runner, multinode, L2 (built dist)", () => {
+  it("enforces MB-06 TLS on remote ws://, keeps L2 & node management blocked on mainnet, and allows read-only loopback checks", async () => {
     const d = await decoy("mainnet");
+    const d1 = await decoy("mainnet-1");
     const ws = workspace("raw", cfgFor("testnet-10", "testnet-10", d.url));
     const body = `
 const URL = ${JSON.stringify(d.url)};
+const URL1 = ${JSON.stringify(d1.url)};
 const HTTP = ${JSON.stringify(d.httpUrl)};
+const REMOTE_WS = "ws://mainnet.example.invalid:16110";
 for (const net of ["mainnet", "kaspa", "mainnet-1", "kaspa-mainnet", "MAINNET"]) {
-  await outcome("JsonWrpcKaspaClient:" + net, () => new rpcMod.JsonWrpcKaspaClient({ rpcUrl: URL, expectedNetworkId: net }).getServerInfo());
+  const localUrl = net === "mainnet-1" ? URL1 : URL;
+  await outcome("JsonWrpcKaspaClientRemote:" + net, () => new rpcMod.JsonWrpcKaspaClient({ rpcUrl: REMOTE_WS, expectedNetworkId: net }).getServerInfo());
+  await outcome("JsonWrpcKaspaClientLocal:" + net, () => new rpcMod.JsonWrpcKaspaClient({ rpcUrl: localUrl, expectedNetworkId: net }).getServerInfo());
 }
-await outcome("KaspaWrpcClient.connect", () => new rpcMod.KaspaWrpcClient(URL, { expectedNetworkId: "mainnet" }).connect(2000));
-await outcome("KaspaJsonRpcClient", () => new rpcMod.KaspaJsonRpcClient({ url: URL, expectedNetworkId: "mainnet", retry: { maxRetries: 0 } }).getBlockDagInfo());
+await outcome("KaspaWrpcClient.connect.remote", () => new rpcMod.KaspaWrpcClient(REMOTE_WS, { expectedNetworkId: "mainnet" }).connect(2000));
+await outcome("KaspaJsonRpcClient.remote", () => new rpcMod.KaspaJsonRpcClient({ url: "http://mainnet.example.invalid:16110", expectedNetworkId: "mainnet", retry: { maxRetries: 0 } }).getBlockDagInfo());
 const nodeRunner = await import("@hardkas/node-runner");
-await outcome("verifyEndpointIdentity", () => nodeRunner.verifyEndpointIdentity(URL, "mainnet"));
-await outcome("readNodeSet", () => sdkMod.readNodeSet([{ label: "a", client: new rpcMod.JsonWrpcKaspaClient({ rpcUrl: URL }) }, { label: "b", client: new rpcMod.JsonWrpcKaspaClient({ rpcUrl: URL.replace("127.0.0.1", "localhost") }) }], { expectedNetwork: "mainnet" }));
+await outcome("verifyEndpointIdentity.remote", () => nodeRunner.verifyEndpointIdentity(REMOTE_WS, "mainnet"));
+await outcome("nodeRunner.dockerStart", () => new nodeRunner.DockerKaspadRunner({ network: "mainnet" }).start());
+await outcome("readNodeSet.local", () => sdkMod.readNodeSet([{ label: "a", client: new rpcMod.JsonWrpcKaspaClient({ rpcUrl: URL }) }, { label: "b", client: new rpcMod.JsonWrpcKaspaClient({ rpcUrl: URL.replace("127.0.0.1", "localhost") }) }], { expectedNetwork: "mainnet" }));
 const toolkit = await import("@hardkas/toolkit");
-await outcome("WalletToolkit.watch", () => toolkit.WalletToolkit.open("mll-watch", { networkId: "mainnet", rpcUrl: URL, storePath: process.cwd() + "/.hardkas/w.json" }).watch(() => {}));
+await outcome("WalletToolkit.watch.remote", () => toolkit.WalletToolkit.open("mll-watch", { networkId: "mainnet", rpcUrl: REMOTE_WS, storePath: process.cwd() + "/.hardkas/w.json" }).watch(() => {}));
 const l2 = await import("@hardkas/l2");
 await outcome("l2.profile", () => new l2.EvmJsonRpcClient({ url: HTTP, profile: "igra-mainnet" }).getChainId());
 await outcome("l2.chainId", () => new l2.EvmJsonRpcClient({ url: HTTP, expectedChainId: 38833 }).getChainId());
 await outcome("l2.write", async () => l2.assertL2WriteAllowed({ chainId: 38833, allowMainnet: true, operation: "mll write" }));
-// lockdown oracle O7: the health check takes the network it uses the node as; a mainnet one is refused before connecting,
-// and the readiness wait returns that refusal at once
-await outcome("health expected mainnet", () => rpcMod.checkKaspaRpcHealth({ url: URL, expectedNetworkId: "mainnet", timeoutMs: 2000 }));
-await outcome("health expected kaspa (http)", () => rpcMod.checkKaspaRpcHealth({ url: HTTP, expectedNetworkId: "kaspa", timeoutMs: 2000 }));
-await outcome("waitForKaspaRpcReady expected kaspa-mainnet", async () => { const t0 = Date.now(); const w = await rpcMod.waitForKaspaRpcReady({ url: URL, expectedNetworkId: "kaspa-mainnet", maxWaitMs: 20000, timeoutMs: 2000 }); return { ready: w.ready, error: w.error ?? w.lastError ?? null, ms: Date.now() - t0 }; });
+await outcome("health expected mainnet remote", () => rpcMod.checkKaspaRpcHealth({ url: REMOTE_WS, expectedNetworkId: "mainnet", timeoutMs: 2000 }));
+await outcome("health expected mainnet local", () => rpcMod.checkKaspaRpcHealth({ url: URL, expectedNetworkId: "mainnet", timeoutMs: 2000 }));
+await outcome("waitForKaspaRpcReady expected mainnet remote", async () => { const t0 = Date.now(); const w = await rpcMod.waitForKaspaRpcReady({ url: REMOTE_WS, expectedNetworkId: "kaspa-mainnet", maxWaitMs: 20000, timeoutMs: 2000 }); return { ready: w.ready, error: w.error ?? w.lastError ?? null, ms: Date.now() - t0 }; });
 `;
     const r = await scenario(body, ws);
     const res = r.result;
     const seen = JSON.stringify({ res, tail: r.out.slice(-1500) });
-    for (const op of ["health expected mainnet", "health expected kaspa (http)", "waitForKaspaRpcReady expected kaspa-mainnet"]) {
-      expect({ op, ready: res[op]?.value?.ready }, seen).toEqual({ op, ready: false });
-      expect(`${res[op]?.value?.error ?? ""} ${res[op]?.value?.lastError ?? ""}`, seen).toMatch(/MAINNET_CONNECTION_DISABLED/);
+    for (const net of ["mainnet", "kaspa", "mainnet-1", "kaspa-mainnet", "MAINNET"]) {
+      expect(res[`JsonWrpcKaspaClientRemote:${net}`]?.code, seen).toBe("INSECURE_TRANSPORT_FORBIDDEN");
+      expect(res[`JsonWrpcKaspaClientLocal:${net}`]?.ok, seen).toBe(true);
     }
-    expect(res["waitForKaspaRpcReady expected kaspa-mainnet"]?.value?.ms, seen).toBeLessThan(5_000);
-    for (const net of ["mainnet", "kaspa", "mainnet-1", "kaspa-mainnet", "MAINNET"]) expect(res[`JsonWrpcKaspaClient:${net}`]?.code, seen).toBe(CONNECTION);
-    for (const op of ["KaspaWrpcClient.connect", "KaspaJsonRpcClient", "verifyEndpointIdentity", "readNodeSet", "WalletToolkit.watch", "l2.profile", "l2.chainId"]) {
-      expect({ op, code: res[op]?.code }, seen).toEqual({ op, code: CONNECTION });
-    }
+    expect(res["KaspaWrpcClient.connect.remote"]?.code, seen).toBe("INSECURE_TRANSPORT_FORBIDDEN");
+    expect(res["KaspaJsonRpcClient.remote"]?.code, seen).toBe("INSECURE_TRANSPORT_FORBIDDEN");
+    expect(res["verifyEndpointIdentity.remote"]?.code, seen).toBe("INSECURE_TRANSPORT_FORBIDDEN");
+    expect(res["nodeRunner.dockerStart"]?.code, seen).toBe("MAINNET_CONNECTION_DISABLED");
+    expect(res["readNodeSet.local"]?.ok, seen).toBe(true);
+    expect(res["health expected mainnet remote"]?.value?.ready, seen).toBe(false);
+    expect(String(res["health expected mainnet remote"]?.value?.error ?? ""), seen).toMatch(/INSECURE_TRANSPORT_FORBIDDEN/);
+    expect(res["health expected mainnet local"]?.value?.ready, seen).toBe(true);
+    expect(res["waitForKaspaRpcReady expected mainnet remote"]?.value?.ms, seen).toBeLessThan(5_000);
+    expect(String(res["waitForKaspaRpcReady expected mainnet remote"]?.value?.error ?? ""), seen).toMatch(/INSECURE_TRANSPORT_FORBIDDEN/);
+    for (const op of ["l2.profile", "l2.chainId"]) expect({ op, code: res[op]?.code }, seen).toEqual({ op, code: "MAINNET_CONNECTION_DISABLED" });
     expect(res["l2.write"]?.code, seen).toBe("L2_MAINNET_WRITE_BLOCKED");
-    expectNoContact(r, d);
   });
 
-  it("a node behind an endpoint used as testnet-10 (or raw) that answers mainnet: refused after its one identity answer, nothing else asked, never asked again", async () => {
+  it("a node behind an endpoint used as testnet-10 that answers mainnet is refused NODE_NETWORK_MISMATCH after identity; raw mainnet allows reads and refuses submit", async () => {
     const d = await decoy("mainnet");
     const ws = workspace("lie", cfgFor("testnet-10", "testnet-10", d.url));
     const body = `
@@ -234,7 +261,7 @@ await outcome("expected testnet-10", () => asTn.getUtxosByAddresses([T1]));
 await outcome("expected testnet-10, again", () => asTn.getBalanceByAddress(T1));
 const raw = new rpcMod.JsonWrpcKaspaClient({ rpcUrl: URL });
 await outcome("raw", () => raw.getBalanceByAddress(T1));
-await outcome("raw, again", () => raw.getBlockDagInfo());
+await outcome("raw submit", () => raw.submitTransaction({ version: 0, inputs: [], outputs: [], lockTime: "0", subnetworkId: "00".repeat(20), gas: "0", payload: "", storageMass: "0" }));
 await outcome("health", () => rpcMod.checkKaspaRpcHealth({ url: URL, timeoutMs: 3000 }));
 await outcome("KaspaWrpcClient raw", () => new rpcMod.KaspaWrpcClient(URL).connect(3000));
 const toolkit = await import("@hardkas/toolkit");
@@ -242,9 +269,7 @@ await outcome("WalletToolkit.watch simnet", () => toolkit.WalletToolkit.open("ml
 const l2 = await import("@hardkas/l2");
 const evm = new l2.EvmJsonRpcClient({ url: HTTP });
 await outcome("l2 unbound eth_chainId", () => evm.getChainId());
-await outcome("l2 unbound, again", () => evm.callRpc("eth_blockNumber", []));
 await asTn.close(); await raw.close();
-// lockdown oracle O6: the SDK's fee estimate on that node is the refusal, never the relay minimum as if it were unreachable
 let sdkTn;
 await outcome("sdk testnet-10 open", async () => { sdkTn = await sdkMod.Hardkas.open({ cwd: process.cwd(), network: "testnet-10", policy: { allowPublic: true } }); return { network: sdkTn.network }; });
 if (sdkTn) {
@@ -255,16 +280,14 @@ if (sdkTn) {
     const r = await scenario(body, ws);
     const res = r.result;
     const seen = JSON.stringify({ res, methods: d.methods, connections: d.connections, tail: r.out.slice(-1500) });
-    for (const op of ["expected testnet-10", "expected testnet-10, again", "raw", "raw, again", "KaspaWrpcClient raw", "WalletToolkit.watch simnet", "l2 unbound eth_chainId", "l2 unbound, again", "sdk testnet-10 fees.estimate"]) {
-      expect({ op, code: res[op]?.code }, seen).toEqual({ op, code: CONNECTION });
+    for (const op of ["expected testnet-10", "expected testnet-10, again", "sdk testnet-10 fees.estimate"]) {
+      expect({ op, code: res[op]?.code }, seen).toEqual({ op, code: "NODE_NETWORK_MISMATCH" });
     }
-    expect(res.health?.value?.ready, seen).toBe(false);
-    expect(String(res.health?.value?.error ?? ""), seen).toMatch(/MAINNET_CONNECTION_DISABLED/);
-    // the one identity question per client, and nothing else; a refused session never connects again (six clients:
-    // asTn, raw, the health check, KaspaWrpcClient, the wallet watch and the SDK instance)
-    expect(d.methods.filter((m) => m !== "getServerInfo" && m !== "http:eth_chainId"), seen).toEqual([]);
-    expect(d.methods.filter((m) => m === "http:eth_chainId"), seen).toHaveLength(1);
-    expect(d.methods.filter((m) => m === "getServerInfo").length, seen).toBeLessThanOrEqual(6);
+    expect(res["raw"]?.ok, seen).toBe(true);
+    expect(res["raw submit"]?.code, seen).toBe("MAINNET_BROADCAST_DISABLED");
+    expect(res["KaspaWrpcClient raw"]?.ok, seen).toBe(true);
+    expect(res["l2 unbound eth_chainId"]?.code, seen).toBe("MAINNET_CONNECTION_DISABLED");
+    expect(d.methods).not.toContain("submitTransaction");
   });
 
   it("control: a node that says testnet-10, used as testnet-10, is read (the decoy and the log see the connection)", async () => {

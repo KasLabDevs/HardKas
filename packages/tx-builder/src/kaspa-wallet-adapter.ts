@@ -35,8 +35,12 @@ export interface GeneratorSettingsInput {
   /** Payment outputs. Omit them (an empty list is refused) for a sweep: everything goes to `changeAddress`. */
   readonly outputs?: unknown;
   readonly changeAddress: string;
-  /** Absolute extra fee in sompi (sender pays). Set it, even to 0, when there are outputs; leave it unset for a compound. */
-  readonly priorityFee?: bigint | number | { amount: bigint };
+  /**
+   * Absolute extra fee in sompi. Set it, even to 0, when there are outputs; leave it unset for a compound. As an object,
+   * `source` is kaspa-wasm's `FeeSource`: the sender pays (the default), or the receiver (the network fee comes out of the
+   * outputs; the pinned Generator panics when they do not cover it, see generator-plan.ts `oneUtxoSweepFee`).
+   */
+  readonly priorityFee?: bigint | number | { amount: bigint; source?: number };
   /** Fee rate in sompi per gram, applied by the Generator to every transaction it builds (never below the network minimum). */
   readonly feeRate?: number;
   readonly payload?: string | Uint8Array;

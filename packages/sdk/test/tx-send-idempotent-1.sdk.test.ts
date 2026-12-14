@@ -279,7 +279,7 @@ describe("TX-SEND-IDEMPOTENT-1 · sdk.tx.send never broadcasts a transaction thi
   it("T4 · the answer was lost after the node received it (outcome unknown): the re-send finds it in the node and does not broadcast it again; the recorded outcome stays unknown", async () => {
     const sdk = await openSdk();
     node.loseNextAnswer = true;
-    const first = await sdk.tx.send(signed, LOOPBACK);
+    const first = await sdk.tx.send(signed, { url: LOOPBACK, resolveOnFailure: true });
     expect(submitOutcomeOf((first.submission as any).submitResult)).toBe("unknown");
     const again = await outcome(sdk.tx.send(signed, LOOPBACK));
     expect(again.error, String(again.error?.message)).toBeUndefined();
@@ -306,7 +306,7 @@ describe("TX-SEND-IDEMPOTENT-1 · sdk.tx.send never broadcasts a transaction thi
   it("T6 · a real rejection (double spend): the re-send is refused with TX_ALREADY_SUBMITTED, nothing sent, the rejection stays the one record", async () => {
     const sdk = await openSdk();
     node.doubleSpent.add(official.txId);
-    const first = await sdk.tx.send(signed, LOOPBACK);
+    const first = await sdk.tx.send(signed, { url: LOOPBACK, resolveOnFailure: true });
     expect(submitOutcomeOf((first.submission as any).submitResult)).toBe("rejected");
     const again = await outcome(sdk.tx.send(signed, LOOPBACK));
     expect(again.error?.code).toBe("TX_ALREADY_SUBMITTED");
@@ -322,7 +322,7 @@ describe("TX-SEND-IDEMPOTENT-1 · sdk.tx.send never broadcasts a transaction thi
   it("T6b · a script time-lock refusal (SCRIPT_LOCK_UNSATISFIED): the re-send names the sequence, not waiting; nothing sent again", async () => {
     const sdk = await openSdk();
     node.scriptLockRefused.add(official.txId);
-    const first = await sdk.tx.send(signed, LOOPBACK);
+    const first = await sdk.tx.send(signed, { url: LOOPBACK, resolveOnFailure: true });
     expect(submitOutcomeOf((first.submission as any).submitResult)).toBe("rejected");
     const again = await outcome(sdk.tx.send(signed, LOOPBACK));
     expect(again.error?.code).toBe("TX_ALREADY_SUBMITTED");
@@ -367,7 +367,7 @@ describe("TX-SEND-IDEMPOTENT-1 · sdk.tx.send never broadcasts a transaction thi
   it("T9 · outcome unknown and the node does NOT hold it: refused with TX_ALREADY_SUBMITTED (a re-broadcast would need a second submission for the txId); nothing sent, only the observation recorded", async () => {
     const sdk = await openSdk();
     node.loseNextAnswer = true;
-    await sdk.tx.send(signed, LOOPBACK);
+    await sdk.tx.send(signed, { url: LOOPBACK, resolveOnFailure: true });
     node.mempool.delete(official.txId); // the node dropped it
     const looks = observations().length;
     const again = await outcome(sdk.tx.send(signed, LOOPBACK));

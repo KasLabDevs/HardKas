@@ -63,6 +63,11 @@ export class UtxoLedger {
     return this.utxosByOutpoint.has(UtxoLedger.outpointKey(txId, index));
   }
 
+  /** The coinbase maturity (DAA scores) this ledger applies. */
+  public getCoinbaseMaturity(): bigint {
+    return this.coinbaseMaturity;
+  }
+
   public isSpendable(utxo: SimulatorUtxo, currentDaaScore: bigint): boolean {
     if (!utxo.isCoinbase) return true;
     return currentDaaScore >= utxo.blockDaaScore + this.coinbaseMaturity;

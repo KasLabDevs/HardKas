@@ -28,6 +28,7 @@ afterEach(() => {
 
 const PROBE_CONFIG =
   'import fs from "node:fs";\n' +
+  // hardkas-append-allow: the text of the probe config a test writes into a temporary project (it logs the argv it ran for)
   'if (process.env.HK_CONFIG_PROBE) fs.appendFileSync(process.env.HK_CONFIG_PROBE, JSON.stringify(process.argv.slice(2)) + "\\n");\n' +
   "export default {};\n";
 

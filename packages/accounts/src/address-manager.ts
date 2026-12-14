@@ -61,8 +61,8 @@ export function assertSyntheticDerivationNetwork(network: string, context: strin
         SYNTHETIC_DERIVATION_NETWORK_BLOCKED,
         `${context}: the synthetic derivation (deterministic-simulated-v1) exists on simnet only. Its private keys are ` +
             `computable from public data (walletId or seedRef, path and network), so an address on ${JSON.stringify(network)} ` +
-            `would hand its funds to anyone. Nothing was derived. For a public network use a real account: ` +
-            `hardkas accounts real generate --network <id> --password-env <VAR>.`,
+            `would hand its funds to anyone. Nothing was derived. For a testnet or devnet use a real account: ` +
+            `hardkas accounts real generate --network <id> --password-env <VAR> (on mainnet HardKAS makes no key: MAINNET_SIGNING_DISABLED).`,
         { metadata: { network, derivationModel: "deterministic-simulated-v1" } }
     );
 }

@@ -99,7 +99,7 @@ describe("EVIDENCE-TRUST-1 · SDK", () => {
       vi.spyOn(sdk.rpc, "submitTransaction").mockRejectedValue(
         new Error("Connection to Kaspa RPC at ws://127.0.0.1:16110/?token=ET1SECRETTOKEN was lost: socket closed")
       );
-      const sent: any = await sendAsRpc(sdk, signed, "http://127.0.0.1:16110/?token=ET1SECRETTOKEN");
+      const sent: any = await sendAsRpc(sdk, signed, "http://127.0.0.1:16110/?token=ET1SECRETTOKEN", undefined, { resolveOnFailure: true });
       expect(sent.submitted, "precondition: a rejected submit").toBe(false);
       const stored = JSON.parse(fs.readFileSync(sent.receiptPath, "utf8"));
       expect(stored.submitResult.error, "precondition: the node's answer is recorded").toContain("was lost");

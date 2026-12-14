@@ -119,7 +119,7 @@ describe("FORENSIC-PLAN-TAMPER-1 · simulator", () => {
   it("FPT-14 networkProfile is an artifact reference only: the plan stays on this instance's network and records the profile", async () => {
     const profile: any = {
       schema: "hardkas.networkProfile.v1",
-      hardkasVersion: "1.0.1",
+      hardkasVersion: "1.0.2",
       version: "1.0.0-alpha",
       hashVersion: CURRENT_HASH_VERSION,
       networkId: "simnet",

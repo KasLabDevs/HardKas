@@ -42,17 +42,17 @@ To solve this, HardKAS provides built-in consolidation planning:
 const plan = await wallet.utxos.consolidate();
 
 console.log(`Selected inputs: ${plan.inputs.length}`);
-console.log(`Estimated fee to consolidate: ${plan.estimatedFee}`);
+console.log(`Fee to consolidate: ${plan.estimatedFee} sompi at ${plan.feeRate} sompi/gram`);
 console.log(`Estimated future fee savings: ${plan.estimatedSavings}`);
 ```
 
-*Note: In Phase 1A, the `consolidate()` method purely returns a `ConsolidationPlan` for preview and logging purposes. It does not execute the transaction or broadcast it to the network.*
+*Note: `wallet.utxos.consolidate()` only returns a `ConsolidationPlan` to inspect: it signs, sends and records nothing. `wallet.consolidate()` is the spend it previews.*
 
-*The toolkit's `estimatedFee` and `estimatedSavings` are placeholders, not mass-based fees: the fee is a flat 1000 sompi per input and per output, and the savings compare it with spending each input alone. The real fee comes from the planner (`hardkas tx plan`, `sdk.tx.plan`) or `hardkas accounts consolidate`.*
+*The plan is the one `wallet.consolidate({ to, maxUtxos, feeRate, priority })` would sign now, with the same options: the same selection (the smallest spendable UTXOs first, at most `maxUtxos`, 70 by default), the same planner (the kaspa-wasm Generator), the same fee rate (`feeRate`, else the node's estimate for `priority`) and the same refusals, including the wallet's fee limit. Immature coinbase outputs are left out, said in `warnings`. `estimatedSavings` compares the fee with spending each input alone (one input, two outputs) at the same rate: a rough comparison, not a prediction. The default fits in one standard transaction: 70 Schnorr P2PK inputs pay 7,876,600 sompi at the relay minimum, within the default fee limit (0.1 KAS) up to 126 sompi/gram (`FEE_EXCEEDS_MAX` above it). A wallet holding more consolidates over several calls. A larger `maxUtxos` can select more inputs than one standard transaction holds (100 do not fit): they are refused (`MULTI_TRANSACTION_PLAN_REQUIRED`), here and by `wallet.consolidate()`. To sign at the rate the preview used, pass it on: `wallet.consolidate({ feeRate: plan.feeRate })`.*
 
 ## Granular Transaction Planning (Phase 1B)
 
-Beyond general consolidation, the UTXO Toolkit allows for explicit control over UTXO management without mutating the wallet state. All of these methods return a structured `Plan` (e.g., `SplitPlan`, `MergePlan`, `SweepPlan`) that describes exactly what the transaction will do.
+Beyond general consolidation, the UTXO Toolkit allows for explicit control over UTXO management without mutating the wallet state. All of these methods return a structured `Plan` (e.g., `SplitPlan`, `MergePlan`, `SweepPlan`) that describes the transaction's inputs and outputs. Each one is planned like `consolidate()`: by the wallet's own planner (the kaspa-wasm Generator) at the wallet's fee rate (`feeRate`, else the node's estimate for `priority`), with the planner's refusals and the wallet's fee limit; `feeRate` in the result is the rate it was planned at.
 
 ### Splitting UTXOs
 
@@ -75,6 +75,8 @@ const asymSplit = await wallet.utxos.splitPlan({
 });
 ```
 
+*`splitPlan` spends the named UTXO alone, through the wallet's payment planner. With `outputs`, those amounts go to the wallet and the change comes back to it (the planner turns only dust change into fee). With `intoCount`, the UTXO's value less the fee is cut into that many parts; the last one is the change and carries the remainder of the division. Refusals: `INSUFFICIENT_FUNDS_UPSTREAM` (the UTXO does not cover the outputs and the fee), `OUTPUT_BELOW_STANDARD_AMOUNT` and `CHANGE_BELOW_STANDARD_OUTPUT` (a part too small for a standard output), `NO_SPENDABLE_UTXOS` (a coinbase output not provably mature yet), `COVENANT_UTXO_NOT_PAYMENT_INPUT` (a covenant's UTXO) and `FEE_EXCEEDS_MAX`.*
+
 ### Merging Specific UTXOs
 
 If you want to merge specific UTXOs (e.g., all the dust UTXOs you analyzed earlier):
@@ -86,20 +88,25 @@ const merge = await wallet.utxos.mergePlan({
 });
 ```
 
+*`mergePlan` is a consolidation of exactly the named UTXOs into one output to the wallet, planned as `wallet.consolidate()` plans one, with the same refusals. An immature coinbase among them is left out (said in `warnings`); a UTXO named twice (by `txid` and by `txid:index`) is refused. When the named UTXOs are the wallet's smallest, the plan is the one `wallet.consolidate({ maxUtxos })` would sign.*
+
 ### Sweeping the Wallet
 
 To transfer the entire balance of the wallet to a destination address:
 
 ```typescript
 const sweep = await wallet.utxos.sweepPlan({
-  destinationAddress: "kaspatest:qz7u9..."
+  destinationAddress: "kaspasim:qz7u9..."
 });
+console.log(`Fee: ${sweep.estimatedFee} sompi at ${sweep.feeRate} sompi/gram`);
 ```
+
+*`sweepPlan` is the plan `wallet.sweep({ to })` would sign, without signing or sending it: the same planner (the kaspa-wasm Generator), the same fee rate (`feeRate`, else the node's estimate for `priority`) and the same refusals, including the wallet's fee limit. The network fee comes out of what is sent, also when the wallet holds a single UTXO (203,600 sompi for one Schnorr P2PK UTXO at the relay minimum). To sign at the rate the preview used, pass it on: `wallet.sweep({ to, feeRate: sweep.feeRate })`.*
 
 ## The "Plan Only" Philosophy
 
 In HardKAS, the Toolkit describes, plans, and diagnoses. The execution belongs to lower layers. 
-Methods like `splitPlan`, `mergePlan`, and `sweepPlan` will never broadcast a transaction or mutate the local database. They return a deterministic plan that you can inspect, serialize, simulate, or ask the user to approve before execution.
+Methods like `consolidate`, `splitPlan`, `mergePlan`, and `sweepPlan` will never broadcast a transaction or mutate the local database. They return a plan that you can inspect, serialize, simulate, or ask the user to approve before execution. A plan made without a `feeRate` follows the node's current fee estimate, so the same call can price differently later; give the `feeRate` to fix it.
 
 ## Coin Control Persistence (Phase 1C)
 

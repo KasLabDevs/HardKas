@@ -144,11 +144,11 @@ describe('G6 · PaymentToolkit: exact amounts, a real check, receipts that say w
         await expect(pt.check(inv.id)).rejects.toMatchObject({ code: 'PAYMENT_CHECK_NODE_FAILED', metadata: { checked: false } });
     });
 
-    it('a mainnet merchant address is never read (MAINNET_CONNECTION_DISABLED)', async () => {
+    it('Option B Phase 1 allows read-only check of a mainnet merchant invoice', async () => {
         const node = fakeNode([]);
         const pt = PaymentToolkit.openMerchant('kaspa:qmainnetmerchant', { storePath: storePath(), rpc: node });
         const inv = await pt.createInvoice({ amountSompi: 100_000_000n });
-        await expect(pt.check(inv.id)).rejects.toMatchObject({ code: 'MAINNET_CONNECTION_DISABLED' });
-        expect(node.calls).toEqual([]);
+        await expect(pt.check(inv.id)).resolves.toBe('pending');
+        expect(node.calls).toEqual(['kaspa:qmainnetmerchant']);
     });
 });

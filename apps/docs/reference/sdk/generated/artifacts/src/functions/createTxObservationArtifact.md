@@ -8,7 +8,7 @@
 
 > **createTxObservationArtifact**(`input`, `ctx`): `object`
 
-Defined in: [packages/artifacts/src/tx-observation.ts:126](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-observation.ts#L126)
+Defined in: packages/artifacts/src/tx-observation.ts:126
 
 Seals ONE observation (v5, FULL). No lineage (IC-2′.5). Refuses an incoherent
 observation instead of persisting a fact that contradicts itself.
@@ -266,6 +266,12 @@ The last chain block the scan reached: the next observation's cursor.
 
 Interim until D-Q1.a: describes the observer; it does NOT identify a node cryptographically.
 
+#### observer.isSynced?
+
+> `optional` **isSynced?**: `boolean`
+
+MB-05: node sync state reported by getServerInfo at observation time (unsynced nodes cannot upgrade status).
+
 #### observer.kind
 
 > **kind**: `"rpc"` \| `"synthetic"`
@@ -286,6 +292,12 @@ a node cryptographically (D-Q1.a stays blocked).
 #### observer.serverVersion?
 
 > `optional` **serverVersion?**: `string`
+
+#### observer.transport?
+
+> `optional` **transport?**: `"tls"` \| `"plaintext"`
+
+MB-06: transport security of the RPC connection ("tls" vs "plaintext").
 
 ### parents?
 

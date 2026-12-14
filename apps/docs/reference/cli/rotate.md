@@ -10,7 +10,7 @@ description: "Reference for the hardkas rotate command, with its arguments, opti
 
 ### Synopsis (Generated)
 
-**Purpose:** Archive the telemetry stream (.hardkas/telemetry/telemetry.jsonl) once it reaches 10 MiB beta
+**Purpose:** Archive the telemetry stream (.hardkas/telemetry/telemetry.jsonl) once it reaches 10 MiB stable
 
 #### Options
 

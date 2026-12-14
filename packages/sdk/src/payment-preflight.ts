@@ -86,7 +86,15 @@ export async function preflightPaymentSend(input: {
   readonly rawTransaction: unknown;
   readonly txId: string;
   readonly node: V1PreflightNode;
-}): Promise<{ evidence: V1PreflightEvidence }> {
+}): Promise<{
+  evidence: V1PreflightEvidence;
+  /**
+   * MAINNET-ONE-DOOR-1: every input as the node listed it for this check, in the transaction's order — what the review of
+   * a mainnet send shows (the inputs' total and the fee) and what the check after the question must find again. Never
+   * recorded (the submission records `evidence` only).
+   */
+  verifiedInputs: ReadonlyArray<{ readonly key: string; readonly amountSompi: bigint; readonly scriptPublicKey: string }>;
+}> {
   const { plan, node } = input;
   const parsed = parseSignedTransactionPayload(input.rawTransaction);
   if (!parsed.ok) throw fail("PREFLIGHT_SIGNATURE_UNVERIFIABLE", `the signed payload cannot be read (${parsed.reason})`);
@@ -187,6 +195,7 @@ export async function preflightPaymentSend(input: {
     }
   });
   return {
-    evidence: { ...(observedAt !== undefined ? { observedAtDaaScore: observedAt.toString() } : {}), inputs: entries.length, scope: "observer-local", guarantee: entries.some((e) => e.scheme === "ecdsa") ? PAYMENT_PREFLIGHT_GUARANTEE_ECDSA : PAYMENT_PREFLIGHT_GUARANTEE }
+    evidence: { ...(observedAt !== undefined ? { observedAtDaaScore: observedAt.toString() } : {}), inputs: entries.length, scope: "observer-local", guarantee: entries.some((e) => e.scheme === "ecdsa") ? PAYMENT_PREFLIGHT_GUARANTEE_ECDSA : PAYMENT_PREFLIGHT_GUARANTEE },
+    verifiedInputs: entries.map((e) => ({ key: e.key, amountSompi: e.utxo.amountSompi, scriptPublicKey: e.utxo.scriptPublicKey.toLowerCase() }))
   };
 }

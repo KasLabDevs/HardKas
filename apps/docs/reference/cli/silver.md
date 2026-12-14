@@ -68,7 +68,7 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 
 ### Synopsis (Generated)
 
-**Purpose:** Compile SilverScript with the managed silverc v1.0.0 and record its provenance
+**Purpose:** Compile SilverScript with the managed silverc v1.0.0 and record its provenance stable
 
 #### Arguments
 
@@ -103,7 +103,7 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 
 ### Synopsis (Generated)
 
-**Purpose:** Reproduce a compile record with the managed silverc (byte-for-byte)
+**Purpose:** Reproduce a compile record with the managed silverc (byte-for-byte) stable
 
 #### Arguments
 
@@ -120,7 +120,7 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 
 ### Synopsis (Generated)
 
-**Purpose:** Run a compiled contract's tests on the SilverScript runner (cli-debugger) experimental (script engine on scenario transactions, verdict level SCRIPT_VM; not transaction validity), or with --on-node on a Kaspa node (each case's real transaction, verdict level CONSENSUS_SIMNET on simnet; a case no real transaction reproduces is NOT_REPRODUCIBLE, never a pass). Exit codes: 0 every test passed; 1 a test failed (SILVER_TEST_FAILED) or the runner gave no verdict (SILVER_RUNNER_FAILED, _START_FAILED, _CHANGED, _TIMEOUT, _OUTPUT_UNRECOGNIZED, _PROTOCOL_ERROR or _INTERNAL_ERROR), with --on-node a case without a node verdict (SILVER_TEST_INCONCLUSIVE, SILVER_TEST_NOT_REPRODUCIBLE) or a run the node setup or a send stopped (SILVER_TEST_FUNDING_FAILED, SILVER_SUBMIT_NOT_SENT, SILVER_SUBMIT_OUTCOME_UNKNOWN, SILVER_CONFIRMATION_TIMEOUT); 2 usage; 3 runner refused by the trust policy (SILVER_RUNNER_UNVERIFIED), or a network refused by policy; 4 tampered compile record
+**Purpose:** Run a compiled contract's tests. On the SilverScript runner (cli-debugger), the default: experimental (script engine on scenario transactions, verdict level SCRIPT_VM; not transaction validity). With --on-node, on a Kaspa node: preview, proven on simnet and exercised on Testnet-10 (each case's real transaction, verdict level CONSENSUS_SIMNET on simnet and CONSENSUS_NODE elsewhere; a case no real transaction reproduces is NOT_REPRODUCIBLE, never a pass). Exit codes: 0 every test passed; 1 a test failed (SILVER_TEST_FAILED) or the runner gave no verdict (SILVER_RUNNER_FAILED, _START_FAILED, _CHANGED, _TIMEOUT, _OUTPUT_UNRECOGNIZED, _PROTOCOL_ERROR or _INTERNAL_ERROR), with --on-node a case without a node verdict (SILVER_TEST_INCONCLUSIVE, SILVER_TEST_NOT_REPRODUCIBLE) or a run the node setup or a send stopped (SILVER_TEST_FUNDING_FAILED, SILVER_SUBMIT_NOT_SENT, SILVER_SUBMIT_OUTCOME_UNKNOWN, SILVER_CONFIRMATION_TIMEOUT); 2 usage; 3 runner refused by the trust policy (SILVER_RUNNER_UNVERIFIED), or a network refused by policy; 4 tampered compile record
 
 #### Arguments
 
@@ -150,7 +150,7 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 
 ### Synopsis (Generated)
 
-**Purpose:** Fund a compiled contract's P2SH output on a Kaspa node (the canonical localnet, or the node --url / the workspace names)
+**Purpose:** Fund a compiled contract's P2SH output on a Kaspa node (the canonical localnet, or the node --url / the workspace names). As transaction v0, the default: stable; with --tx-version 1, the SDK's v1 engine: preview
 
 #### Arguments
 
@@ -177,7 +177,7 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 
 ### Synopsis (Generated)
 
-**Purpose:** Spend a deployed contract output through one of its entries
+**Purpose:** Spend a deployed contract output through one of its entries. As transaction v0, the default: stable; with --tx-version 1, the SDK's v1 engine: preview
 
 #### Arguments
 
@@ -210,7 +210,7 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 
 ### Synopsis (Generated)
 
-**Purpose:** Create a covenant: bind a new output to the covenant id the SDK derives
+**Purpose:** Create a covenant: bind a new output to the covenant id the SDK derives preview
 
 #### Arguments
 
@@ -239,7 +239,7 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 
 ### Synopsis (Generated)
 
-**Purpose:** Advance a 1:1 auth-bound covenant: successor state compiled by silverc, same covenant id
+**Purpose:** Advance a 1:1 auth-bound covenant: successor state compiled by silverc, same covenant id preview
 
 #### Arguments
 
@@ -272,7 +272,7 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 
 ### Synopsis (Generated)
 
-**Purpose:** A covenant's lineage and state (its id, or one of its covenant records): genesis anchored by its recomputed id, transitions linked by outpoints, the tip checked at the node
+**Purpose:** A covenant's lineage and state (its id, or one of its covenant records): genesis anchored by its recomputed id, transitions linked by outpoints, the tip checked at the node preview
 
 #### Arguments
 
@@ -293,7 +293,7 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 
 ### Synopsis (Generated)
 
-**Purpose:** Create a covenant with one or more outputs, each holding its own state, all bound to the one covenant id the SDK derives (what an N:M transition spends): planned, checked, signed and sent by the SDK's v1 engine. `genesis` keeps the one-output form and its record
+**Purpose:** Create a covenant with one or more outputs, each holding its own state, all bound to the one covenant id the SDK derives (what an N:M transition spends): planned, checked, signed and sent by the SDK's v1 engine. `genesis` keeps the one-output form and its record preview
 
 #### Arguments
 
@@ -322,7 +322,7 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 
 ### Synopsis (Generated)
 
-**Purpose:** Advance a covenant through any transition its declaration allows — one input to several continuations (1:N), several inputs with a leader and delegates (N:M), or none (termination) — planned, checked against the node and the compiler before any key is read, signed and sent by the SDK's v1 engine. &lt;record&gt; is the covenant's compile record (its template); `transition` keeps the 1:1 form and its records
+**Purpose:** Advance a covenant through any transition its declaration allows — one input to several continuations (1:N), several inputs with a leader and delegates (N:M), or none (termination) — planned, checked against the node and the compiler before any key is read, signed and sent by the SDK's v1 engine. &lt;record&gt; is the covenant's compile record (its template); `transition` keeps the 1:1 form and its records preview
 
 #### Arguments
 
@@ -361,7 +361,7 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 
 ### Synopsis (Generated)
 
-**Purpose:** Plan a v1 transaction (genesis, transition, multi-transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings
+**Purpose:** Plan a v1 transaction (genesis, transition, multi-transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings preview
 
 #### Arguments
 
@@ -379,7 +379,7 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 
 ### Synopsis (Generated)
 
-**Purpose:** Sign a v1 plan (its path or artifact id) with the SDK's engine: checked against the node and the compiler first, no key read for a plan it refuses
+**Purpose:** Sign a v1 plan (its path or artifact id) with the SDK's engine: checked against the node and the compiler first, no key read for a plan it refuses preview
 
 #### Arguments
 
@@ -398,7 +398,7 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 
 ### Synopsis (Generated)
 
-**Purpose:** Prepare a draft of a v1 plan (its path or artifact id): checked against the node and the compiler now, its signature slots unsigned
+**Purpose:** Prepare a draft of a v1 plan (its path or artifact id): checked against the node and the compiler now, its signature slots unsigned preview
 
 #### Arguments
 
@@ -416,7 +416,7 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 
 ### Synopsis (Generated)
 
-**Purpose:** Sign one account's slots of a draft with its local key (the draft checked first; each signature verified before it is kept)
+**Purpose:** Sign one account's slots of a draft with its local key (the draft checked first; each signature verified before it is kept) preview
 
 #### Arguments
 
@@ -438,7 +438,7 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 
 ### Synopsis (Generated)
 
-**Purpose:** Combine drafts signed by different parties: the same transaction and slots, every signature verified (one bad signature refuses all)
+**Purpose:** Combine drafts signed by different parties: the same transaction and slots, every signature verified (one bad signature refuses all) preview
 
 #### Arguments
 
@@ -456,7 +456,7 @@ description: "Reference for the hardkas silver commands (audit, preflight, docto
 
 ### Synopsis (Generated)
 
-**Purpose:** Finalize a fully signed draft into the signed transaction (checked against the node and the compiler again, every signature verified)
+**Purpose:** Finalize a fully signed draft into the signed transaction (checked against the node and the compiler again, every signature verified) preview
 
 #### Arguments
 

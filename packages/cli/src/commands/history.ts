@@ -9,7 +9,8 @@ import { HardkasCliError, HardkasExitCode } from "../cli-errors.js";
  * says what it covered — where the window starts and ends, whether it reached the tip or the pruning point — and what it
  * did not. This workspace's own records (submissions, receipts) are merged in. Read-only: nothing is planned, signed or
  * sent. The node is the `rpc` commands' (resolveRpcTarget); mainnet (a name, an alias, the workspace's own, a mainnet
- * address, a node that says it) is refused before anything is read.
+ * address, a node that says it) is refused before anything is read only while MAINNET_CONNECTIONS_ENABLED is off. It is
+ * on in this build: a mainnet history is read from the node --url names or the workspace declares for that network.
  */
 
 interface HistoryOptions {
@@ -21,6 +22,7 @@ interface HistoryOptions {
   timeout?: string;
   network?: string;
   url?: string;
+  insecureTransport?: boolean;
   workspaceRecords?: boolean;
   json?: boolean;
 }
@@ -50,7 +52,7 @@ export function registerHistoryCommand(program: Command) {
   program
     .command("history <address>")
     .description(
-      "The history of an address over a bounded window of a Kaspa node's selected chain: every transaction accepted in it that pays the address or spends an output of it, with its depth; this workspace's own records merged in. The result says what the window covered and what it did not. Read-only; mainnet is refused"
+      "The history of an address over a bounded window of a Kaspa node's selected chain: every transaction accepted in it that pays the address or spends an output of it, with its depth; this workspace's own records merged in. The result says what the window covered and what it did not. Read-only (public endpoints require wss://)"
     )
     .option("--since <blockOrDaa>", HISTORY_SINCE_HELP)
     .option("--lookback <chainBlocks>", "Default window: chain blocks back from the node's sink (default 1000, at most 100000)")
@@ -60,6 +62,7 @@ export function registerHistoryCommand(program: Command) {
     .option("--timeout <seconds>", "Deadline for the whole read (default 60, at most 600): a window cut short by it says so")
     .option("--network <name>", "Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet)")
     .option("--url <url>", "Node wRPC (JSON) endpoint")
+    .option("--insecure-transport", "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE)")
     .option("--no-workspace-records", "Do not merge this workspace's own records (submissions, receipts) into the history")
     .option("--json", "Output as JSON", false)
     .action(async (address: string, options: HistoryOptions) => {
@@ -92,7 +95,8 @@ export async function runHistory(address: string, options: HistoryOptions): Prom
     }
   }
   const config = await workspaceConfigForGuard();
-  // MAINNET TOTAL LOCKDOWN: a mainnet network (any spelling, an alias, the workspace's own) or a mainnet address, first
+  // MAINNET POLICY: a mainnet network (any spelling, an alias, the workspace's own) or a mainnet address, first — refused
+  // only while MAINNET_CONNECTIONS_ENABLED is off (on in this build: these return)
   refuseMainnetConnection(config, [options.network], "hardkas history", options.network === undefined && options.url === undefined);
   if (/^kaspa:/i.test(String(address).trim())) refuseMainnetConnection(config, ["mainnet"], `hardkas history: ${address} is a mainnet address; nothing was contacted`);
 
@@ -112,11 +116,11 @@ export async function runHistory(address: string, options: HistoryOptions): Prom
   }
 
   const { resolveRpcTarget } = await import("../runners/rpc-target.js");
-  const target = await resolveRpcTarget({ url: options.url, network: options.network });
+  const target = await resolveRpcTarget({ url: options.url, network: options.network, insecureTransport: options.insecureTransport });
   // the network the history reads as: the one the node must prove; for a raw endpoint, the one the address names
   const core = await import("@hardkas/core");
   const hint = core.addressPrefixNetworkHint(String(address).trim());
-  const networkId = target.expectedNetworkId ?? (hint === "simnet" || hint === "devnet" ? hint : undefined);
+  const networkId = target.expectedNetworkId ?? (hint === "simnet" || hint === "devnet" ? hint : hint === "mainnet" ? "mainnet" : undefined);
   if (!networkId) {
     throw new HardkasCliError(
       "ADDRESS_HISTORY_USAGE",
@@ -125,12 +129,18 @@ export async function runHistory(address: string, options: HistoryOptions): Prom
     );
   }
   refuseMainnetConnection(config, [networkId], "hardkas history");
+  core.assertSecureEndpointTransport(target.url, {
+    networkId,
+    allowInsecureTransport: target.allowInsecureTransport,
+    context: "hardkas history"
+  });
 
   const { JsonWrpcKaspaClient } = await import("@hardkas/kaspa-rpc");
   const { readAddressHistory } = await import("@hardkas/sdk");
   const client = new JsonWrpcKaspaClient({
     rpcUrl: target.url,
     ...(target.expectedNetworkId ? { expectedNetworkId: target.expectedNetworkId } : {}),
+    ...(target.allowInsecureTransport === true ? { allowInsecureTransport: true } : {}),
     timeoutMs: Math.min(timeoutMs ?? 60_000, 30_000)
   });
   let result: Awaited<ReturnType<typeof readAddressHistory>>;

@@ -45,7 +45,17 @@ describe("HardkasOptions.rpcUrl", () => {
     }
   });
 
-  it("refuses mainnet even when explicit rpcUrl is supplied (MAINNET_CONNECTION_DISABLED)", async () => {
+  it("opens mainnet read-only with explicit wss rpcUrl and enforces TLS (MB-06) while keeping signing refused in Phase 1", async () => {
+    await expect(
+      Hardkas.open({
+        cwd: ws,
+        autoBootstrap: true,
+        network: "mainnet",
+        rpcUrl: "ws://mainnet.example.invalid:16110",
+        policy: { allowPublic: true }
+      })
+    ).rejects.toMatchObject({ code: "INSECURE_TRANSPORT_FORBIDDEN" });
+
     const main = await Hardkas.open({
       cwd: ws,
       autoBootstrap: true,
@@ -54,9 +64,10 @@ describe("HardkasOptions.rpcUrl", () => {
       policy: { allowPublic: true }
     });
     try {
-      await expect(main.rpc.getServerInfo()).rejects.toMatchObject({ code: "MAINNET_CONNECTION_DISABLED" });
-      await expect(main.tx.plan({ from: "alice", to: "bob", amount: "1" })).rejects.toMatchObject({
-        code: "MAINNET_CONNECTION_DISABLED"
+      expect(main.rpc).toBeInstanceOf(JsonWrpcKaspaClient);
+      expect((main.rpc as any).url).toBe("wss://mainnet.example.invalid/wrpc");
+      await expect(main.tx.sign({ schema: "hardkas.txPlan", networkId: "mainnet", mode: "rpc", inputs: [], outputs: [] } as any)).rejects.toMatchObject({
+        code: "MAINNET_SIGNING_DISABLED"
       });
     } finally {
       await main.close();

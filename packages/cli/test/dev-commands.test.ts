@@ -37,6 +37,13 @@ describe("CLI dev namespace", () => {
   // `dev doctor` moved to the l2 extension (L2-EXT stage 2): its test is packages/ext-l2/test/dev-doctor.test.ts.
   // NEW-11: its L1 checks stayed in the core as `doctor workspace`; the same envelope test, on the same mocks.
   it("doctor workspace outputs stable JSON envelope when --json is passed", async () => {
+    // MA-03: on POSIX the config the walk finds must pass the trust check (@hardkas/config trust.ts), which resolves the
+    // file and stats it and its directory. Under the automock those two reads returned nothing, the check threw, and the
+    // report came out failed on Linux and macOS (Windows has no such check). Here they are the real reads, of the
+    // repository's own hardkas.config.ts.
+    const realFs = await vi.importActual<typeof fs>("node:fs");
+    vi.mocked(fs.statSync).mockImplementation(realFs.statSync as any);
+    vi.mocked(fs.realpathSync.native).mockImplementation(realFs.realpathSync.native as any);
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     const result = await collectWorkspaceDoctorChecks({});
     await renderWorkspaceDoctorReport(result, {

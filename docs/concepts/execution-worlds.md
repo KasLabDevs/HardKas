@@ -64,10 +64,11 @@ Use it for test-driven development, CI and fast iteration: it needs no Docker an
   until it is final.
 - **Replay:** refused, as on localnet.
 
-**Mainnet is locked down in this release.** HardKAS makes no connection to a mainnet node (reads included, even to an
-endpoint you declare), signs nothing for it and broadcasts nothing to it (`MAINNET_CONNECTION_DISABLED`,
-`MAINNET_SIGNING_DISABLED`, `MAINNET_BROADCAST_DISABLED`). No flag, option, variable or setting enables it. Mainnet
-records are verified offline only. See the [security model](./security-model.md#mainnet-is-locked-down).
+**Mainnet (experimental, read-only).** HardKAS 1.0.2 reads a mainnet node that you name (`wss://` for a node on
+another machine). It signs nothing, asks no wallet to sign and sends nothing there (`MAINNET_SIGNING_DISABLED`,
+`MAINNET_BROADCAST_DISABLED`); it never uses a key of its own there, and SilverScript covenants, KCC-20, escrow, ZK and
+version-1 transactions stay refused. 1.0.1 and earlier refuse mainnet entirely. See the
+[security model](./security-model.md#mainnet).
 
 ## The ExecutionTarget
 
@@ -158,7 +159,8 @@ a bare address.
 | **Signing** | synthetic | local keystore or plaintext key | local keystore, or a browser wallet (experimental) |
 | **Balances from** | `.hardkas/localnet.json` | the local node | the configured node |
 
-Mainnet is locked down: no keys, no connection, no broadcast.
+Mainnet (experimental, read-only in 1.0.2): HardKAS holds no key there, asks no wallet to sign and broadcasts
+nothing ([security model](./security-model.md#mainnet)).
 
 The [quickstart](../start/quickstart.md) runs the simulator end to end, and [What works](../start/what-works.md)
 lists what each world has been checked against.

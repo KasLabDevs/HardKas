@@ -61,7 +61,7 @@ Example:
 hardkas tx send signed.json --network mainnet --provider rpc --url ws://...
 ```
 
-If `signed.json` was created for `simulated`, `simnet`, or `testnet-10`, the network context no longer matches. HardKas aborts before submitting to RPC (`EXECUTION_NETWORK_MISMATCH`). (With `--network mainnet` it aborts in any case: mainnet is locked down, `MAINNET_BROADCAST_DISABLED` / `MAINNET_CONNECTION_DISABLED`, before anything connects.)
+If `signed.json` was created for `simulated`, `simnet`, or `testnet-10`, the network context no longer matches. HardKas aborts before submitting to RPC (`EXECUTION_NETWORK_MISMATCH`). (HardKAS 1.0.2 sends nothing on mainnet: a mainnet send is refused with `MAINNET_BROADCAST_DISABLED`; see the [security model](./security-model.md#mainnet).)
 
 ## Incorrect: Using The Wrong Provider
 

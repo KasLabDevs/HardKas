@@ -148,7 +148,7 @@ async function startChainFake(label: string, opts: ChainFakeOptions = {}): Promi
         }
         case "getMempoolEntry":
           if (submitted && params?.transactionId === submitted.txid && !accepted()) {
-            return ok({ mempoolEntry: { fee: 2036, isOrphan: false, transaction: submitted.transaction } });
+            return ok({ mempoolEntry: { fee: 2036, is_orphan: false, transaction: submitted.transaction } });
           }
           return err(`Transaction ${params?.transactionId} not found`);
         case "submitTransaction": {

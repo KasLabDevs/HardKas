@@ -8,11 +8,11 @@
 
 > **connectBrowserWallet**(`kind`, `options`): `Promise`\<[`BrowserWalletSession`](../interfaces/BrowserWalletSession.md)\>
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:297](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L297)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:391
 
-Connects to a browser wallet for transactions on `options.networkId`: mainnet refused before the wallet is touched; the
-extension looked up now; the connection asked (a popup); the active address and network read and checked; the
-session dropped on `accountsChanged` / `networkChanged`.
+Connects to a browser wallet for transactions on `options.networkId`: mainnet refused before the wallet is touched
+while MAINNET_WALLET_SIGNING_ENABLED is off (on in this build); the extension looked up now; the connection asked (a
+popup); the active address and network read and checked; the session dropped on `accountsChanged` / `networkChanged`.
 
 ## Parameters
 

@@ -16,7 +16,8 @@ import {
 import {
   HardkasError,
   HardkasSchemas,
-  assertMainnetTransactionsDisabled,
+  assertMainnetFeatureDisabled,
+  assertNoHardkasKeyOnMainnet,
   declaredNetworkIdOf,
   kaspaSighashInputsFromWasm,
   loadManagedKaspaWasmSync,
@@ -41,6 +42,8 @@ import {
 } from "@hardkas/artifacts";
 import type { Hardkas } from "./index.js";
 import { assertSdkMayConnect } from "./mainnet-lockdown.js";
+// TX-SEND-STAGE-1: where a failed tx.send stood (an error's code or text alone never says that nothing was sent)
+import { txSendFailureStage } from "./tx.js";
 
 /*
  * ESCROW-LIFECYCLE-1 · the v2 escrow (EscrowFull, EscrowSplit) lifecycle outside the dev server.
@@ -755,6 +758,10 @@ export class HardkasEscrow {
 
   /** Mainnet first (nothing read), then a Kaspa node world (never the simulator). */
   private guard(operation: string, ...networks: unknown[]): void {
+    const config = this.sdk?.config?.config;
+    const own = typeof this.sdk?.network === "string" ? this.sdk.network : undefined;
+    const named = networks.flatMap((n) => (typeof n === "string" ? [n, declaredNetworkIdOf(config, n)] : []));
+    assertMainnetFeatureDisabled("connect", [own, declaredNetworkIdOf(config, own), ...named], `sdk.escrow.${operation}`);
     assertSdkMayConnect(this.sdk, `sdk.escrow.${operation}`, ...networks);
     const e = this.sdk.execution;
     if (e.mode === "simulator" || e.domain !== "kaspa-l1") {
@@ -917,13 +924,13 @@ export class HardkasEscrow {
 
   /** The record of escrow `id` in this workspace (no node is contacted). */
   async status(id: string): Promise<EscrowRecord> {
-    assertSdkMayConnect(this.sdk, "sdk.escrow.status");
+    this.guard("status");
     return this.load(id);
   }
 
   /** Every escrow recorded in this workspace. */
   async list(): Promise<EscrowRecord[]> {
-    assertSdkMayConnect(this.sdk, "sdk.escrow.list");
+    this.guard("list");
     return this.list_();
   }
 
@@ -939,7 +946,8 @@ export class HardkasEscrow {
     return this.locked(id, "fund", async () => {
       const record = this.load(id);
       this.assertRecordNetwork(record, "fund");
-      assertMainnetTransactionsDisabled("broadcast", [record.networkId, this.sdk.network, this.networkId], "sdk.escrow.fund");
+      assertNoHardkasKeyOnMainnet([record.networkId, this.sdk.network, this.networkId], "sdk.escrow.fund");
+      assertMainnetFeatureDisabled("broadcast", [record.networkId, this.sdk.network, this.networkId], "sdk.escrow.fund");
       const already = escrowFundingRefusal(record);
       if (already) throw escrowRefusalError(already);
       const account: any = await this.sdk.accounts.resolve(options.account);
@@ -1084,7 +1092,8 @@ export class HardkasEscrow {
     return this.locked(id, "sign", async () => {
       const record = this.load(id);
       this.assertRecordNetwork(record, "sign");
-      assertMainnetTransactionsDisabled("sign", [record.networkId, this.sdk.network, this.networkId], "sdk.escrow.sign");
+      assertNoHardkasKeyOnMainnet([record.networkId, this.sdk.network, this.networkId], "sdk.escrow.sign");
+      assertMainnetFeatureDisabled("sign", [record.networkId, this.sdk.network, this.networkId], "sdk.escrow.sign");
       const check = escrowSignCheck(record, options.role);
       if (!check.ok) throw escrowRefusalError(check);
       const privateKey = await this.keyOf(options, check.publicKeyHex, id);
@@ -1193,7 +1202,8 @@ export class HardkasEscrow {
    */
   async signRequest(request: EscrowReleaseRequest, options: EscrowSignOptions): Promise<{ request: EscrowReleaseRequest; role: string; signature: string }> {
     this.guard("signRequest", (request as any)?.networkId);
-    assertMainnetTransactionsDisabled("sign", [(request as any)?.networkId, (request as any)?.draft?.networkId, this.sdk.network, this.networkId], "sdk.escrow.signRequest");
+    assertNoHardkasKeyOnMainnet([(request as any)?.networkId, (request as any)?.draft?.networkId, this.sdk.network, this.networkId], "sdk.escrow.signRequest");
+    assertMainnetFeatureDisabled("sign", [(request as any)?.networkId, (request as any)?.draft?.networkId, this.sdk.network, this.networkId], "sdk.escrow.signRequest");
     const { record } = await this.verifyRequest(request);
     const check = escrowSignCheck(record, options.role);
     if (!check.ok) throw escrowRefusalError(check);
@@ -1253,7 +1263,7 @@ export class HardkasEscrow {
     return this.locked(id, "release", async () => {
       const record = this.load(id);
       this.assertRecordNetwork(record, "release");
-      assertMainnetTransactionsDisabled("broadcast", [record.networkId, this.sdk.network, this.networkId], "sdk.escrow.release");
+      assertMainnetFeatureDisabled("broadcast", [record.networkId, this.sdk.network, this.networkId], "sdk.escrow.release");
       const ready = checkEscrowRelease(record, id);
       if (!ready.ok) throw escrowRefusalError(ready);
       // the funding the release spends is in the node's UTXO set as recorded: a release is never sent ahead of its
@@ -1385,10 +1395,14 @@ export class HardkasEscrow {
     const txId = String(signed?.txId ?? "").toLowerCase();
     let r: any;
     try {
-      r = await this.sdk.tx.send(signed);
+      r = await this.sdk.tx.send(signed, { resolveOnFailure: true });
     } catch (e: any) {
       const message = messageOf(e);
       const code = typeof e?.code === "string" ? e.code : undefined;
+      // TX-SEND-STAGE-1: an error that left tx.send once its submit call started may follow a broadcast, whatever its code
+      // or text says (a plugin's hook, the ledger, the lock's release): unknown, never "not sent" (resolveOnFailure above:
+      // the node's own refusal comes back as a result, not as an error)
+      if (txSendFailureStage(e) !== "before-submit") return { outcome: "unknown", message, ...(code ? { code } : {}) };
       if (code === "ALREADY_SUBMITTED") return { outcome: "accepted", txId };
       // one submission per txId: a transaction the node already refused (recorded) is final, never sent again
       if (code === "TX_ALREADY_SUBMITTED" && typeof e?.metadata?.recordedRejection === "string") return { outcome: "rejected", message, code };

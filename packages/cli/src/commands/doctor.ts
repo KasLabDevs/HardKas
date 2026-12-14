@@ -19,10 +19,10 @@ export function registerDoctorCommand(program: Command, extensions: ExtensionReg
   program
     .command("doctor [module]")
     .description(
-      `Perform a full system diagnostic and health report: local configuration, then the workspace's node (connectivity, network identity, sync, capability for a flow); mainnet is never contacted ${UI.maturity("stable")}`
+      `Perform a full system diagnostic and health report: local configuration, then the workspace's node (connectivity, network identity, sync, capability for a flow); a public network (a testnet or mainnet) only with the payments' opt-in ${UI.maturity("stable")}`
     )
     .option("--json", "Output results as stable JSON schema", false)
-    .option("--network <name>", "Check the node of this network of hardkas.config.ts (default: the workspace's network; mainnet is refused, a public testnet needs the payments' opt-in)")
+    .option("--network <name>", "Check the node of this network of hardkas.config.ts (default: the workspace's network; a public network, a testnet or mainnet, needs the payments' opt-in)")
     .option("--url <url>", "Check the node at this endpoint, as the node of --network (default: the workspace's network)")
     .option("--flow <flows>", "Report the node's capability for these flows and fail when one is not ready: payment, silver, covenant (comma-separated)")
     .option("--timeout <ms>", "Bound the node check: connect and answer within this many milliseconds (default 8000)")
@@ -871,8 +871,9 @@ export async function runDoctorChecks(
   // --- 6. The node: connectivity, network identity, sync, capability (RC1-R2 · D4) ---
   // It replaces HARDKAS-NETWORK-PORTABILITY-1 C6 (the public endpoint only) and the canonical localnet's RPC probe that
   // ran in every workspace: now the workspace's own node (or --url/--network), whatever its network, with a bounded
-  // timeout; mainnet and a public testnet without the payments' opt-in are never contacted; the canonical localnet only
-  // when it is the workspace's node and Docker reports it running.
+  // timeout; a public network (a testnet, mainnet) without the payments' opt-in is never contacted (mainnet not at all
+  // while MAINNET_CONNECTIONS_ENABLED is off; it is on in this build); the canonical localnet only when it is the
+  // workspace's node and Docker reports it running.
   const diagnosis = await node.diagnoseNode({
     root,
     url: opts.url,

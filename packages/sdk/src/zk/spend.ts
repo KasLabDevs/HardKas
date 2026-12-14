@@ -1,4 +1,4 @@
-import { HardkasError, assertMainnetTransactionsDisabled, declaredNetworkIdOf, loadManagedKaspaWasmSync, silverP2shLock } from "@hardkas/core";
+import { HardkasError, assertMainnetFeatureDisabled, declaredNetworkIdOf, loadManagedKaspaWasmSync, silverP2shLock } from "@hardkas/core";
 import { buildV1WasmTransaction, createWorkspaceV1Facts, v1NodeUtxoOf, v1SignedArtifact, type V1EngineFacts } from "@hardkas/accounts";
 import type { TxPlanArtifact, ZkVerificationFact } from "@hardkas/artifacts";
 import type { Hardkas } from "../index.js";
@@ -136,7 +136,7 @@ export async function spendR0Groth16Lock(sdk: Hardkas, params: ZkSpendParams): P
   const network = String(sdk.network);
   const config: any = sdk.config?.config;
   const declared = declaredNetworkIdOf(config, network) ?? network;
-  assertMainnetTransactionsDisabled("broadcast", [network, declared, (sdk.execution as any)?.network], "zk.toccata.spend");
+  assertMainnetFeatureDisabled("broadcast", [network, declared, (sdk.execution as any)?.network], "zk.toccata.spend");
   if ((sdk.execution as any)?.mode === "simulator") {
     throw spendError("ZK_SPEND_NODE_REQUIRED", `This instance runs the simulator (network ${network}), which cannot run the Groth16 precompile: a ZK spend goes to a Kaspa node.`);
   }

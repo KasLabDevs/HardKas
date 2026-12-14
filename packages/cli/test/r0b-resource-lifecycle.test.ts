@@ -147,7 +147,10 @@ describe("RESOURCE-LIFECYCLE-1 · a finite command closes what it opened and end
       "runners/silver-onchain-runner.ts#openSilverSdk": "returns the SDK (closing it when it refuses the workspace); withEngine in commands/silver.ts, its only caller, closes it in its finally",
       // R3 · the escrow lifecycle and ZK spend commands open their SDK the same way
       "commands/escrow.ts#openEscrowSdk": "returns the SDK (closing it when the workspace is not a node network); withEscrowSdk and withEscrowNode, its only callers, close it in their finally",
-      "commands/zk.ts#openZkSdk": "returns the SDK (closing it when the workspace has no node execution); runZkSpend, its only caller, closes it and the node's client in its finally"
+      "commands/zk.ts#openZkSdk": "returns the SDK (closing it when the workspace has no node execution); runZkSpend, its only caller, closes it and the node's client in its finally",
+      "runners/rpc-compare-runner.ts#createIsolatedAddressClient": "tracked in isolatedClients and closed in both compareUtxosAcrossNodes's finally and runRpcCompare's finally",
+      // MAINNET-ONE-DOOR-1 (R-14) · the mainnet wallet route reads the plan from the workspace's store through the SDK
+      "runners/pskt/mutating.ts#openMainnetWalletSdk": "returns the SDK; exportMainnetPskt and importExternalSignedPsktOnMainnet, its only callers, close it in their finally"
     };
     const srcRoot = path.resolve(__dirname, "../src");
     const files: string[] = [];

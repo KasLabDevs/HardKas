@@ -148,7 +148,7 @@ describe("Wave 1.3 · SDK producers", () => {
     await sdk.artifacts.write(signed);
     vi.spyOn(sdk.rpc, "submitTransaction").mockRejectedValue(new Error("Rejected transaction: orphan"));
 
-    const sent: any = await sendAsRpc(sdk, signed, "http://127.0.0.1:16110");
+    const sent: any = await sendAsRpc(sdk, signed, "http://127.0.0.1:16110", undefined, { resolveOnFailure: true });
     expect(sent.submitted).toBe(false);
     expect(sent.submission.submitResult.accepted).toBe(false);
     expect(sent.submission.submitResult.error).toContain("orphan");

@@ -45,7 +45,7 @@ The boundary differs per network:
 | Network | Default | What opens it |
 | :-- | :-- | :-- |
 | Kaspa L1 **testnet** | closed | `network.allowPublic: true` in `hardkas.config.ts` (which also requires `experimental: true`), or `policy: { allowPublic: true }` when creating the SDK. Once open, the CLI and SDK can plan, sign and send on testnet. HardKAS has not qualified that path for this release. |
-| Kaspa L1 **mainnet** | **locked down**: no connection (reads included), no signature, no broadcast | Nothing (MAINNET TOTAL LOCKDOWN, owner decision 2026-11-09, until the product is complete, independently audited and the owner authorizes it). One common layer refuses it before any connection: the endpoint authority (`config/src/endpoint.ts`), the RPC transport (`kaspa-rpc/src/upstream/session.ts`) and `core/src/mainnet-policy.ts` (`MAINNET_CONNECTION_DISABLED`, `MAINNET_SIGNING_DISABLED`, `MAINNET_BROADCAST_DISABLED`). `allowPublic`, `experimental`, `allowMainnet`, an external signer, a direct call or a `HARDKAS_*` variable do not lift it. Only offline operations remain (integrity checks of mainnet records, address derivation), and none produces a signed mainnet transaction. A Toccata ZK spend counts as signed (its signature script is the authorization): `buildR0Groth16Transaction` / `buildR0Groth16Plan` refuse mainnet with `MAINNET_SIGNING_DISABLED`. No mainnet lock is built either (P37): `zk toccata build-scripts` / `buildR0Groth16Scripts` refuse a mainnet address network in any spelling, or a bound payout or change address of mainnet, with `MAINNET_SIGNING_DISABLED` (no address, no signature script). No mainnet key enters the account store (P36): `accounts real generate` and `accounts real import` refuse a mainnet network (any spelling, or a config alias declaring it) and a mainnet address with `MAINNET_SIGNING_DISABLED`; existing accounts are untouched. Limit: a Kaspa signature names no network, so a key (or recovery phrase) imported for a test network that also holds mainnet funds signs transactions that are valid on mainnet too, under the test network's label; `accounts real import` and `wallet hd import` therefore require `--acknowledge-key-reuse` (`KEY_REUSE_ACK_REQUIRED`). Limit: an endpoint declared as another network whose node answers mainnet is refused after that one identity answer (`getServerInfo`), with nothing else asked. |
+| Kaspa L1 **mainnet** | **experimental, read-only** in 1.0.2 (1.0.1 and earlier refuse every mainnet connection, signature and broadcast) | Reads: a mainnet node you name, over `wss://` when it is on another machine; `doctor` and the SDK also need the public opt-in. Nothing opens signing or sending: HardKAS 1.0.2 refuses every mainnet signature (`MAINNET_SIGNING_DISABLED`: `tx sign`, a wallet connection, `prepareWalletPayment`, `pskt export`, message signatures) and every mainnet send (`MAINNET_BROADCAST_DISABLED`: `hardkas tx send`, `sdk.tx.send`, the mobile client's `submitTransaction`, `WalletToolkit`): no wallet is asked and no transaction is handed to a node. HardKAS's RPC clients never submit to mainnet (`MAINNET_DIRECT_SUBMIT_REFUSED`). These are constants in `core/src/mainnet-policy.ts`, not settings. The code of the mainnet send is in the release, switched off, and tested only in an internal validation profile that is not published: when it is on, it sends standard L1 payments that an external wallet signed, planned on this computer (`MAINNET_FOREIGN_PLAN_REFUSED` otherwise), only through `hardkas tx send <signed.json>` (`sdk.tx.send(signed, { confirm: "terminal" })`), after the preflight and once the code shown by the question at this computer's console is typed back, one approval per transaction (`MAINNET_CONFIRMATION_REQUIRED` otherwise). Always refused: a HardKAS key on mainnet (`accounts real generate\|import`, `kaspa wallet create`, `wallet hd`, `tx sign`, `accounts consolidate`: `MAINNET_SIGNING_DISABLED`; no mainnet key enters the account store), plaintext mainnet keys (`PLAINTEXT_MAINNET_FORBIDDEN`), unplanned sends (`MAINNET_UNPLANNED_SEND_REFUSED`), starting or managing a mainnet node, and SilverScript, covenants, KCC-20, escrow, ZK and version-1 transactions. A Toccata ZK spend counts as signed (its signature script is the authorization): `buildR0Groth16Transaction` / `buildR0Groth16Plan` refuse mainnet with `MAINNET_SIGNING_DISABLED`, and no mainnet lock is built (`zk toccata build-scripts` / `buildR0Groth16Scripts`). HardKAS's tests reach mainnet only through local stand-in nodes, and HardKAS has no Ledger signer of its own. Limit: every observed state, `FINALIZED` included, is what one node reported (`tx status` and `tx wait` mark a `FINALIZED` that one node reported as "one node's view, not corroborated by another node"). Limit: a Kaspa signature names no network, so a key (or recovery phrase) imported for a test network that also holds mainnet funds signs transactions that are valid on mainnet too, under the test network's label; `accounts real import` and `wallet hd import` therefore require `--acknowledge-key-reuse` (`KEY_REUSE_ACK_REQUIRED`). Limit: an endpoint declared as another network whose node answers mainnet is refused after that one identity answer (`getServerInfo`), with nothing else asked. Limit (of the switched-off send): the console question does not prove that a person typed the code, and none of the mainnet send's rules is a boundary against code running in the same process or as the same user ([security model](../concepts/security-model.md#mainnet)). |
 | **L2** mainnet (Igra mainnet, chain id 38833, or any profile marked mainnet; l2 extension) | **locked down**: writes and connections blocked | Nothing. `allowMainnet: true` (SDK) and `--allow-mainnet` (CLI) no longer authorize anything (`packages/l2/src/network-guard.ts`: `L2_MAINNET_WRITE_BLOCKED`; an L2 client bound to a mainnet profile or chain, or whose node answers a mainnet `eth_chainId`, is refused `MAINNET_CONNECTION_DISABLED`). Limit: an unbound L2 client given a raw URL is identified only when it asks `eth_chainId` (every HardKAS L2 write binds a chain). |
 
 Do not route high-value transactions through HardKAS.
@@ -182,8 +182,10 @@ limits:
 - only **1:1 auth-bound** covenant transitions are a corpus capability with real-node evidence. 1:N, N:M
   (with a delegate, the signed KCC-20 example included) and termination, built by the SDK's v1 engine, are
   accepted by a real rusty-kaspad on simnet and their invalid variants refused (`covenant-topologies-node.simnet`);
-  they are not a corpus capability and have no testnet-10 evidence. `silver covenant genesis|transition` stay 1:1;
-  `silver covenant start|advance` reach the other topologies from the CLI;
+  they are not a corpus capability. On Testnet-10 they were exercised in dated runs with test funds, through the SDK's
+  engine on 2026-11-11 and from the CLI on 2026-11-22 (rows 12, 39 and 40 of the
+  [evidence index](../community/rc-0.13.0-rc.1/EVIDENCE_INDEX.md)), not with 1.0.0 or later.
+  `silver covenant genesis|transition` stay 1:1; `silver covenant start|advance` reach the other topologies from the CLI;
 - `deploy`, `spend`, `covenant genesis|transition` and `escrow rescue-v1` run on
   the canonical localnet or on any other node that proves its identity by what it
   reports (`--url`, or the one the workspace declares). Apart from its identity,
@@ -191,10 +193,14 @@ limits:
   (`NODE_NOT_SYNCED`). The real-node evidence is simnet (the canonical localnet,
   and nodes of the caller's own) and devnet (an own `rusty-kaspad --devnet` mined
   by the upstream CPU miner); `testnet-<n>` is accepted behind the payments'
-  opt-in but has no testnet-10 Silver evidence. Records evidenced by a node
+  opt-in, and its only evidence is the dated Testnet-10 runs with test funds
+  listed in the [evidence index](../community/rc-0.13.0-rc.1/EVIDENCE_INDEX.md)
+  (deploy, spend and a 1:1 covenant on 2026-11-11 with 0.13.0-rc.1; the other
+  commands between 2026-11-21 and 2026-11-24): no release check runs on
+  Testnet-10. Records evidenced by a node
   HardKAS does not manage say `mode: "rpc"` (earlier ones said `localnet`);
-- `artifact verify` checks integrity offline on every network (mainnet included,
-  offline only) and, on request, the network level (`NETWORK_OBSERVED`) and a
+- `artifact verify` checks integrity offline on every network (mainnet included)
+  and, on request, the network level (`NETWORK_OBSERVED`) and a
   confirmation by the declared policy (`CONSENSUS_CONFIRMED`, not finality) on a
   node of the artifact's own network. A transaction older than the node's pruning
   point is seen only through an output still in its UTXO set; a spent one, an old
@@ -206,8 +212,9 @@ limits:
   history over a bounded window of the node's chain, which also finds one whose outputs were
   spent since; outside that window it stays `NOT_OBSERVABLE_HERE`;
 - `hardkas doctor` diagnoses the workspace's node (or `--url` / `--network`): one
-  bounded getServerInfo (`--timeout`, default 8000 ms), never mainnet (refused
-  without connecting), a public testnet only with the payments' opt-in, the
+  bounded getServerInfo (`--timeout`, default 8000 ms), a public network (a
+  testnet, or mainnet: experimental, read-only in 1.0.2) only with
+  the payments' opt-in, the
   canonical localnet only when it is the workspace's node and Docker reports it
   running. It reads what the node REPORTS (network, version, sync, UTXO index):
   a node that lies consistently passes the endpoint checks; only the managed
@@ -249,8 +256,9 @@ limits:
   more signature operations than it declares. A contract above 15 signature
   operations is refused at `silver deploy` and `silver covenant genesis`: a node
   refuses every spend of it;
-- mainnet broadcast of custom scripts stays blocked like any other L1 mainnet send,
-  and no Silver or covenant command contacts a mainnet node (MAINNET TOTAL LOCKDOWN).
+- Silver and covenant commands refuse mainnet (`SILVERSCRIPT_MAINNET_NOT_ENABLED`):
+  no custom script is sent there, and no Silver or covenant command contacts a
+  mainnet node.
 
 ### The escrow contracts: what the script itself does not enforce
 
@@ -295,11 +303,11 @@ pattern to copy.
 
 ### ZK spends, address watch, escrow, covenant topologies, KCC-20, HD wallets: their limits
 
-- **ZK spends.** The hook that lets the v1 send check accept a ZK lock's input (`V1EngineFacts.p2shUnlock`) is experimental and set only by the SDK's ZK spend; the v1 engine never signs such an input. `zk toccata spend` rebuilds the lock from the receipt, so the receipt is needed even with `--scripts`. The CLI does not verify the receipt off chain (the fact says `NOT_PERFORMED`); the node verifies the proof. `zk toccata observe` uses the workspace's ZK fact only when exactly one matches the txId; otherwise pass `--fact`. The command is proven on simnet; it has no Testnet-10 run of its own yet.
+- **ZK spends.** The hook that lets the v1 send check accept a ZK lock's input (`V1EngineFacts.p2shUnlock`) is experimental and set only by the SDK's ZK spend; the v1 engine never signs such an input. `zk toccata spend` rebuilds the lock from the receipt, so the receipt is needed even with `--scripts`. The CLI does not verify the receipt off chain (the fact says `NOT_PERFORMED`); the node verifies the proof. `zk toccata observe` uses the workspace's ZK fact only when exactly one matches the txId; otherwise pass `--fact`. The command is proven on simnet, and was run on Testnet-10 on 2026-11-21 and, with 1.0.0, on 2026-11-24, on a proof-and-output-bound lock (row 47 of the [evidence index](../community/rc-0.13.0-rc.1/EVIDENCE_INDEX.md)).
 - **`hardkas watch`** reports what kaspa-wasm's `UtxoProcessor` reports: a spend of a watched output appears when upstream reports it, and a disconnected interval only as one `resync`.
 - **Escrow lifecycle.** The SDK's records (`.hardkas/escrows/`) and the dev server's journal are separate stores: an escrow created through one is not seen by the other.
 - **Covenants and KCC-20.** A token's outputs are found through this workspace's records of the covenant (a node cannot be asked by covenant id): a transfer made by another workspace is not seen, only its effect. Balances count only outputs the node lists unspent and whose state commits to their address. Owners `p2pk-schnorr` and `p2pkh-schnorr` sign; `p2pkh-ecdsa`, `p2sh` and `covenant-id` owners are not offered (`KCC20_OWNER_SCHEME_UNSUPPORTED`). Minting beyond the genesis (the reference's PublicMint and TokenSeed programs) is not offered: they are not in the pinned checkout. The reference KCC-20 program carries no silverc covenant declaration, so the SDK gives the v1 engine its covenant shape from KCC-20 and its artifact; the engine checks everything else, and the node is the final judge. The unsigned draft plan of each transfer stays in the workspace next to the final plan.
-- **Address history.** A node keeps no address history: `hardkas history` reads a window of the node's selected chain (by default the last 1000 chain blocks, never before its pruning point) and lists what was accepted in it. Nothing before the window's start, after its end, before the pruning point or still in a mempool is covered, and every result says so. One node answer holds a batch of chain blocks with their transactions at high verbosity: on a busy network it can be large, and the WebSocket limit applies. Proven on simnet only.
+- **Address history.** A node keeps no address history: `hardkas history` reads a window of the node's selected chain (by default the last 1000 chain blocks, never before its pruning point) and lists what was accepted in it. Nothing before the window's start, after its end, before the pruning point or still in a mempool is covered, and every result says so. One node answer holds a batch of chain blocks with their transactions at high verbosity: on a busy network it can be large, and the WebSocket limit applies. Proven on simnet. On Testnet-10 (2026-11-22) the default window listed a payment made minutes before; a longer window did not finish there: the walk back to the window's start costs one request per chain block (about 20 a second against that node), and those runs ended with exit code 0 and no output. A long look-back on a public network is not evidenced.
 - **Browser wallets.** HardKAS's tests drive KasWare, Kastle and Kaspire through faithful fakes. On 21-nov-2026 the [probe](../start/browser-wallets.md#check-your-wallet-with-the-probe) was run against the real extensions on Testnet-10 (KasWare 0.11.6, Kaspire, Kastle): payments signed through KasWare and Kaspire, messages through all three. Kastle's payment path (its own `signTx(networkId, txJson, scripts)`; Kastle has no `signPskt`) has not been run against the real extension yet. A wallet signs for its own Schnorr P2PK address only. Kastle is offered version-0 payments only: a contract request or a transaction that is not version 0 is refused before Kastle is asked (`WALLET_COVENANT_SIGNING_UNSUPPORTED`), and a Ledger inside Kastle refuses to sign without sending. Kaspire and Kastle are held to their own `getNetwork()` answer when they offer it, re-read before every signature.
 - **HD wallets.** The scan looks at UTXOs only: an address whose outputs were all spent counts as unused for the gap limit (default 20); the wallet's recorded indices extend the scan over every address it handed out. Phrases are 12 or 24 English words. The BIP39 passphrase is used byte for byte, as rusty-kaspa does: with a non-ASCII passphrase, BIP39 tools that normalise it may derive another wallet. `balance` lists every address the wallet's index handed out, receive and change, with a zero balance where it was emptied (each entry of `used` says `handedOut`), plus any funded address the scan finds. Without the password, `list`, `describe` and `balance` read the public header as written (`verified: false`); watch-only wallets are always unverified. The next-index state is not authenticated, by design. A payment is one v0 transaction from one account. `WalletToolkit` has no HD mode.
 
@@ -395,10 +403,11 @@ The native PSKT bridge comes with no guarantee:
   (L1-CORE-1 B5).
 
 Rebuilding or fixing it is **BLOCKED** while the package is on hold, pending the
-owner's authorization. No PSKT operation works in this build: the SDK's default
-adapter (kaspa-wasm) implements none, the CLI cannot load the native one, and
-`hardkas pskt` is hidden (its export, import, sign, merge, finalize and extract
-refuse). Outside win32-x64 `hasNativeBinding` is false. In the SDK,
+owner's authorization. PSKT sessions run on the SDK's default adapter instead
+(`kaspa-wasm-local`, experimental), which implements export, import, inspect,
+sign, combine, finalize and extract; the CLI cannot load the native one, and
+`hardkas pskt` is hidden (its `import`, and signing with `--account`,
+`--keystore` or `--key-stdin`, refuse with `PSKT_NOT_IMPLEMENTED`). Outside win32-x64 `hasNativeBinding` is false. In the SDK,
 `pskt.registerNativeAdapter()` loads `@hardkas/pskt-native` from where the SDK is
 installed; when it cannot, it returns `false` and the native adapter reports
 `NATIVE_ADDON_NOT_INSTALLED`. Since the SDK no longer declares the package, that is
@@ -434,6 +443,12 @@ Everything else runs at its own level, or in no gate at all:
 | `labs/showcase-suite`, `labs/02-merchant-checkout` | no gate | they have no test files |
 | `packages/cli/test/examples-acceptance.node.ts` | `pnpm --filter @hardkas/cli test:examples` (node:test) | outside every gate |
 | the example programs 01 to 06 (`pnpm example:*`) | `.github/workflows/hardkas-examples.yml` | programs, not test suites; they run on the in-memory simulator and each one fails its CI step |
+
+`.github/workflows/simulator-parity.yml` runs the simulator's suites on their own when the
+simulator or what it depends on changes: its typecheck and hermetic unit suite (the canonical
+gate's config) on Ubuntu, macOS and Windows, and its `*.simnet.test.ts` (the simnet level's
+config) against rusty-kaspad v2.1.0 in Docker on Ubuntu only. The canonical gate and
+`test-levels.yml` still run the same suites. That workflow has not run in CI yet.
 
 The three CI jobs of `test-levels.yml` and the `docs-gates` job of `ci.yml` (the docs
 checks, `pnpm version:check`, `pnpm docs:check-apps-cli` and `pnpm check:licenses`) first ran
@@ -526,7 +541,11 @@ Evidence: simnet (rusty-kaspad 2.1.0, `cli-lifecycle.simnet`: a payment accepted
 block; `--lookback 5` gives the typed error) and a loopback stand-in node
 (`tx-wait-address-c3-int9`, C3-1 to C3-8). The bound is in chain blocks: one per
 DAA score on a single-miner simnet; fewer than the DAA distance on a busy network.
-No testnet-10 evidence.
+On Testnet-10 it was exercised in dated maintainer runs with test funds: on
+2026-11-11 with 0.13.0-rc.1 (a wait started before the send, and one after the fact
+with `--lookback 10000`, both CONFIRMED) and on 2026-11-13 (outputs spent since, with
+`--since`): rows 8 and 30 of the
+[evidence index](../community/rc-0.13.0-rc.1/EVIDENCE_INDEX.md).
 
 ### Snapshots do not capture remote node state
 

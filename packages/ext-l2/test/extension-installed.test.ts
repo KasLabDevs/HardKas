@@ -18,7 +18,11 @@ const withoutFoundry = foundryPinned ? { status: 1, code: "TOOLCHAIN_NOT_INSTALL
 
 let parent: string;
 let ws: string;
+let emptyHome: string;
 let links: string[] = [];
+
+const noFoundryCliIn = (dir: string, args: string[], name: string, extra: Record<string, string> = {}) =>
+  cliIn(dir, args, name, { HARDKAS_HOME: emptyHome, ...extra });
 
 const docs = (s: string) =>
   s
@@ -34,6 +38,15 @@ const docs = (s: string) =>
 
 beforeAll(async () => {
   parent = fs.mkdtempSync(path.join(os.tmpdir(), "hk-ext-l2-installed-"));
+  emptyHome = path.join(parent, "empty-hardkas-home");
+  fs.mkdirSync(path.join(emptyHome, "toolchains"), { recursive: true });
+  const realHome = process.env.HARDKAS_HOME || path.join(os.homedir(), ".hardkas");
+  const kaspaWasmDir = path.join(realHome, "toolchains", "kaspa-wasm");
+  if (fs.existsSync(kaspaWasmDir)) {
+    const dst = path.join(emptyHome, "toolchains", "kaspa-wasm");
+    fs.symlinkSync(kaspaWasmDir, dst, "junction");
+    links.push(dst);
+  }
   ws = path.join(parent, "project");
   fs.mkdirSync(ws);
   fs.writeFileSync(path.join(ws, "hardkas.config.ts"), "export default {};\n");
@@ -129,7 +142,7 @@ describe("L2-EXT · the CLI with the l2 extension installed in the project", () 
   });
 
   it("`doctor l2` runs the extension's checks (the SDK check passes; no local Anvil is expected here)", { timeout: 180_000 }, () => {
-    const r = cliIn(ws, ["doctor", "l2", "--json"], "doctor-l2");
+    const r = noFoundryCliIn(ws, ["doctor", "l2", "--json"], "doctor-l2");
     expect(r.json?.schema, r.stdout + r.stderr).toBe("hardkas.extensionDoctor.v1");
     const checks = r.json.extensions[0].checks;
     expect(checks.find((c: any) => c.id === "l2.sdk")?.ok).toBe(true);
@@ -149,7 +162,7 @@ describe("L2-EXT · the CLI with the l2 extension installed in the project", () 
   // L2-EXT stage 4 · the node commands without Foundry, and what doctor l2 tells apart (the real Anvil runs are in
   // anvil-node.foundry.test.ts)
   it("`l2 node start` without Foundry: TOOLCHAIN_NOT_INSTALLED with the exact command; nothing started; status not_running", { timeout: 180_000 }, () => {
-    const r = cliIn(ws, ["l2", "node", "start", "--port", "18545", "--json"], "node-start-nofoundry");
+    const r = noFoundryCliIn(ws, ["l2", "node", "start", "--port", "18545", "--json"], "node-start-nofoundry");
     const env = docs(r.stdout).find((d: any) => d?.ok === false);
     expect({ status: r.status, code: env?.code }, r.stdout + r.stderr).toMatchObject(withoutFoundry);
     if (foundryPinned) expect(r.stdout + r.stderr).toContain("hardkas toolchain install foundry");
@@ -278,7 +291,7 @@ setInterval(() => {}, 1 << 30);`
     // the created project declares the extension; a user's `npm install` would put it in its node_modules
     const projectLinks = installL2Extension(dir);
     try {
-      const r = cliIn(dir, ["l2", "compile", "--json"], "compile-nofoundry");
+      const r = noFoundryCliIn(dir, ["l2", "compile", "--json"], "compile-nofoundry");
       const env = docs(r.stdout).find((d: any) => d?.ok === false);
       expect({ status: r.status, code: env?.code }, r.stdout + r.stderr).toMatchObject(withoutFoundry);
       if (foundryPinned) expect(r.stdout + r.stderr).toContain("hardkas toolchain install foundry");
@@ -311,7 +324,7 @@ setInterval(() => {}, 1 << 30);`
   });
 
   it("`toolchain status` lists solc 0.8.38 as pinned and not installed (installing the extension installed nothing)", { timeout: 180_000 }, () => {
-    const r = cliIn(ws, ["toolchain", "status", "--json"], "status-solc");
+    const r = noFoundryCliIn(ws, ["toolchain", "status", "--json"], "status-solc");
     const solc = r.json?.toolchains?.find((t: any) => t.id === "solc");
     // where solc is not pinned it is not offered, so it is not listed
     if (solcPinned) expect(solc, r.stdout + r.stderr).toMatchObject({ installed: false, verified: false, version: "0.8.38" });

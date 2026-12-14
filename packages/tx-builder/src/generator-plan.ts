@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { loadManagedKaspaWasmSync } from "@hardkas/core";
 import { buildTransactions } from "./kaspa-wallet-adapter.js";
 import { covenantIdOf } from "./covenant-utxos.js";
-import { generatorFeeRate } from "./fee-policy.js";
+import { MINIMUM_RELAY_FEE_RATE_SOMPI_PER_GRAM, generatorFeeRate } from "./fee-policy.js";
+import { measureRelayFee } from "./mass.js";
 import type { Utxo, TxPlan } from "./index.js";
 
 /*
@@ -20,7 +21,12 @@ import type { Utxo, TxPlan } from "./index.js";
  *   any larger remainder stays the sender's, so the plan is refused instead;
  * - R4-T · a payment to several recipients whose outputs the Generator refuses as
  *   too heavy for one standard transaction → TOO_MANY_OUTPUTS, naming how many of
- *   them fit (counted by the Generator itself, see `TooManyOutputsError`).
+ *   them fit (counted by the Generator itself, see `TooManyOutputsError`);
+ * - SWEEP-ONE-UTXO · a sweep of one UTXO is one output of its whole value with the
+ *   fee taken from it (`feeFromOutput`); a UTXO that cannot pay that fee is refused
+ *   before the Generator runs, which would otherwise panic (see `oneUtxoSweepFee`).
+ *   A sweep whose remainder after the fee is dust (the Generator builds nothing) or
+ *   too small for a standard output → OUTPUT_BELOW_STANDARD_AMOUNT.
  */
 
 export class GeneratorPlanError extends Error {
@@ -53,10 +59,18 @@ export interface GeneratorPlanRequest {
    * invalid identity must fail.
    */
   readonly syntheticIdentities?: boolean | undefined;
+  /**
+   * SWEEP-ONE-UTXO · the network fee comes out of the one output (kaspa-wasm `FeeSource.ReceiverPays`), so that one UTXO
+   * can be spent whole to another address. Only with exactly one UTXO and one output of its whole value: the Generator's
+   * compound mode (no outputs) builds nothing from a single UTXO (rusty-kaspa 2.1.0 wallet/core generator.rs: fewer than
+   * two aggregated UTXOs is a no-op). The fee is checked before the Generator runs (see `oneUtxoSweepFee`).
+   */
+  readonly feeFromOutput?: boolean | undefined;
 }
 
 export interface GeneratorPlanOutcome {
   readonly inputs: readonly Utxo[];
+  /** The payment outputs; with `feeFromOutput`, what the built output carries (its value less the fee). */
   readonly outputs: readonly { readonly address: string; readonly amountSompi: bigint }[];
   /** What the transaction sends to `changeAddress` (all of it, for a consolidation). */
   readonly changeSompi: bigint;
@@ -110,6 +124,17 @@ export async function planWithGenerator(request: GeneratorPlanRequest): Promise<
         "the Generator plans ordinary payments only. Nothing was planned."
     );
   }
+  const feeFromOutput = request.feeFromOutput === true;
+  if (feeFromOutput) {
+    const only = request.utxos[0];
+    const output = request.outputs[0];
+    if (request.utxos.length !== 1 || request.outputs.length !== 1 || !only || !output || output.amountSompi !== only.amountSompi) {
+      throw new GeneratorPlanError(
+        "GENERATOR_PLAN_REQUEST_INVALID",
+        "a plan that takes the fee from its output (feeFromOutput) spends exactly one UTXO into one output of its whole value. Nothing was planned."
+      );
+    }
+  }
   const k = loadManagedKaspaWasmSync();
   const synthetic = request.syntheticIdentities === true;
   // The simulator models simnet; a real network id goes to the Generator as given.
@@ -153,6 +178,33 @@ export async function planWithGenerator(request: GeneratorPlanRequest): Promise<
   });
 
   const priorityRate = generatorFeeRate(request.feeRate);
+  // SWEEP-ONE-UTXO: a UTXO that cannot pay its own fee never reaches the Generator (see `oneUtxoSweepFee`)
+  if (feeFromOutput) {
+    const value = request.utxos[0]!.amountSompi;
+    const fee = oneUtxoSweepFee({
+      networkId,
+      inputScript: entries[0]!.scriptPublicKey,
+      destination: addressFor(request.outputs[0]!.address),
+      change: addressFor(request.changeAddress),
+      priorityRate
+    });
+    if (value <= fee) {
+      // the fee travels with the refusal (`feeSompi`), so a caller can say how much a sweep of this UTXO needs
+      throw Object.assign(
+        new Error(
+          `Insufficient funds: the UTXO's ${value} sompi do not cover the network fee of ${fee} sompi for spending it whole. Nothing was planned.`
+        ),
+        { code: "INSUFFICIENT_FUNDS_UPSTREAM", feeSompi: fee }
+      );
+    }
+    if (value - fee <= ONE_UTXO_SWEEP_MARGIN_SOMPI) {
+      throw new GeneratorPlanError(
+        "OUTPUT_BELOW_STANDARD_AMOUNT",
+        `what is left of the UTXO's ${value} sompi after the network fee of ${fee} sompi (${value - fee} sompi) is too small for a ` +
+          "standard output (storage mass above the maximum standard transaction mass, KIP-9). Nothing was planned."
+      );
+    }
+  }
   // One Generator run over these candidates for the given payment outputs (all of them, or a prefix when R4-T counts how
   // many fit, which needs only its first transaction): the same settings every time.
   const generate = async (outputs: GeneratorPlanRequest["outputs"], firstOnly = false): Promise<any[]> => {
@@ -161,9 +213,13 @@ export async function planWithGenerator(request: GeneratorPlanRequest): Promise<
       networkId,
       entries,
       changeAddress: addressFor(request.changeAddress),
-      // A payment needs a priority fee (even 0); a sweep takes neither outputs nor a priority fee.
+      // A payment needs a priority fee (even 0, the sender pays); a sweep of one UTXO takes the fee from its output
+      // (checked above); a compound takes neither outputs nor a priority fee.
       ...(outputs.length > 0
-        ? { outputs: outputs.map((o) => ({ address: addressFor(o.address), amount: o.amountSompi })), priorityFee: 0n }
+        ? {
+            outputs: outputs.map((o) => ({ address: addressFor(o.address), amount: o.amountSompi })),
+            priorityFee: feeFromOutput ? { amount: 0n, source: k.FeeSource.ReceiverPays } : 0n
+          }
         : {}),
       // FEE-POLICY-1 (CA-TX-03): a rate at or below the relay minimum is "the minimum", which the Generator charges on the
       // compute mass when given no rate; only a priority rate above it is handed over (priced as the mempool ranks it)
@@ -186,7 +242,24 @@ export async function planWithGenerator(request: GeneratorPlanRequest): Promise<
   }
 
   if (txs.length === 0) {
-    throw new GeneratorPlanError("UPSTREAM_PLANNER_EMPTY", "the Generator produced no transaction");
+    // SWEEP-ONE-UTXO: a compound of two or more UTXOs builds nothing when what they hold after the network fee is dust
+    // (rusty-kaspa 2.1.0 wallet/core generator.rs, "sweep transaction resulting in dust output"). That is the same refusal
+    // as a remainder above dust but still too small for a standard output, which the Generator reports as a mass error
+    // (see `refusal`): one code for both. planConsolidation never hands a compound a single UTXO (the upstream no-op).
+    if (request.outputs.length === 0 && request.utxos.length >= 2) {
+      const total = request.utxos.reduce((s, u) => s + u.amountSompi, 0n);
+      throw new GeneratorPlanError(
+        "OUTPUT_BELOW_STANDARD_AMOUNT",
+        `what these ${request.utxos.length} UTXOs (${total} sompi) hold after the network fee is dust, too small for a standard ` +
+          "output: the Generator built nothing. Nothing was planned."
+      );
+    }
+    throw new GeneratorPlanError(
+      "UPSTREAM_PLANNER_EMPTY",
+      "the Generator produced no transaction" +
+        (request.outputs.length === 0 ? ` (a compound, with no outputs, spends two or more UTXOs; ${request.utxos.length} given)` : "") +
+        ". Nothing was planned."
+    );
   }
   if (txs.length > 1) {
     throw new GeneratorPlanError(
@@ -213,9 +286,18 @@ export async function planWithGenerator(request: GeneratorPlanRequest): Promise<
     }
     return original;
   });
+  // SWEEP-ONE-UTXO: with the fee taken from it, the output carries what the Generator built, read from the transaction
+  // (and checked to pay the address asked for)
+  const builtValue = (index: number, address: string): bigint => {
+    const out = tx.outputs?.[index];
+    if (!out || String(out.scriptPublicKey?.script) !== String(k.payToAddressScript(addressFor(address)).script)) {
+      throw new GeneratorPlanError("GENERATOR_PLAN_INCONSISTENT", `output ${index} of the built transaction does not pay ${address}`);
+    }
+    return BigInt(out.value);
+  };
   const outcome: GeneratorPlanOutcome = {
     inputs,
-    outputs: request.outputs.map((o) => ({ address: o.address, amountSompi: o.amountSompi })),
+    outputs: request.outputs.map((o, i) => ({ address: o.address, amountSompi: feeFromOutput ? builtValue(i, o.address) : o.amountSompi })),
     changeSompi: BigInt(pt.changeAmount ?? 0n),
     feeSompi: BigInt(pt.feeAmount),
     mass: BigInt(pt.mass)
@@ -233,6 +315,45 @@ export async function planWithGenerator(request: GeneratorPlanRequest): Promise<
   return outcome;
 }
 
+/**
+ * SWEEP-ONE-UTXO · the fee of a sweep of one UTXO, computed before the Generator runs. In receiver-pays mode the pinned
+ * Generator (kaspa-wasm 2.1.0; rusty-kaspa wallet/core generator.rs `output.value -= transaction_fees`, built with
+ * overflow checks) takes the fee out of the output after pricing it: an output that does not cover the fee PANICS the
+ * WASM (`RuntimeError: unreachable`) outside the promise HardKAS awaits, which ends the Node process; try/catch cannot
+ * stop it, and `Generator.estimate()` does the same. Measured on 2026-12-02: a UTXO of exactly this fee panics, one sompi
+ * more is a clean refusal. The fee is the one the Generator charges: the larger of the relay minimum and the given
+ * priority rate, over the compute mass of one input, the output AND a change output (the Generator reserves room for
+ * change), measured by the SDK on the real scripts.
+ */
+function oneUtxoSweepFee(args: {
+  networkId: string;
+  inputScript: string;
+  destination: string;
+  change: string;
+  priorityRate: number | undefined;
+}): bigint {
+  const shape = measureRelayFee({
+    networkId: args.networkId,
+    inputs: [{ amountSompi: 0n, scriptPublicKey: args.inputScript }],
+    outputs: [
+      { amountSompi: 0n, address: args.destination },
+      { amountSompi: 0n, address: args.change }
+    ]
+  });
+  const rate = args.priorityRate !== undefined ? BigInt(args.priorityRate) : MINIMUM_RELAY_FEE_RATE_SOMPI_PER_GRAM;
+  const priced = rate * shape.computeMass;
+  return priced > shape.relayFeeSompi ? priced : shape.relayFeeSompi;
+}
+
+/**
+ * SWEEP-ONE-UTXO · a sweep of one UTXO that would leave at most this after the fee is refused before the Generator runs.
+ * Nothing that could be planned is refused: the output it would make, o ≤ 1,000,000 sompi from a UTXO of v = o + fee,
+ * has a storage mass (KIP-9) of C·fee/(o·v) with C = 10^12, which is above the maximum standard transaction mass
+ * (100,000 g) for every fee of at least 203,600 sompi (the smallest: one Schnorr input, two P2PK outputs, 100 sompi per
+ * gram). The margin keeps a fee computed slightly below the Generator's own, whatever the cause, away from its panic.
+ */
+const ONE_UTXO_SWEEP_MARGIN_SOMPI = 1_000_000n;
+
 function refusal(e: unknown, request: GeneratorPlanRequest): Error {
   const message = e instanceof Error ? e.message : String(e);
   if (/insufficient/i.test(message)) {
@@ -245,6 +366,12 @@ function refusal(e: unknown, request: GeneratorPlanRequest): Error {
   // which for a single transaction is the storage mass (KIP-9) of a small output.
   if (/storage mass exceeds maximum|mass calculation error/i.test(message)) {
     const upstream = ` (Generator: ${message})`;
+    if (request.feeFromOutput === true) {
+      return new GeneratorPlanError(
+        "OUTPUT_BELOW_STANDARD_AMOUNT",
+        `what is left of the UTXO after the network fee is too small for a standard output (storage mass above the maximum standard transaction mass, KIP-9).${upstream}`
+      );
+    }
     if (request.outputs.length === 0) {
       return new GeneratorPlanError(
         "OUTPUT_BELOW_STANDARD_AMOUNT",

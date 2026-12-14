@@ -1,7 +1,7 @@
 import { getOutput } from "../output.js";
 import { Hardkas } from "@hardkas/sdk";
 import { resolveExecutionTarget } from "@hardkas/config";
-import { assertMainnetTransactionsDisabled } from "@hardkas/core";
+import { assertMainnetTransactionsDisabled, assertNoHardkasKeyOnMainnet, declaredNetworkIdOf } from "@hardkas/core";
 
 export interface AccountsConsolidateOptions {
   account: string;
@@ -24,7 +24,9 @@ export interface AccountsConsolidateOptions {
 export async function runAccountsConsolidate(options: AccountsConsolidateOptions) {
   // BETA-FIX W2 · AUX-11: executing needs --yes (on every network, as this command always required), refused with tx
   // send's code and envelope BEFORE the SDK is opened, any node is read, any password asked or anything planned (it used
-  // to be a plain error after the node's UTXOs were read). Mainnet is refused before that (MAINNET_BROADCAST_DISABLED).
+  // to be a plain error after the node's UTXOs were read). Mainnet is refused before that (MAINNET_BROADCAST_DISABLED)
+  // only while MAINNET_BROADCAST_ENABLED is off, as in this release; with it on, mainnet gets this refusal too (an --execute
+  // with --yes meets the own-key ban below, MAINNET_SIGNING_DISABLED).
   if (options.execute && !options.yes) {
     const { refuseMainnetBroadcast, workspaceConfigForGuard, workspaceNetworkOf } = await import("../mainnet-guard.js");
     const config = await workspaceConfigForGuard(process.cwd());
@@ -55,11 +57,14 @@ export async function runAccountsConsolidate(options: AccountsConsolidateOptions
 async function consolidate(options: AccountsConsolidateOptions, sdk: Hardkas, created: Array<{ close(): void | Promise<void> }>) {
   const resolvedName = options.network || sdk.config.config.defaultNetwork || "simnet";
 
-  // SDK-MAINNET-BROADCAST-GUARD-1: executing a consolidation signs and broadcasts — refused on mainnet by the product
-  // policy (MAINNET_BROADCAST_DISABLED), with or without --allow-mainnet, before any batch is planned. A dry run only
-  // plans, which stays allowed.
+  // SDK-MAINNET-BROADCAST-GUARD-1: executing a consolidation signs with a HardKAS account and broadcasts — refused on
+  // mainnet, with or without --allow-mainnet, before any batch is planned, by the permanent own-key ban
+  // (MAINNET_SIGNING_DISABLED); the broadcast check after it (MAINNET_BROADCAST_DISABLED) applies only while
+  // MAINNET_BROADCAST_ENABLED is off (as in this release). A dry run only plans, which stays allowed.
   if (options.execute) {
-    assertMainnetTransactionsDisabled("broadcast", [resolvedName, sdk.network], "accounts consolidate");
+    const resolvedDeclared = declaredNetworkIdOf(sdk.config.config, resolvedName);
+    assertNoHardkasKeyOnMainnet([resolvedName, resolvedDeclared, sdk.network], "accounts consolidate");
+    assertMainnetTransactionsDisabled("broadcast", [resolvedName, resolvedDeclared, sdk.network], "accounts consolidate");
   }
 
   const { resolveProvider, declaredNodeEndpoint, resolveNodeEndpoint } = await import("@hardkas/config");
@@ -285,8 +290,30 @@ async function consolidate(options: AccountsConsolidateOptions, sdk: Hardkas, cr
       const simResult = await sdk.tx.simulate(signed, { persist: true });
       receipt = simResult.receipt;
     } else {
-      const sendResult = await sdk.tx.send(signed, provider.endpoint);
+      const sendResult = await sdk.tx.send(signed, {
+        ...(provider.endpoint ? { url: provider.endpoint } : {}),
+        resolveOnFailure: true
+      });
       receipt = sendResult.receipt;
+      // CONSOLIDATE-SEND-OUTCOME (2026-12-04): sdk.tx.send does not throw when the node refuses a transaction or when the
+      // submit call gets no answer: it records the attempt and returns `submitted: false`. Every return was taken for a
+      // sent batch: a refused one was printed as "Submitted batch", the next ones were sent, and the command ended
+      // "Consolidation complete." with exit code 0. A batch the node did not accept stops the command here, with tx
+      // send's own codes; `alreadySubmitted` (this workspace had sent it and the node holds it) is not a failure. Nor is
+      // `simulated`: an SDK instance on the simulator executes the transaction there and answers `submitted: false`.
+      if (sendResult.simulated !== true && sendResult.submitted !== true && sendResult.alreadySubmitted !== true) {
+        const { notAcceptedFailure } = await import("./next-steps.js");
+        const { HardkasCliError, HardkasExitCode } = await import("../cli-errors.js");
+        const failure = notAcceptedFailure(receipt, receipt?.txId);
+        const left = batches.length - i - 1;
+        throw new HardkasCliError(
+          failure.code,
+          `Batch ${i + 1} of ${batches.length} (${batch.length} inputs), transaction ${String(receipt?.txId ?? "unknown")}: ${failure.message} ` +
+            (receipts.length > 0 ? `Sent before it: ${receipts.join(", ")}.` : "No batch was sent before it.") +
+            (left > 0 ? ` The remaining ${left} ${left === 1 ? "batch was" : "batches were"} not planned, signed or sent.` : ""),
+          { exitCode: HardkasExitCode.RUNTIME_FAILURE }
+        );
+      }
     }
 
     receipts.push(receipt.txId);

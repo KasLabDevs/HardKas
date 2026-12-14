@@ -49,4 +49,4 @@ Qualification requires evidence, not just an anecdotal demo.
 **Documentation communicates qualification; it does not manufacture it.**
 If a capability lacks automated L3 evidence, the documentation must mark it as `L2`, regardless of whether a developer ran it successfully on Localnet once.
 
-Mainnet is locked down in this release (no keys, no connection, no broadcast), so no capability has L5 evidence. Testing of HardKAS itself: [Testing HardKAS itself](./testing.md).
+No capability has L5 evidence: mainnet support is experimental and read-only (HardKAS 1.0.2 signs and sends nothing on mainnet), and HardKAS's tests reach mainnet only through local stand-in nodes. Testing of HardKAS itself: [Testing HardKAS itself](./testing.md).

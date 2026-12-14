@@ -46,7 +46,9 @@ describe("HardKAS Phase 3 ZK / Toccata L1 script building (offline)", () => {
     const result = buildR0Groth16Scripts({
       imageId: officialImageId,
       journalHash: officialJournalHash,
-      receiptHex: officialReceiptHex
+      receiptHex: officialReceiptHex,
+      bindingPolicy: { mode: "proof-only" },
+      acknowledgeImageIdOnlyLock: true
     });
     expect(result.ok).toBe(true);
     expect(result.issues).toEqual([]);
@@ -69,7 +71,9 @@ describe("HardKAS Phase 3 ZK / Toccata L1 script building (offline)", () => {
     const result = buildR0Groth16Scripts({
       imageId: officialImageId,
       journalHash: officialJournalHash,
-      receiptHex: officialReceiptHex
+      receiptHex: officialReceiptHex,
+      bindingPolicy: { mode: "proof-only" },
+      acknowledgeImageIdOnlyLock: true
     });
     expect(result.redeemScriptHash).toBe("c7ade3db2026ae6c4bf50e0bb1489b3b7183a103db413b9fa928ba511933a944");
     expect(result.p2shScriptPublicKey.version).toBe(0);
@@ -90,7 +94,9 @@ describe("HardKAS Phase 3 ZK / Toccata L1 script building (offline)", () => {
     const scripts = buildR0Groth16Scripts({
       imageId: officialImageId,
       journalHash: officialJournalHash,
-      receiptHex: officialReceiptHex
+      receiptHex: officialReceiptHex,
+      bindingPolicy: { mode: "proof-only" },
+      acknowledgeImageIdOnlyLock: true
     });
     const txResult = buildR0Groth16Transaction({
       scripts,
@@ -132,7 +138,9 @@ describe("HardKAS Phase 3 ZK / Toccata L1 script building (offline)", () => {
     const scripts = buildR0Groth16Scripts({
       imageId: officialImageId,
       journalHash: officialJournalHash,
-      receiptHex: officialReceiptHex
+      receiptHex: officialReceiptHex,
+      bindingPolicy: { mode: "proof-only" },
+      acknowledgeImageIdOnlyLock: true
     });
     const dynamicTx = buildR0Groth16Transaction({
       scripts,
@@ -143,7 +151,7 @@ describe("HardKAS Phase 3 ZK / Toccata L1 script building (offline)", () => {
     });
     expect(dynamicTx.ok).toBe(true);
     expect(dynamicTx.feeSompi).toBe(19392240n);
-    expect(dynamicTx.warnings.map((w) => w.code)).toEqual(["ZK_LOCK_BINDS_IMAGE_ID_ONLY"]);
+    expect(dynamicTx.warnings.map((w) => w.code)).toEqual(["ZK_LOCK_BINDS_IMAGE_ID_ONLY", "ZK_TRANSACTION_OUTPUTS_UNBOUND"]);
   });
 
   it("rejects compute budgets outside the u16 range and flags a fee cap below the minimum", () => {
@@ -153,7 +161,9 @@ describe("HardKAS Phase 3 ZK / Toccata L1 script building (offline)", () => {
     const scripts = buildR0Groth16Scripts({
       imageId: officialImageId,
       journalHash: officialJournalHash,
-      receiptHex: officialReceiptHex
+      receiptHex: officialReceiptHex,
+      bindingPolicy: { mode: "proof-only" },
+      acknowledgeImageIdOnlyLock: true
     });
     for (const budget of [70000, -5]) {
       const tx = buildR0Groth16Transaction({
@@ -184,7 +194,9 @@ describe("HardKAS Phase 3 ZK / Toccata L1 script building (offline)", () => {
     const scripts = buildR0Groth16Scripts({
       imageId: officialImageId,
       journalHash: officialJournalHash,
-      receiptHex: officialReceiptHex
+      receiptHex: officialReceiptHex,
+      bindingPolicy: { mode: "proof-only" },
+      acknowledgeImageIdOnlyLock: true
     });
     const big = buildR0Groth16Transaction({
       scripts,
@@ -212,7 +224,9 @@ describe("HardKAS Phase 3 ZK / Toccata L1 script building (offline)", () => {
     const scripts = buildR0Groth16Scripts({
       imageId: officialImageId,
       journalHash: officialJournalHash,
-      receiptHex: officialReceiptHex
+      receiptHex: officialReceiptHex,
+      bindingPolicy: { mode: "proof-only" },
+      acknowledgeImageIdOnlyLock: true
     });
     const mainnetAddress = new (loadManagedKaspaWasmSync().PrivateKey)("33".repeat(32)).toAddress("mainnet").toString();
     // It used to return a result with the warning ZK_MAINNET_BUILD_UNGUARDED (and, for a non-public receipt, a
@@ -231,7 +245,9 @@ describe("HardKAS Phase 3 ZK / Toccata L1 script building (offline)", () => {
     const scripts = buildR0Groth16Scripts({
       imageId: officialImageId,
       journalHash: officialJournalHash,
-      receiptHex: officialReceiptHex
+      receiptHex: officialReceiptHex,
+      bindingPolicy: { mode: "proof-only" },
+      acknowledgeImageIdOnlyLock: true
     });
     const verification = verifyR0Groth16Scripts({
       redeemScript: scripts.redeemScript,
@@ -301,7 +317,9 @@ describe("HardKAS Phase 3 ZK / Toccata L1 script building (offline)", () => {
     const result = buildR0Groth16Scripts({
       imageId: officialImageId,
       journalHash: officialJournalHash,
-      receiptHex: "00010000deadbeef"
+      receiptHex: "00010000deadbeef",
+      bindingPolicy: { mode: "proof-only" },
+      acknowledgeImageIdOnlyLock: true
     });
     expect(result.ok).toBe(false);
     expect(result.issues.some((i) => i.code === "ZK_RECEIPT_EXTRACTION_FAILED")).toBe(true);
@@ -311,14 +329,18 @@ describe("HardKAS Phase 3 ZK / Toccata L1 script building (offline)", () => {
     const shortImage = buildR0Groth16Scripts({
       imageId: "75641a540ee2ad9ee5902bcdcdb8b55c",
       journalHash: officialJournalHash,
-      receiptHex: officialReceiptHex
+      receiptHex: officialReceiptHex,
+      bindingPolicy: { mode: "proof-only" },
+      acknowledgeImageIdOnlyLock: true
     });
     expect(shortImage.ok).toBe(false);
     expect(shortImage.issues.some((i) => i.code === "ZK_INVALID_IMAGE_ID")).toBe(true);
     const shortJournal = buildR0Groth16Scripts({
       imageId: officialImageId,
       journalHash: "5df6e0e2",
-      receiptHex: officialReceiptHex
+      receiptHex: officialReceiptHex,
+      bindingPolicy: { mode: "proof-only" },
+      acknowledgeImageIdOnlyLock: true
     });
     expect(shortJournal.ok).toBe(false);
     expect(shortJournal.issues.some((i) => i.code === "ZK_INVALID_JOURNAL_HASH")).toBe(true);
@@ -328,7 +350,9 @@ describe("HardKAS Phase 3 ZK / Toccata L1 script building (offline)", () => {
     const scripts = buildR0Groth16Scripts({
       imageId: officialImageId,
       journalHash: officialJournalHash,
-      receiptHex: officialReceiptHex
+      receiptHex: officialReceiptHex,
+      bindingPolicy: { mode: "proof-only" },
+      acknowledgeImageIdOnlyLock: true
     });
     const verification = verifyR0Groth16Scripts({
       redeemScript: scripts.redeemScript,

@@ -16,6 +16,16 @@ The engine's options: its bounds, and what watchAddress adds (all off for Wallet
 
 ## Properties
 
+### allowInsecureTransport?
+
+> `optional` **allowInsecureTransport?**: `boolean`
+
+Defined in: packages/toolkit/dist/watch.d.ts:75
+
+MB-06: opt in to plaintext ws:// on a non-loopback public network endpoint.
+
+***
+
 ### connectMs?
 
 > `optional` **connectMs?**: `number`

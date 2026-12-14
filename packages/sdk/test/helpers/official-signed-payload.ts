@@ -98,6 +98,27 @@ export function reissueAsBroadcastable(signed: any, plan: any, network?: string)
   return s;
 }
 
+/**
+ * R1-1 (review of MAINNET-ONE-DOOR-1) · the signed artifact with its payload changed by `edit`: its txId the official id
+ * of the result, its identity sealed again. What anyone can do with a signed artifact file: no key and no secret is needed.
+ */
+export function withSignedPayload(signed: any, edit: (tx: any) => any): any {
+  const s: any = JSON.parse(JSON.stringify(signed));
+  const payload = s.signedTransaction.payload;
+  const tx = typeof payload === "string" ? JSON.parse(payload) : payload;
+  const edited = edit(tx);
+  s.signedTransaction = { ...s.signedTransaction, payload: typeof payload === "string" ? JSON.stringify(edited) : edited };
+  const before = s.txId;
+  s.txId = officialTxIdOf(s.signedTransaction.payload);
+  if (s.signature?.value === before) s.signature.value = s.txId;
+  delete s.contentHash;
+  s.lineage = { ...s.lineage, artifactId: "" };
+  s.contentHash = calculateContentHash(s, CURRENT_HASH_VERSION);
+  s.lineage.artifactId = s.contentHash;
+  if (typeof s.signedId === "string") s.signedId = `signed-${s.contentHash.slice(0, 16)}`;
+  return s;
+}
+
 /** A minimal transaction (one input, one output) as a signer writes it, with its official id. */
 export function officialSignedPayloadFixture(seed = "cd"): { payload: string; txId: string } {
   return officialSignedPayload({

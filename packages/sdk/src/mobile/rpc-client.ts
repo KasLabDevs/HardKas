@@ -1,7 +1,9 @@
 import {
   HardkasError,
+  MAINNET_CONNECTION_DISABLED,
   assertMainnetConnectionsDisabled,
   assertMainnetTransactionsDisabled,
+  assertSecureEndpointTransport,
   assertValidNodeEndpoint,
   computeKaspaTransactionId,
   isMainnetNetworkId,
@@ -27,6 +29,21 @@ export interface MobileKaspaRpcClientOptions {
   readonly expectedNetworkId?: string | undefined;
   readonly WebSocketImpl?: WebSocketConstructorLike | undefined;
   readonly requestTimeoutMs?: number | undefined;
+  /** MB-06: explicitly allow plaintext ws:// / http:// on remote public network hosts (default: wss:// TLS required). */
+  readonly allowInsecureTransport?: boolean | undefined;
+  /** MB-15: maximum incoming RPC message size in bytes (default: 100 MiB). */
+  readonly maxResponseBytes?: number | undefined;
+}
+
+const DEFAULT_MOBILE_MAX_RESPONSE_BYTES = 100 * 1024 * 1024;
+const DIRECT_BROADCAST_METHOD = /^submitTransaction(?:Replacement)?(?:Request)?$/i;
+const DIRECT_BLOCK_METHOD = /^submitBlock(?:Request)?$/i;
+
+function encodedByteLength(data: unknown): number {
+  if (typeof data === "string") return new TextEncoder().encode(data).byteLength;
+  if (data instanceof Uint8Array) return data.byteLength;
+  if (data instanceof ArrayBuffer) return data.byteLength;
+  return new TextEncoder().encode(String(data ?? "")).byteLength;
 }
 
 export interface MobileUtxoEntry {
@@ -161,34 +178,60 @@ const messageOfError = (e: unknown): string =>
 
 /**
  * Pure W3C `WebSocket` JSON-wRPC client compatible with React Native, Expo, Capacitor, WebViews, PWA,
- * and Node 22+ (`rusty-kaspad --rpclisten-json`). Enforces `MAINNET_CONNECTION_DISABLED`,
- * `NODE-NETWORK-IDENTITY-1` (a node that does not say its network is refused: NODE_NETWORK_UNKNOWN), and, before a
- * broadcast, `NODE_NOT_SYNCED` and `MAINNET_BROADCAST_DISABLED`; see `submitTransaction` for what a broadcast returns.
+ * and Node 22+ (`rusty-kaspad --rpclisten-json`). Enforces `MAINNET_CONNECTION_DISABLED` (at connect only while
+ * MAINNET_CONNECTIONS_ENABLED is off, on in this build; always once a broadcast found a mainnet node the client was not
+ * opened for), `NODE-NETWORK-IDENTITY-1` (a node that does not say its network is refused: NODE_NETWORK_UNKNOWN), and,
+ * before a broadcast, `NODE_NOT_SYNCED` and `MAINNET_BROADCAST_DISABLED`; see `submitTransaction` for what a broadcast
+ * returns.
  */
 export class MobileKaspaRpcClient implements PsktUtxoSource {
   readonly endpoint: string;
   readonly expectedNetworkId?: string | undefined;
   private readonly WebSocketCtor?: WebSocketConstructorLike | undefined;
   private readonly requestTimeoutMs: number;
+  private readonly allowInsecureTransport: boolean;
+  private readonly maxResponseBytes: number;
   private socket: WebSocketLike | undefined;
+  private verified = false;
+  private mainnetObserved: string | undefined;
   private nextId = 1;
   private readonly pending = new Map<number, PendingRpcCall>();
   private serverInfo: any;
 
   constructor(endpoint: string, options: MobileKaspaRpcClientOptions = {}) {
     this.endpoint = toWsUrl(endpoint);
+    // MB-08: non-string expectedNetworkId (such as an object `{ type: "mainnet" }`) is refused instead of coerced
+    if (options.expectedNetworkId !== undefined && typeof options.expectedNetworkId !== "string") {
+      throw new HardkasError(
+        "NODE_NETWORK_UNKNOWN",
+        "expectedNetworkId must be a string network id when given. Nothing was connected."
+      );
+    }
     this.expectedNetworkId = options.expectedNetworkId?.trim();
     this.WebSocketCtor = options.WebSocketImpl;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 15_000;
+    this.allowInsecureTransport = options.allowInsecureTransport === true;
+    this.maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MOBILE_MAX_RESPONSE_BYTES;
   }
 
   isConnected(): boolean {
-    return this.socket !== undefined && this.socket.readyState === 1;
+    return this.verified && this.socket !== undefined && this.socket.readyState === 1;
   }
 
   async connect(): Promise<void> {
+    if (this.mainnetObserved !== undefined) {
+      throw new HardkasError(
+        MAINNET_CONNECTION_DISABLED,
+        `Connection blocked: node previously reported mainnet (${this.mainnetObserved}).`
+      );
+    }
     if (this.expectedNetworkId) {
       assertMainnetConnectionsDisabled([this.expectedNetworkId], "MobileKaspaRpcClient.connect");
+      assertSecureEndpointTransport(this.endpoint, {
+        networkId: this.expectedNetworkId,
+        allowInsecureTransport: this.allowInsecureTransport,
+        context: "mobile RPC endpoint"
+      });
     }
     if (this.isConnected()) return;
 
@@ -240,25 +283,42 @@ export class MobileKaspaRpcClient implements PsktUtxoSource {
       };
     });
 
-    this.socket = ws;
+    // MB-08: do NOT expose this.socket or verified=true until getServerInfo + network + TLS checks pass
     ws.onmessage = (ev) => {
+      const size = encodedByteLength(ev.data);
+      if (size > this.maxResponseBytes) {
+        this.failAllPendingWithError(
+          new HardkasError(
+            "RPC_RESPONSE_TOO_LARGE",
+            `Mobile RPC response size ${size} bytes exceeded maximum ${this.maxResponseBytes} bytes`
+          )
+        );
+        void this.close();
+        return;
+      }
       this.handleMessage(decodeWsMessageData(ev.data));
     };
     ws.onclose = () => {
       this.failAllPending("WebSocket connection closed");
       this.socket = undefined;
+      this.verified = false;
     };
     ws.onerror = () => {
       this.failAllPending("WebSocket transport error");
     };
 
     try {
-      const info = await this.getServerInfo();
+      const info = await this.sendRaw(ws, "getServerInfo", {});
       const reportedNet = normalizeNetworkName(info?.networkId);
-      assertMainnetConnectionsDisabled(
-        [reportedNet, this.expectedNetworkId],
-        "MobileKaspaRpcClient.connect"
-      );
+      try {
+        assertMainnetConnectionsDisabled(
+          [reportedNet, this.expectedNetworkId],
+          "MobileKaspaRpcClient.connect"
+        );
+      } catch (e) {
+        if (isMainnetNetworkId(reportedNet)) this.mainnetObserved = reportedNet;
+        throw e;
+      }
       // FORENSIC 2026-11-27 · TX-10 (NODE-NETWORK-IDENTITY-1): a node that does not say its network is not used
       if (!reportedNet) {
         throw new HardkasError(
@@ -266,12 +326,12 @@ export class MobileKaspaRpcClient implements PsktUtxoSource {
           redactUrlCredentialsInText(`The node at ${this.endpoint} does not say which network it is on; it is not used`)
         );
       }
-      if (isMainnetNetworkId(reportedNet)) {
-        throw new HardkasError(
-          "MAINNET_CONNECTION_DISABLED",
-          "Connected node reports mainnet, which is blocked in HardKAS 1.0.1"
-        );
-      }
+      // MB-06: once the node reveals a public network id, require wss:// on non-loopback endpoints
+      assertSecureEndpointTransport(this.endpoint, {
+        networkId: reportedNet,
+        allowInsecureTransport: this.allowInsecureTransport,
+        context: "mobile RPC endpoint"
+      });
       if (this.expectedNetworkId) {
         const expectedNorm = normalizeNetworkName(this.expectedNetworkId);
         if (reportedNet && expectedNorm && reportedNet !== expectedNorm) {
@@ -282,7 +342,14 @@ export class MobileKaspaRpcClient implements PsktUtxoSource {
         }
       }
       this.serverInfo = info;
+      this.socket = ws;
+      this.verified = true;
     } catch (e) {
+      try {
+        ws.close(1000, "Handshake refused");
+      } catch {
+        // ignore close errors
+      }
       await this.close();
       throw e;
     }
@@ -292,6 +359,7 @@ export class MobileKaspaRpcClient implements PsktUtxoSource {
     this.failAllPending("Mobile RPC client closed");
     const sock = this.socket;
     this.socket = undefined;
+    this.verified = false;
     this.serverInfo = undefined;
     if (sock) {
       try {
@@ -304,13 +372,17 @@ export class MobileKaspaRpcClient implements PsktUtxoSource {
     }
   }
 
-  private failAllPending(reason: string): void {
-    const clean = redactUrlCredentialsInText(reason);
+  private failAllPendingWithError(err: HardkasError): void {
     for (const [id, entry] of this.pending.entries()) {
       clearTimeout(entry.timer);
-      entry.reject(new HardkasError("RPC_CONNECTION_CLOSED", clean));
+      entry.reject(err);
       this.pending.delete(id);
     }
+  }
+
+  private failAllPending(reason: string): void {
+    const clean = redactUrlCredentialsInText(reason);
+    this.failAllPendingWithError(new HardkasError("RPC_CONNECTION_CLOSED", clean));
   }
 
   private handleMessage(raw: string): void {
@@ -339,8 +411,7 @@ export class MobileKaspaRpcClient implements PsktUtxoSource {
     entry.resolve(parsed.result !== undefined ? parsed.result : parsed.params);
   }
 
-  async call<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T> {
-    const sock = this.socket;
+  private sendRaw<T = any>(sock: WebSocketLike, method: string, params: Record<string, unknown> = {}): Promise<T> {
     if (!sock || sock.readyState !== 1) {
       throw new HardkasError("RPC_NOT_CONNECTED", "MobileKaspaRpcClient is not connected");
     }
@@ -362,6 +433,39 @@ export class MobileKaspaRpcClient implements PsktUtxoSource {
         reject(new HardkasError("RPC_SEND_FAILED", redactUrlCredentialsInText(e?.message ?? String(e))));
       }
     });
+  }
+
+  async call<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+    // MB-08: never allow bypassing submitTransaction's identity, sync and expected-txid checks via generic call()
+    if (DIRECT_BROADCAST_METHOD.test(method.trim())) {
+      throw new HardkasError(
+        "RPC_DIRECT_BROADCAST_FORBIDDEN",
+        `Direct call('${method}') is forbidden: use submitTransaction() so network identity, sync and txid checks apply. Nothing was sent.`
+      );
+    }
+    if (this.mainnetObserved !== undefined) {
+      throw new HardkasError(
+        MAINNET_CONNECTION_DISABLED,
+        `Connection blocked: node previously reported mainnet (${this.mainnetObserved}).`
+      );
+    }
+    // A18-4 (audit of 2026-12-12): no block is handed to a mainnet node (the network this client was opened for, or the
+    // one its node named when the connection was verified). HardKAS mines on local networks only.
+    if (DIRECT_BLOCK_METHOD.test(method.trim())) {
+      const mainnet = [this.expectedNetworkId, this.serverInfo?.networkId].find((n) => isMainnetNetworkId(normalizeNetworkName(n)));
+      if (mainnet !== undefined) {
+        throw new HardkasError(
+          "MAINNET_BROADCAST_DISABLED",
+          `Refusing call('${method}') on mainnet: MobileKaspaRpcClient hands no block to a mainnet node. No option lifts this. Nothing was sent.`,
+          { metadata: { method, network: String(mainnet) } }
+        );
+      }
+    }
+    const sock = this.socket;
+    if (!this.verified || !sock || sock.readyState !== 1) {
+      throw new HardkasError("RPC_NOT_CONNECTED", "MobileKaspaRpcClient is not connected and verified");
+    }
+    return this.sendRaw<T>(sock, method, params);
   }
 
   async getServerInfo(): Promise<any> {
@@ -423,6 +527,10 @@ export class MobileKaspaRpcClient implements PsktUtxoSource {
    *   TX_REJECTED.
    * - A v0 payment commits storage mass 0, as the main path's payments do (accepted by rusty-kaspad v2.1.0:
    *   docs/status/tx-version-compatibility.md).
+   * - Mainnet: never (MAINNET-ONE-DOOR-1). A mainnet transaction goes out only through `sdk.tx.send` in its terminal
+   *   mode (`hardkas tx send`), which checks the plan first and asks the person at the computer's console for that exact
+   *   transaction. There is no option that lifts it: `mainnetConfirmed` is not read. MAINNET_BROADCAST_DISABLED, nothing
+   *   sent; a client opened for mainnet keeps reading.
    */
   async submitTransaction(
     transaction: Record<string, any>,
@@ -455,11 +563,45 @@ export class MobileKaspaRpcClient implements PsktUtxoSource {
       );
     }
     const reportedNet = normalizeNetworkName(info?.networkId);
-    assertMainnetTransactionsDisabled(
-      "broadcast",
-      [this.expectedNetworkId, this.serverInfo?.networkId, reportedNet],
-      "MobileKaspaRpcClient.submitTransaction"
-    );
+    const submitNets = [this.expectedNetworkId, this.serverInfo?.networkId, reportedNet];
+    try {
+      assertMainnetTransactionsDisabled(
+        "broadcast",
+        submitNets,
+        "MobileKaspaRpcClient.submitTransaction"
+      );
+    } catch (e) {
+      // A refused mainnet broadcast (MAINNET_BROADCAST_DISABLED while the switch is off, as in this release, or the read-only
+      // rule of `hardkas run` / `hardkas task`, MAINNET_RUN_READ_ONLY) is handled as the refusal below is: a client opened
+      // for mainnet keeps reading (mainnet reads are on); one opened for another network does not use that node again.
+      // Until 2026-12-13 only MAINNET_RUN_READ_ONLY kept the connection, so with the switch off one refused submit closed a
+      // mainnet read client for good (found by the measurement of the read-only release, REVIEW.md 23.3).
+      const openedFor = normalizeNetworkName(this.expectedNetworkId ?? this.serverInfo?.networkId);
+      const keepsReading = isMainnetNetworkId(openedFor);
+      if (isMainnetNetworkId(reportedNet) && !keepsReading) {
+        this.mainnetObserved = reportedNet;
+        await this.close();
+      }
+      throw e;
+    }
+    // MAINNET-ONE-DOOR-1: this client never sends to mainnet, whatever its options say (an option the program sets is not
+    // a person's confirmation; the one mainnet route is sdk.tx.send's door).
+    if (submitNets.some((n) => isMainnetNetworkId(n))) {
+      // A node that turns out to be mainnet under a client opened for another network is not used again (as before);
+      // a client opened for mainnet keeps its connection: reading mainnet is allowed.
+      const openedFor = normalizeNetworkName(this.expectedNetworkId ?? this.serverInfo?.networkId);
+      if (isMainnetNetworkId(reportedNet) && !isMainnetNetworkId(openedFor)) {
+        this.mainnetObserved = reportedNet;
+        await this.close();
+      }
+      throw new HardkasError(
+        "MAINNET_BROADCAST_DISABLED",
+        `Refusing to broadcast ${expected} on mainnet: MobileKaspaRpcClient does not send to mainnet. A mainnet transaction goes out ` +
+          "only through `hardkas tx send <signed.json>` (sdk.tx.send in its terminal mode), which checks its plan and asks the person " +
+          "at the computer's console for that exact transaction. No option lifts this. Nothing was sent.",
+        { metadata: { transactionId: expected, networks: submitNets.filter(Boolean) } }
+      );
+    }
     if (!reportedNet) {
       throw new HardkasError(
         "NODE_NETWORK_UNKNOWN",
@@ -487,7 +629,11 @@ export class MobileKaspaRpcClient implements PsktUtxoSource {
 
     let res: any;
     try {
-      res = await this.call<any>("submitTransaction", {
+      const sock = this.socket;
+      if (!this.verified || !sock || sock.readyState !== 1) {
+        throw new HardkasError("RPC_NOT_CONNECTED", "MobileKaspaRpcClient is not connected");
+      }
+      res = await this.sendRaw<any>(sock, "submitTransaction", {
         transaction: formatTransactionForWrpc(transaction),
         allowOrphan: Boolean(options.allowOrphan)
       });

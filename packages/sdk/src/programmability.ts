@@ -544,7 +544,7 @@ function commandsForKind(kind: ProgrammabilityKind): string[] {
 }
 
 /**
- * External finding #12 (2-dic): these surfaces moved under `hardkas.experimental`, and the plan still named them at the
+ * External finding #12 (2-dic): these surfaces moved under `hardkas.experimental.*`, and the plan still named them at the
  * top level (`hardkas.programmability.*`, `hardkas.zk.*`, `hardkas.vprogs.*`), where calling them throws a TypeError.
  */
 function sdkSurfacesForKind(kind: ProgrammabilityKind): string[] {

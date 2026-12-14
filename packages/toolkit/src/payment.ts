@@ -144,7 +144,8 @@ export class PaymentToolkit {
 
     private async checkOnNode(inv: PaymentInvoice): Promise<string> {
         const address = this.merchantId;
-        // reads only, but never from mainnet: the transport refuses a mainnet node, and a mainnet address is refused here
+        // reads only; never from mainnet while MAINNET_CONNECTIONS_ENABLED is off (the transport refuses a mainnet node,
+        // and a mainnet address is refused here). It is on in this build: a mainnet address is read like any other
         assertMainnetConnectionsDisabled([addressPrefixNetworkHint(address)], `PaymentToolkit.check(${inv.id})`);
         const expected = invoiceAmountSompi(inv);
         let utxos: ReadonlyArray<any>;

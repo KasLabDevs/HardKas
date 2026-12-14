@@ -120,7 +120,7 @@ The entire lifecycle of Kaspa UTXOs—from genesis injection to final signature 
 
 ## The Execution Contract
 
-HardKAS `1.0.1` uses the strictly partitioned Execution Contract.
+HardKAS `1.0.2` uses the strictly partitioned Execution Contract.
 The Execution Contract is a tuple of `(mode, domain, network)` that unambiguously identifies the context in which an artifact was created, an execution target is connected, or an account exists.
 
 - **`mode`**: The environment topology (`simulator`, `localnet`, `rpc`, `l2-rpc`)
@@ -148,7 +148,7 @@ Common targets:
 
 ## Local-First Status
 
-HardKAS `1.0.1` is local-first deterministic transaction infrastructure
+HardKAS `1.0.2` is local-first deterministic transaction infrastructure
 for Kaspa/Toccata development.
 
 Current baseline, verified by the release checks:
@@ -160,7 +160,9 @@ Current baseline, verified by the release checks:
 - SilverScript through the official silverc v1.0.0: P2SH deploy/spend and 1:1 auth-bound covenants on the local node.
 - Machine-verifiable golden corpus.
 - Release gauntlet through `pnpm gauntlet:toccata`.
-- mainnet is blocked: nothing in HardKAS signs, sends or connects to mainnet in this release line.
+- Mainnet is not part of this baseline. HardKAS 1.0.2 reads mainnet only (experimental: a node you name): it signs
+  nothing, asks no wallet to sign and sends nothing there. 1.0.1 and earlier refuse mainnet entirely. HardKAS never
+  signs on mainnet with a key of its own.
 - HardKAS is not a wallet, custody system, consensus layer, or production mainnet
   signing environment.
 
@@ -381,7 +383,8 @@ source of truth.
 - Planning and signing isolation.
 - Rebuildable projections from committed artifacts.
 - Toccata v2 localnet baseline guarded by `pnpm gauntlet:toccata`.
-- Mainnet signing, broadcast and connections blocked in this release.
+- No HardKAS key signs on mainnet. HardKAS 1.0.2 reads mainnet only and refuses every mainnet signature and send
+  (`MAINNET_SIGNING_DISABLED`, `MAINNET_BROADCAST_DISABLED`); 1.0.1 and earlier refuse mainnet entirely.
 
 ## What HardKAS Is Not
 

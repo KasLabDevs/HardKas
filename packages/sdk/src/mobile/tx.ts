@@ -3,6 +3,7 @@ import {
   SIGHASH_ALL,
   addressToScriptPublicKey,
   assertMainnetTransactionsDisabled,
+  assertNoHardkasKeyOnMainnet,
   buildP2pkSignatureScriptHex,
   computeKaspaTransactionIdV0,
   covenantIdOfUtxo,
@@ -513,7 +514,7 @@ function assertMobilePlanSignable(
 
 /** The caller's own network: required, the plan's, never mainnet. Pure: reads no key. */
 function assertMobileSignerNetwork(planNetworkId: unknown, callerNetworkId: unknown): string {
-  assertMainnetTransactionsDisabled("sign", [callerNetworkId], "mobile.signMobileTransaction (the caller's network)");
+  assertNoHardkasKeyOnMainnet([callerNetworkId], "mobile.signMobileTransaction (the caller's network)");
   if (typeof callerNetworkId !== "string" || callerNetworkId.trim() === "") {
     throw new HardkasError(
       "MOBILE_SIGNER_NETWORK_REQUIRED",
@@ -636,7 +637,7 @@ export function signMobileTransaction(input: {
   readonly expectedChangeAddress?: string;
 }): SignedMobileTransactionResult {
   const { plan } = input;
-  assertMainnetTransactionsDisabled("sign", [plan?.networkId], "mobile.signMobileTransaction");
+  assertNoHardkasKeyOnMainnet([plan?.networkId], "mobile.signMobileTransaction");
   if (input.hashType !== undefined && input.hashType !== SIGHASH_ALL) {
     throw new HardkasError(
       "MOBILE_SIGHASH_TYPE_UNSUPPORTED",

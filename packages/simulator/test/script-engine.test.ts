@@ -124,7 +124,10 @@ describe("ScriptEngine & Signature Verification", () => {
     expect(result.error).toContain("invalid Schnorr signature");
   });
 
-  it("rejects transactions that output below the dust limit (600 sompi)", () => {
+  // rusty-kaspa 2.1.0 has no dust rule in consensus nor in the mempool: a tiny output is refused by its KIP-9 storage
+  // mass (RejectStorageMass, mempool.test.ts / mempool-rules node fixture), never here. The transaction below reaches
+  // the scripts and fails there (its signature script is a placeholder).
+  it("has no dust rule: a 599-sompi output reaches script verification (the node's consensus)", () => {
     const inputUtxo: SimulatorUtxo = {
       transactionId: "00".repeat(31) + "01",
       index: 0,
@@ -153,7 +156,8 @@ describe("ScriptEngine & Signature Verification", () => {
 
     const result = validateTransactionScripts(tx, [inputUtxo], 100n);
     expect(result.valid).toBe(false);
-    expect(result.error).toContain("below dust limit");
+    expect(result.code).toBe("TX_SCRIPT_FAILED");
+    expect(result.error).not.toMatch(/dust/i);
   });
 
   it("recognises a P2PK signature script only with its OP_DATA_65 push (a bare 65-byte script is not a push)", () => {

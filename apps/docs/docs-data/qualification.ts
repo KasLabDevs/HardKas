@@ -21,7 +21,8 @@ export interface CapabilityState {
 }
 
 // Every capabilityId a page passes to <QualificationContext /> must be a key here: an unknown id fails the build.
-// "localnet" = a real rusty-kaspad node on simnet. Mainnet is locked down (no keys, no connection, no broadcast).
+// "localnet" = a real rusty-kaspad node on simnet. The mainnet column is that of the version each row names
+// (0.13.0-rc.3 refused mainnet: no keys, no connection, no broadcast); <QualificationContext /> does not show it.
 export const qualificationData: Record<string, CapabilityState> = {
   'artifact-identity': {
     id: 'artifact-identity',

@@ -6,9 +6,24 @@ export interface SimulatorConfig {
   readonly automine?: boolean;
   readonly defaultFeeRate?: bigint;
   readonly coinbaseMaturity?: bigint;
+  /** DAA score of the genesis, i.e. the virtual's before any block (default 0, as a real simnet's genesis). */
   readonly initialDaaScore?: bigint;
+  /** Clock for block timestamps in ms (default Date.now); a fixed clock makes past median times reproducible. */
+  readonly clock?: () => number;
   readonly defaultBlockRewardSompi?: bigint;
   readonly bootstrapDevAccounts?: boolean;
+  /** As kaspad's `--unsaferpc`: submitTransaction's `allowOrphan` is honoured only then (default false, as the node). */
+  readonly unsafeRpc?: boolean;
+  /** Merge depth bound in blue score (default 36 000, as kaspad's blockrate.merge_depth at 10 BPS). */
+  readonly mergeDepth?: number;
+  /** Finality depth in blue score (default 432 000, blockrate.finality_depth). */
+  readonly finalityDepth?: number;
+  /** Sampled difficulty window size (default 661, kaspad's difficulty_window_size). */
+  readonly difficultyWindowSize?: number;
+  /** Fewest window blocks for a difficulty adjustment (default 150, min_difficulty_window_size). */
+  readonly minDifficultyWindowSize?: number;
+  /** Difficulty window sample rate (default 40, blockrate.difficulty_sample_rate). */
+  readonly difficultySampleRate?: number;
 }
 
 export interface DevAccount {
@@ -98,6 +113,11 @@ export interface BlockHeader {
   readonly timestampMs: number;
   readonly bits: number;
   readonly nonce: number;
+  /**
+   * KIP-21 sequencing commitment (the header's accepted_id_merkle_root): set for every block the simulator mines and
+   * for every chain block; absent on a submitted block that never was on the chain and did not carry one.
+   */
+  readonly acceptedIdMerkleRoot?: string;
 }
 
 export interface SimulatorBlock {
@@ -131,4 +151,6 @@ export interface SimulatorSnapshot {
   readonly blocks: ReadonlyArray<SimulatorBlock>;
   readonly tipHashes: ReadonlyArray<string>;
   readonly timestampMs: number;
+  /** The DAG's acceptance bookkeeping at snapshot time (dag-chain.ts DagAcceptanceState), restored with the ledger. */
+  readonly acceptance?: unknown;
 }

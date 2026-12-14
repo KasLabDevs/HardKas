@@ -92,7 +92,8 @@ npx hardkas l2 dev accounts                           # the node's development a
 **Scope of this guarantee:** it is a property of `hardkas l2 dev` only. `hardkas l2 tx build|sign|send` is a different
 path: `l2 tx sign --account` signs with HardKAS's account store, and `l2 tx send --url <url> --network <profile>`
 sends a signed transaction to the URL you give, under that path's own guards (chain id must equal the profile's,
-mainnet only with `--allow-mainnet`, fee ceilings on Galleon, the `local` profile loopback only). Nothing here shows
+mainnet refused whatever the flags: `L2_MAINNET_WRITE_BLOCKED`, `--allow-mainnet` has no effect; fee ceilings on
+Galleon, the `local` profile loopback only). Nothing here shows
 compatibility with Igra, Galleon or Kasplex: Anvil is a local test chain, and the template's `cancun` is provisional.
 
 Before anything is sent `l2 dev` checks, from what the operating system reports (not from the node record alone):
@@ -186,8 +187,9 @@ version), manifest and entry are the expected ones. Otherwise its commands answe
 
 ## Safety (from `@hardkas/l2`)
 
-Every command that signs or broadcasts is chain-bound; mainnet (decided by chain id and environment, never by profile
-name) needs `--allow-mainnet`; non-local networks need explicit fee ceilings (`--max-gas-limit`, `--max-fee-per-gas`,
+Every command that signs or broadcasts is chain-bound; an L2 mainnet (decided by chain id and environment, never by
+profile name) is refused, writes (`L2_MAINNET_WRITE_BLOCKED`) and reads (`MAINNET_CONNECTION_DISABLED`) alike, and
+`--allow-mainnet` has no effect; non-local networks need explicit fee ceilings (`--max-gas-limit`, `--max-fee-per-gas`,
 `--max-total-fee`). See `@hardkas/l2`'s README.
 
 ## Migrating from the CLI's built-in L2 commands

@@ -21,7 +21,7 @@ Add these rules to your project's `CLAUDE.md` when building on Kaspa with HardKA
 - Before runtime tasks, run `hardkas doctor --json` and `hardkas silver doctor --network simnet --json` (or `sdk.capabilities.get()`).
 - Always pass `--json` to CLI commands in automated flows.
 - Never claim `simulated` or local `silver test` (`SCRIPT_VM`) verdicts are real-node consensus proof.
-- Mainnet is blocked by policy; use `simnet` for real-node testing.
+- Do not send on mainnet: HardKAS 1.0.2 reads mainnet only and refuses every mainnet signature and send. Use `simnet` for real-node testing.
 ```
 
 ## Cursor (`.cursorrules` / `@Docs`)

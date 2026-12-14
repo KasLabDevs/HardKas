@@ -15,7 +15,7 @@ no virtual machine and no contract storage. A covenant's "state" is carried by t
 2. **The compiler.** `silverc` v1.0.0, the official release (9 September 2026). It turns `.sil` source into script and an
    ABI.
 3. **HardKAS.** It installs the pinned `silverc`, compiles through it, deploys and spends on a node you run, and writes
-   verifiable records of each step. It never signs, sends or connects to mainnet in this release.
+   verifiable records of each step. It refuses SilverScript on mainnet (`SILVERSCRIPT_MAINNET_NOT_ENABLED`).
 4. **Experimental.** vProgs is an inspect-only research surface, not part of this workflow.
 
 ## A browser IDE or a local workflow
@@ -32,7 +32,7 @@ The [HardKAS IDE](https://github.com/KasLabDevs/HardKasIDE) is a separate deskto
 
 ```bash
 mkdir kaspa-covenants-lab && cd kaspa-covenants-lab
-npx @hardkas/cli@1.0.1 init .
+npx @hardkas/cli@1.0.2 init .
 npm install
 npx hardkas toolchain install silverc
 npx hardkas localnet start --toccata --seed
@@ -96,9 +96,9 @@ See [Testing Kaspa Covenants with HardKAS](./testing-kaspa-covenants.md). In sho
 3. **Covenant shapes.** `silver covenant genesis` and `transition` cover 1:1 transitions; `silver covenant start` and
    `advance` cover 1:N, N:M and termination through the SDK's v1 engine (`sdk.covenants`), and are experimental
    ([covenant genesis and transition](./silverscript-covenants/covenant-genesis-and-transition.md)).
-4. **Mainnet** is locked down in this release: no connection (reads included), no signing, no broadcast, and no flag
-   enables it (`MAINNET_CONNECTION_DISABLED`, `MAINNET_SIGNING_DISABLED`, `MAINNET_BROADCAST_DISABLED`). SilverScript on
-   mainnet is `SILVERSCRIPT_MAINNET_NOT_ENABLED`.
+4. **Mainnet.** SilverScript on mainnet is refused (`SILVERSCRIPT_MAINNET_NOT_ENABLED`), and no flag enables it.
+   HardKAS's mainnet support (experimental) covers reads only: HardKAS 1.0.2 signs and sends nothing on mainnet
+   ([security model](../concepts/security-model.md#mainnet)).
 
 ## Related
 

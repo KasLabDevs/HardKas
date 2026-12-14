@@ -90,7 +90,7 @@ export class ViemIgraTxSigner implements IgraTxSigner {
       );
     }
 
-    // 5b. Network binding: chain, mainnet authorization and fee ceilings are mandatory.
+    // 5b. Network binding: chain, the mainnet refusal and fee ceilings are mandatory.
     const guard = input.guard;
     if (!guard) {
       throw new L2SafetyError(

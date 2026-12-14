@@ -204,7 +204,7 @@ describe("Wave 2(a) · SDK: submission cursor, persisted observations, derived s
     const s: any = reissueAsBroadcastable(signed, plan);
     await sdk.artifacts.write(s);
     vi.spyOn(sdk.rpc, "submitTransaction").mockImplementation(nodeNamesReceived as any);
-    const sent: any = await sendAsRpc(sdk, s, "http://127.0.0.1:16110");
+    const sent: any = await sendAsRpc(sdk, s, "http://127.0.0.1:16110", undefined, { resolveOnFailure: true });
     expect(sent.submitted).toBe(true);
     return { txId: sent.txId, submissionId: sent.submission.contentHash };
   }
@@ -254,7 +254,7 @@ describe("Wave 2(a) · SDK: submission cursor, persisted observations, derived s
     expect(status.evidence.observationArtifactIds).toHaveLength(3);
     expect(status.evidence.observationArtifactIds).toContain(third.observation.contentHash);
     // The observer is described, never identified as a node (D-Q1.a interim); the network is the submission's.
-    expect(status.observers).toEqual([{ observerId: sdk.tx.observerId(), kind: "rpc", networkId: "simulated", serverVersion: "2.0.1", description: "observation obtained through the configured RPC observer" }]);
+    expect(status.observers).toEqual([{ observerId: sdk.tx.observerId(), kind: "rpc", networkId: "simulated", serverVersion: "2.0.1", isSynced: true, description: "observation obtained through the configured RPC observer" }]);
     expect(status.perObserver.map((h) => [h.observerId, h.status])).toEqual([[sdk.tx.observerId(), "CONFIRMED"]]);
 
     const verified = await sdk.artifacts.verify(third.observation, { strict: true, throwOnInvalid: false });
@@ -341,7 +341,7 @@ describe("Wave 2(a) · SDK: submission cursor, persisted observations, derived s
       accepted: false,
       error: `Rejected transaction ${s.txId}: mempool double spend`
     } as any);
-    const sent: any = await sendAsRpc(sdk, s, "http://127.0.0.1:16110");
+    const sent: any = await sendAsRpc(sdk, s, "http://127.0.0.1:16110", undefined, { resolveOnFailure: true });
     expect(sent.submitted).toBe(false);
     expect((await sdk.tx.status(s.txId)).status).toBe("REJECTED_BY_NODE");
 

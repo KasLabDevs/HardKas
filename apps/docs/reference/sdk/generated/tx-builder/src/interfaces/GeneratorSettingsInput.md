@@ -6,7 +6,7 @@
 
 # Interface: GeneratorSettingsInput
 
-Defined in: [packages/tx-builder/src/kaspa-wallet-adapter.ts:32](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/kaspa-wallet-adapter.ts#L32)
+Defined in: packages/tx-builder/src/kaspa-wallet-adapter.ts:32
 
 Generator settings passed through unchanged to the WASM SDK.
 See kaspa-wasm's `IGeneratorSettingsObject` for the full field list. We
@@ -20,7 +20,7 @@ validating here would drift from upstream.
 
 > `readonly` **changeAddress**: `string`
 
-Defined in: [packages/tx-builder/src/kaspa-wallet-adapter.ts:37](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/kaspa-wallet-adapter.ts#L37)
+Defined in: packages/tx-builder/src/kaspa-wallet-adapter.ts:37
 
 ***
 
@@ -28,7 +28,7 @@ Defined in: [packages/tx-builder/src/kaspa-wallet-adapter.ts:37](https://github.
 
 > `readonly` **entries**: `unknown`
 
-Defined in: [packages/tx-builder/src/kaspa-wallet-adapter.ts:34](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/kaspa-wallet-adapter.ts#L34)
+Defined in: packages/tx-builder/src/kaspa-wallet-adapter.ts:34
 
 ***
 
@@ -36,7 +36,7 @@ Defined in: [packages/tx-builder/src/kaspa-wallet-adapter.ts:34](https://github.
 
 > `readonly` `optional` **feeRate?**: `number`
 
-Defined in: [packages/tx-builder/src/kaspa-wallet-adapter.ts:41](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/kaspa-wallet-adapter.ts#L41)
+Defined in: packages/tx-builder/src/kaspa-wallet-adapter.ts:45
 
 Fee rate in sompi per gram, applied by the Generator to every transaction it builds (never below the network minimum).
 
@@ -46,7 +46,7 @@ Fee rate in sompi per gram, applied by the Generator to every transaction it bui
 
 > `readonly` `optional` **minimumSignatures?**: `number`
 
-Defined in: [packages/tx-builder/src/kaspa-wallet-adapter.ts:44](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/kaspa-wallet-adapter.ts#L44)
+Defined in: packages/tx-builder/src/kaspa-wallet-adapter.ts:48
 
 ***
 
@@ -54,7 +54,7 @@ Defined in: [packages/tx-builder/src/kaspa-wallet-adapter.ts:44](https://github.
 
 > `readonly` **networkId**: `string`
 
-Defined in: [packages/tx-builder/src/kaspa-wallet-adapter.ts:33](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/kaspa-wallet-adapter.ts#L33)
+Defined in: packages/tx-builder/src/kaspa-wallet-adapter.ts:33
 
 ***
 
@@ -62,7 +62,7 @@ Defined in: [packages/tx-builder/src/kaspa-wallet-adapter.ts:33](https://github.
 
 > `readonly` `optional` **outputs?**: `unknown`
 
-Defined in: [packages/tx-builder/src/kaspa-wallet-adapter.ts:36](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/kaspa-wallet-adapter.ts#L36)
+Defined in: packages/tx-builder/src/kaspa-wallet-adapter.ts:36
 
 Payment outputs. Omit them (an empty list is refused) for a sweep: everything goes to `changeAddress`.
 
@@ -72,17 +72,19 @@ Payment outputs. Omit them (an empty list is refused) for a sweep: everything go
 
 > `readonly` `optional` **payload?**: `string` \| `Uint8Array`\<`ArrayBufferLike`\>
 
-Defined in: [packages/tx-builder/src/kaspa-wallet-adapter.ts:42](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/kaspa-wallet-adapter.ts#L42)
+Defined in: packages/tx-builder/src/kaspa-wallet-adapter.ts:46
 
 ***
 
 ### priorityFee?
 
-> `readonly` `optional` **priorityFee?**: `number` \| `bigint` \| \{ `amount`: `bigint`; \}
+> `readonly` `optional` **priorityFee?**: `number` \| `bigint` \| \{ `amount`: `bigint`; `source?`: `number`; \}
 
-Defined in: [packages/tx-builder/src/kaspa-wallet-adapter.ts:39](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/kaspa-wallet-adapter.ts#L39)
+Defined in: packages/tx-builder/src/kaspa-wallet-adapter.ts:43
 
-Absolute extra fee in sompi (sender pays). Set it, even to 0, when there are outputs; leave it unset for a compound.
+Absolute extra fee in sompi. Set it, even to 0, when there are outputs; leave it unset for a compound. As an object,
+`source` is kaspa-wasm's `FeeSource`: the sender pays (the default), or the receiver (the network fee comes out of the
+outputs; the pinned Generator panics when they do not cover it, see generator-plan.ts `oneUtxoSweepFee`).
 
 ***
 
@@ -90,4 +92,4 @@ Absolute extra fee in sompi (sender pays). Set it, even to 0, when there are out
 
 > `readonly` `optional` **sigOpCount?**: `number`
 
-Defined in: [packages/tx-builder/src/kaspa-wallet-adapter.ts:43](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/tx-builder/src/kaspa-wallet-adapter.ts#L43)
+Defined in: packages/tx-builder/src/kaspa-wallet-adapter.ts:47

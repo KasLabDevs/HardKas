@@ -6,7 +6,7 @@ import {
   SignTxPlanResult,
   HardkasSignerKind
 } from "./types.js";
-import { NetworkId, getNetworkPrefix, assertMainnetTransactionsDisabled, isMainnetNetworkId } from "@hardkas/core";
+import { HardkasError, MAINNET_WALLET_SIGNING_ENABLED, NetworkId, getNetworkPrefix, assertMainnetTransactionsDisabled, assertNoHardkasKeyOnMainnet, isMainnetNetworkId } from "@hardkas/core";
 import { loadKaspaWasm, WasmProviderConfig } from "./signer-backend.js";
 import { KeystoreManager } from "./keystore.js";
 import { DEV_ACCOUNTS_PASSWORD } from "./dev-accounts.js";
@@ -18,7 +18,11 @@ import { assertLockTimeEnforceable, ecdsaSpendNotSupported, isEcdsaP2pkScript, k
 
 export interface KaspaWasmSignerOptions {
   account?: HardkasKaspaAccount;
-  /** @deprecated HK-12: has no effect; mainnet signing stays disabled (MAINNET_TRANSACTIONS_ENABLED). */
+  /**
+   * @deprecated HK-12: never lifts the ban on HardKAS's own keys on mainnet. With MAINNET_WALLET_SIGNING_ENABLED on (in
+   * the internal validation profile; off in this release), `true` lets a mainnet plan through when external authorizers sign every input (no local account,
+   * not v1, no covenant output).
+   */
   allowMainnet?: boolean;
   wasmConfig?: WasmProviderConfig;
   /** The password of the account's keystore, in memory only: never stored, logged or echoed. */
@@ -43,6 +47,7 @@ export async function unlockAccountKeystore(
     throw keystoreError("KEYSTORE_PASSWORD_REQUIRED", `account '${account.name}' is an encrypted keystore and no password was given to open it.`);
   }
   const keystore = await KeystoreManager.loadEncryptedKeystore(account.keystorePath);
+  assertNoHardkasKeyOnMainnet([(keystore as any)?.metadata?.network], "unlockAccountKeystore");
   const unlock = await KeystoreManager.decryptEncryptedKeystore(keystore, secret);
   if (!unlock.success || !unlock.payload?.privateKey) {
     throw devAccount
@@ -62,16 +67,17 @@ export async function resolveAccountPrivateKey(
   account: { name: string; privateKeyEnv?: string | undefined; privateKey?: string | undefined; keystorePath?: string | undefined; keystoreKind?: "dev-account" | undefined },
   options: { networkId: string; keystorePassword?: string | undefined }
 ): Promise<string> {
+  // A6 (audit 2026-11-13): plaintext fallback check runs before general own-key ban and never reads env or keystore
+  if (account.privateKey && isMainnetNetworkId(options.networkId)) {
+    throw new HardkasError(
+      "PLAINTEXT_MAINNET_FORBIDDEN",
+      `Mainnet guard: Unsafe plaintext privateKey fallback is forbidden on mainnet for account '${account.name}'. Use privateKeyEnv instead.`
+    );
+  }
+  assertNoHardkasKeyOnMainnet([options.networkId], "resolveAccountPrivateKey");
   let pkValue = account.privateKeyEnv ? process.env[account.privateKeyEnv] : undefined;
 
   if (!pkValue && account.privateKey) {
-    // A6 (audit 2026-11-13): every mainnet spelling (`mainnet-<n>`, `kaspa`, `kaspa-mainnet`, any case), not the literal string
-    // "mainnet" only: this refusal must still hold the day the signing lockdown (which runs first today) is lifted
-    if (isMainnetNetworkId(options.networkId)) {
-      throw new Error(
-        `Mainnet guard: Unsafe plaintext privateKey fallback is forbidden on mainnet for account '${account.name}'. Use privateKeyEnv instead.`
-      );
-    }
     pkValue = account.privateKey;
   }
 
@@ -120,12 +126,34 @@ export class KaspaWasmPrivateKeySigner implements HardkasTxPlanSigner {
       }
     }
 
-    // 2. Mainnet guard
-    assertSigningNetworkAllowed({
-      network: plan.networkId,
-      mode: plan.mode,
-      allowMainnet: this.options.allowMainnet
-    });
+    // 2. Mainnet guard (HK-12 + Phase 2 external-wallet assembly):
+    // HardKAS local/own-key signing on mainnet is permanently disabled (`assertSigningNetworkAllowed`),
+    // while building an unsigned tx or assembling caller-supplied external signatures (all inputs covered by
+    // `input.authorizers`, no local account, standard non-v1 plan, `allowMainnet: true`) is permitted in Phase 2.
+    const planSourceInputs: any[] = plan.inputs || (plan as any).selectedUtxos || [];
+    const usesOnlyExternalAuthorizers =
+      !this.options.account &&
+      this.options.allowMainnet === true &&
+      MAINNET_WALLET_SIGNING_ENABLED &&
+      plan.txVersion !== 1 &&
+      !(Array.isArray(plan.outputs) && plan.outputs.some((o: any) => (o as any)?.covenant !== undefined)) &&
+      planSourceInputs.length > 0 &&
+      planSourceInputs.every((_, i) => Boolean(input.authorizers?.[i]));
+    if (!usesOnlyExternalAuthorizers) {
+      assertSigningNetworkAllowed({
+        network: plan.networkId,
+        mode: plan.mode,
+        allowMainnet: this.options.allowMainnet
+      });
+    } else {
+      // P3b (confirmed by the owner, 2026-12-07): the caller's authorizers sign a mainnet plan only outside the read-only
+      // rule of `hardkas run` / `hardkas task` (MAINNET_RUN_READ_ONLY), as on signTxPlanArtifact's route; this class is
+      // exported, so it checks for itself
+      assertMainnetTransactionsDisabled("sign", [plan.networkId, (plan as any).execution?.network], "KaspaWasmPrivateKeySigner");
+    }
+    if (this.options.account) {
+      assertNoHardkasKeyOnMainnet([plan.networkId, (this.options.account as any)?.network], "KaspaWasmPrivateKeySigner");
+    }
 
     // 2a. CLTV · the lock time the plan authorizes (typed; absent = 0, as before), refused before any key is resolved when
     // it is not a valid typed value (LOCK_TIME_INVALID) or an input it signs has the maximum sequence, which would void it
@@ -419,6 +447,9 @@ export class KaspaWasmPrivateKeySigner implements HardkasTxPlanSigner {
     } catch (error: any) {
       // RC1 · D7 / ECDSA spends: the typed refusals of a scheme go out as they are (they name no key material)
       if (["ECDSA_SPEND_NOT_SUPPORTED", "INPUT_KEY_SCHEME_MISMATCH", "PRIVATE_KEY_DOES_NOT_CONTROL_INPUT", "UTXO_ENTRY_MISSING"].includes(error?.code)) throw error;
+      // MAINNET-ONE-DOOR-1 (F8): a mainnet refusal (an authorizer's MAINNET_SIGNING_DISABLED, for one) goes out as it is,
+      // with its code and metadata: it names no key material, and a caller sorts refusals by code
+      if (/^MAINNET_[A-Z0-9_]+$/.test(String(error?.code ?? ""))) throw error;
       // Never log the private key
       const wrapped = new Error(
         `Kaspa WASM signing failed: ${error instanceof Error ? error.stack || error.message : JSON.stringify(error, Object.getOwnPropertyNames(error))}`
@@ -504,8 +535,8 @@ export function assertSigningNetworkAllowed(input: {
   mode: string;
   allowMainnet?: boolean | undefined;
 }): void {
-  // SDK-MAINNET-BROADCAST-GUARD-1 / HK-12: the product's mainnet policy, typed (MAINNET_SIGNING_DISABLED). The constant
-  // decides; `allowMainnet` (deprecated) no longer lifts it, for a direct library call either (mainnet-policy.ts).
+  // MA-04 / HK-12: KaspaWasmPrivateKeySigner uses locally managed keys, which are permanently prohibited on mainnet.
+  // `allowMainnet` (deprecated) no longer lifts it.
   void input.allowMainnet;
-  assertMainnetTransactionsDisabled("sign", [input.network], "kaspa-wasm signer");
+  assertNoHardkasKeyOnMainnet([input.network], "kaspa-wasm signer");
 }

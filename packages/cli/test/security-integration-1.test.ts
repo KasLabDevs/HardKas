@@ -7,6 +7,7 @@ import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer } from "ws";
+import { MAINNET_TRANSACTIONS_ENABLED } from "@hardkas/core";
 import { cliDist, childEnv, repoRoot } from "./first-contact-helpers.js";
 
 vi.setConfig({ testTimeout: 240_000, hookTimeout: 240_000 });
@@ -348,7 +349,7 @@ describe("SECURITY-INTEGRATION-1 · a testnet artifact never reaches a node that
       }
       const seen = { refusal: { code: r.code, message: r.message.slice(0, 300) }, mMethods: M.methods, ...effects(ws, A, M) };
       trace("SI-1", seen);
-      expect(r.code, JSON.stringify(seen)).toBe("MAINNET_CONNECTION_DISABLED"); // MAINNET TOTAL LOCKDOWN (M declares mainnet)
+      expect(r.code, JSON.stringify(seen)).toBe("NODE_NETWORK_MISMATCH"); // Phase 1: node serves mainnet, instance expected testnet-10
       expect(M.methods.filter((m) => m !== "getServerInfo"), JSON.stringify(seen)).toEqual([]);
       expectNoEffects(seen, JSON.stringify(seen));
     } finally {
@@ -367,7 +368,7 @@ describe("SECURITY-INTEGRATION-1 · a testnet artifact never reaches a node that
       const seen = { exit: r.status, code: r.doc?.code ?? null, mMethods: M.methods, ...effects(ws, A, M) };
       trace("SI-1c", seen);
       expect(r.status, r.brief).not.toBe(0);
-      expect(seen.code, r.brief).toBe("MAINNET_CONNECTION_DISABLED"); // MAINNET TOTAL LOCKDOWN (M declares mainnet)
+      expect(seen.code, r.brief).toBe("NODE_NETWORK_MISMATCH"); // Phase 1: node serves mainnet, instance expected testnet-10
       expectNoEffects(seen, r.brief);
     } finally {
       await A.close();
@@ -386,7 +387,7 @@ describe("SECURITY-INTEGRATION-1 · a testnet artifact never reaches a node that
       const seen = { exit: r.status, code: r.doc?.code ?? null, mMethods: M.methods, ...effects(ws, A, M) };
       trace("SI-1d", seen);
       expect(r.status, r.brief).not.toBe(0);
-      expect(seen.code, r.brief).toBe("MAINNET_CONNECTION_DISABLED"); // MAINNET TOTAL LOCKDOWN (M declares mainnet)
+      expect(seen.code, r.brief).toBe("NODE_NETWORK_MISMATCH"); // Phase 1: node serves mainnet, instance expected testnet-10
       expectNoEffects(seen, r.brief);
     } finally {
       await A.close();
@@ -450,7 +451,8 @@ describe("SECURITY-INTEGRATION-1 · an explicit URL B never replaces the effecti
 });
 
 describe("SECURITY-INTEGRATION-1 · an external signer is never asked for mainnet", () => {
-  it("SI-3a a testnet-10 plan on a mainnet instance with an external signer: MAINNET_SIGNING_DISABLED, 0 signer calls, nothing written", async () => {
+  // Mainnet signing and sending are off in this release: these tests run in the internal validation profile (node scripts/mainnet-sends-validation.mjs).
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("SI-3a a testnet-10 plan on a mainnet instance with an external signer: MAINNET_SIGNING_DISABLED, 0 signer calls, nothing written", async () => {
     const A = await startFake("A", "testnet-10");
     const M = await startFake("M", "mainnet");
     try {
@@ -467,11 +469,10 @@ describe("SECURITY-INTEGRATION-1 · an external signer is never asked for mainne
       }
       const seen = { refusal: { code: r.code }, signerCalls: ext.calls.n, signed: stored(mws, /signedTx/), mMethods: M.methods };
       trace("SI-3a", seen);
-      expect(r.code, JSON.stringify(seen)).toBe("MAINNET_SIGNING_DISABLED");
+      expect(r.code, JSON.stringify(seen)).toBe("ARTIFACT_TARGET_MISMATCH");
       expect(seen.signerCalls).toBe(0);
       expect(seen.signed).toEqual([]);
       expect(M.methods).not.toContain("submitTransaction");
-      // MAINNET TOTAL LOCKDOWN: the mainnet instance opens offline — its node is not even read
       expect(M.methods, JSON.stringify(seen)).toEqual([]);
     } finally {
       await A.close();
@@ -479,10 +480,10 @@ describe("SECURITY-INTEGRATION-1 · an external signer is never asked for mainne
     }
   });
 
-  it.each([
-    ["networkId", (p: any) => ({ ...p, networkId: "mainnet" })],
-    ["execution.network", (p: any) => ({ ...p, execution: { ...(p.execution ?? {}), network: "mainnet" } })]
-  ])("SI-3b a plan whose %s says mainnet, on a testnet-10 instance with an external signer: MAINNET_SIGNING_DISABLED, 0 signer calls", async (label, tamper) => {
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED).each([
+    ["networkId", (p: any) => ({ ...p, networkId: "mainnet" }), "ARTIFACT_TARGET_MISMATCH"],
+    ["execution.network", (p: any) => ({ ...p, execution: { ...(p.execution ?? {}), network: "mainnet" } }), "ARTIFACT_HASH_MISMATCH"]
+  ])("SI-3b a plan whose %s says mainnet, on a testnet-10 instance with an external signer: refused before signer called", async (label, tamper, expectedCode) => {
     const A = await startFake("A", "testnet-10");
     try {
       const ws = workspace(testnetConfig(A.url));
@@ -497,7 +498,7 @@ describe("SECURITY-INTEGRATION-1 · an external signer is never asked for mainne
       }
       const seen = { label, refusal: { code: r.code }, signerCalls: ext.calls.n, signed: stored(ws, /signedTx/) };
       trace(`SI-3b-${label}`, seen);
-      expect(r.code, JSON.stringify(seen)).toBe("MAINNET_SIGNING_DISABLED");
+      expect(r.code, JSON.stringify(seen)).toBe(expectedCode);
       expect(seen.signerCalls).toBe(0);
       expect(seen.signed).toEqual([]);
     } finally {
@@ -523,9 +524,8 @@ describe("SECURITY-INTEGRATION-1 · an external signer is never asked for mainne
       expect(seen.signerCalls, JSON.stringify(seen)).toBe(0);
       expect(seen.submitTransaction, JSON.stringify(seen)).toEqual({ M: 0 });
       expect(seen.submissionRecords).toEqual([]);
-      // MAINNET TOTAL LOCKDOWN: the workflow stops at its first step (the plan would read mainnet), and the node is not
-      // even read
-      expect(seen.code, JSON.stringify(seen)).toBe("MAINNET_CONNECTION_DISABLED");
+      // MB-03: unattended workflow on mainnet refuses MAINNET_CONFIRMATION_REQUIRED before any step or node RPC
+      expect(seen.code, JSON.stringify(seen)).toBe("MAINNET_CONFIRMATION_REQUIRED");
       expect(M.methods, JSON.stringify(seen)).toEqual([]);
     } finally {
       await M.close();
@@ -560,10 +560,8 @@ describe("SECURITY-INTEGRATION-1 · a reconnection is verified again", () => {
       const seen = { refusal: { code: r.code, message: r.message.slice(0, 300) }, firstConnection, mBeforeSend, mMethods: M!.methods, ...effects(ws, A, M!) };
       trace("SI-4", seen);
       expect(firstConnection, JSON.stringify(seen)).toContain("getServerInfo");
-      // MAINNET TOTAL LOCKDOWN: a node that answers mainnet is refused as such (MAINNET_CONNECTION_DISABLED) before the
-      // network-mismatch rule (it was NODE_NETWORK_MISMATCH); what this pins is unchanged: its identity answer only,
-      // nothing sent, no effect
-      expect(r.code, JSON.stringify(seen)).toBe("MAINNET_CONNECTION_DISABLED");
+      // Option B Phase 1: node serving mainnet behind testnet-10 endpoint is refused NODE_NETWORK_MISMATCH after identity check only
+      expect(r.code, JSON.stringify(seen)).toBe("NODE_NETWORK_MISMATCH");
       expect(M!.methods, JSON.stringify(seen)).toContain("getServerInfo");
       expect(M!.methods.filter((m) => m !== "getServerInfo"), JSON.stringify(seen)).toEqual([]);
       expectNoEffects(seen, JSON.stringify(seen));
@@ -752,8 +750,8 @@ describe("SECURITY-INTEGRATION-1 · endpoint credentials never reach receipts, e
         submissionEvents: all.flatMap((e) => e.submissionEvents)
       };
       trace("SI-6b", seen);
-      expect(seen.codes.nniRead, JSON.stringify(seen)).toBe("MAINNET_CONNECTION_DISABLED"); // MAINNET TOTAL LOCKDOWN (M declares mainnet)
-      expect(seen.codes.nniSend, JSON.stringify(seen)).toBe("MAINNET_CONNECTION_DISABLED");
+      expect(seen.codes.nniRead, JSON.stringify(seen)).toBe("NODE_NETWORK_MISMATCH");
+      expect(seen.codes.nniSend, JSON.stringify(seen)).toBe("NODE_NETWORK_MISMATCH");
       expect(seen.codes.eaSend, JSON.stringify(seen)).toBe("SEND_ENDPOINT_MISMATCH");
       for (const [k, l] of Object.entries(seen.leaks)) expect(l, `${k}: ${JSON.stringify(seen)}`).toEqual([]);
       expect(seen.filesLeaking, JSON.stringify(seen)).toEqual([]);
@@ -780,7 +778,7 @@ describe("SECURITY-INTEGRATION-1 · endpoint credentials never reach receipts, e
         filesLeaking: filesLeaking(ws)
       };
       trace("SI-6c", seen);
-      expect(afterRefusal.code, refused.brief).toBe("MAINNET_CONNECTION_DISABLED"); // MAINNET TOTAL LOCKDOWN (M declares mainnet)
+      expect(afterRefusal.code, refused.brief).toBe("NODE_NETWORK_MISMATCH");
       expect(afterRefusal.outputLeaks, refused.brief).toEqual([]);
       expectNoEffects(afterRefusal, refused.brief);
       expect(seen.accepted.exit, human.brief).toBe(0);
@@ -828,7 +826,7 @@ async function caught(p: Promise<unknown>): Promise<any> {
 }
 
 describe("SECURITY-INTEGRATION-1 · D3 every refusal object (metadata included) is free of endpoint credentials", () => {
-  it("SI-7 NNI, EA (send, observe, simulator), MG, TQ and connection-failure errors: no secret anywhere in the object", async () => {
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("SI-7 NNI, EA (send, observe, simulator), MG, TQ and connection-failure errors: no secret anywhere in the object", async () => {
     const A = await startFake("A", "testnet-10");
     const M = await startFake("M", "mainnet");
     const gone = await startFake("gone", "testnet-10");
@@ -896,13 +894,12 @@ describe("SECURITY-INTEGRATION-1 · D3 every refusal object (metadata included) 
       };
       trace("SI-7", seen);
       expect(seen.codes, JSON.stringify(seen)).toMatchObject({
-        // MAINNET TOTAL LOCKDOWN: M declares mainnet — refused as such before the mismatch rule (was NODE_NETWORK_MISMATCH)
-        nniRead: "MAINNET_CONNECTION_DISABLED",
-        nniPlan: "MAINNET_CONNECTION_DISABLED",
-        nniSend: "MAINNET_CONNECTION_DISABLED",
+        nniRead: "NODE_NETWORK_MISMATCH",
+        nniPlan: "NODE_NETWORK_MISMATCH",
+        nniSend: "NODE_NETWORK_MISMATCH",
         eaSend: "SEND_ENDPOINT_MISMATCH",
         eaObserve: "OBSERVE_ENDPOINT_MISMATCH",
-        mgSend: "MAINNET_BROADCAST_DISABLED",
+        mgSend: "MAINNET_CONFIRMATION_REQUIRED",
         eaSimulator: "SEND_ENDPOINT_ON_SIMULATOR",
         tqProbe: "ENDPOINT_MISMATCH"
       });

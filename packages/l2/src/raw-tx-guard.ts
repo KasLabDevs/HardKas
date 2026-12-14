@@ -18,7 +18,7 @@ import {
 export interface L2WriteOptions {
   readonly expectedChainId?: number | undefined;
   readonly profile?: L2NetworkProfile | string | undefined;
-  /** Must be exactly `true` to sign or broadcast on a mainnet chain. `--yes`-style confirmations do not count. */
+  /** No effect, kept for compatibility: a mainnet chain is always refused (L2_MAINNET_WRITE_BLOCKED), and no `--yes`-style confirmation changes that. */
   readonly allowMainnet?: boolean | undefined;
   /** Fee ceilings; override the profile's feePolicy field by field. Required when the profile has none. */
   readonly feeLimits?: L2FeeLimitsInput | undefined;

@@ -99,6 +99,69 @@ jobs:
           packages/cli/test/tx-batch.e2e.test.ts
           packages/cli/test/workflow-create.e2e.test.ts
 
+  # HardKAS 1.0.2 reads mainnet and signs and sends nothing there (the owner's decision of 2026-12-13). The code of the
+  # mainnet sends is kept, and its tests run here, in the INTERNAL VALIDATION PROFILE: the test files that gate tests on
+  # MAINNET_TRANSACTIONS_ENABLED, with the switches on inside this test run only (sources through a vitest transform, the
+  # built @hardkas/core and @hardkas/sdk chunks rewritten for the run and put back after), under the hermetic gate (no
+  # network but loopback; every node is a suite's own loopback stand-in). Nothing is packed or uploaded here; the release
+  # tarballs are built from the sources in release-tarballs, which checks they refuse a mainnet signature and send.
+  mainnet-sends-validation:
+    name: Mainnet sends (internal validation profile, not published)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0 (node24; resolved with git ls-remote on 2026-11-09)
+
+      # RC1 · R3: the same long-name temp directory as the canonical gate (Windows TEMP is an 8.3 short name).
+      - name: Long-name temp directory (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0 (node24; resolved with git ls-remote on 2026-11-09)
+        with:
+          # NODE-CI-PIN-1: the exact patched release this code was validated on (not a floating major).
+          node-version: 24.22.1
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0 (node24; resolved with git ls-remote on 2026-11-09)
+        with:
+          version: 9.15.4
+
+      - name: Install Dependencies
+        run: pnpm install --frozen-lockfile
+
+      # CI-WIN-TURBO: the same build step as the canonical gate (see there).
+      - name: Build Monorepo
+        env:
+          TURBO_TELEMETRY_DISABLED: "1"
+        run: |
+          build() { pnpm exec turbo build --concurrency 1 --cache=local:r --log-order=stream; }
+          if build; then exit 0; fi
+          if [ "$RUNNER_OS" != "Windows" ]; then exit 1; fi
+          echo "::warning::turbo build failed on the Windows runner; trying once more (CI-WIN-TURBO)"
+          build
+
+      - name: Install pinned Kaspa WASM toolchain
+        uses: ./.github/actions/hardkas-toolchains
+        with:
+          ids: kaspa-wasm
+
+      # the toolchains' home (~/.hardkas) is copied into the run's private HARDKAS_HOME; the run never writes to it
+      - name: Mainnet sends validation profile
+        run: node scripts/mainnet-sends-validation.mjs --home "$(node -p "require('path').join(require('os').homedir(), '.hardkas')")"
+
   # INT9 · D5: the release and docs gates, which ran only by hand: the published set and the version freeze, the CLI
   # references (docs/reference/cli.* and the site's generated apps/docs/reference/cli pages) against the command tree,
   # the generated claims, the docs (the `pnpm build` above also builds the docs site, which renders docs/ and fails on a
@@ -351,6 +414,12 @@ jobs:
 
       - name: Run Abuse & Fault Injection Tests
         run: pnpm vitest run abuse-multiprocess soak-longrun fault-injection
+
+      # 2026-12-13: the time limits (`*.perf.test.ts`, vitest.perf.config.ts) are out of the canonical gate, whose verdict
+      # must not depend on the disk (soak-longrun: 3.8 s on an SSD, 38 s on a hard disk for the same appends); what those
+      # suites do is still checked there, without the clock. They run here, on the runners' own disks.
+      - name: Run Performance Limits (test:perf)
+        run: pnpm test:perf
 
       - name: Run Benchmarks
         run: pnpm vitest run benchmark

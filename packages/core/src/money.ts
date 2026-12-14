@@ -1,5 +1,20 @@
 export const SOMPI_PER_KAS = 100_000_000n;
 
+const CANONICAL_SOMPI_PATTERN = /^(?:0|[1-9][0-9]{0,19})$/;
+const SOMPI_U64_MAX = (1n << 64n) - 1n;
+
+/**
+ * Returns the canonical unsigned 64-bit sompi amount for strict decimal/bigint integer inputs, or `undefined`
+ * for non-canonical forms (leading zeros, hex, whitespace, sign, floats, exponents, empty strings, or > u64::MAX).
+ */
+export function canonicalSompiOf(value: unknown): bigint | undefined {
+  if (typeof value !== "string" && typeof value !== "bigint" && typeof value !== "number") return undefined;
+  const text = String(value);
+  if (!CANONICAL_SOMPI_PATTERN.test(text)) return undefined;
+  const amount = BigInt(text);
+  return amount <= SOMPI_U64_MAX ? amount : undefined;
+}
+
 /**
  * Parses a KAS decimal string (e.g. "1.234") into Sompi (bigint).
  * If a bigint is provided, it is assumed to be an already-parsed sompi amount.

@@ -1,5 +1,5 @@
 import {
-  assertMainnetTransactionsDisabled,
+  assertNoHardkasKeyOnMainnet,
   HardkasError,
   scriptPublicKeyToAddress,
   type PortableSigningSession,
@@ -161,7 +161,7 @@ export async function signPortablePsktSession(
   request: PsktSignRequest,
   context?: PsktSignContext
 ): Promise<PortableSigningSession> {
-  assertMainnetTransactionsDisabled("sign", [session?.networkId], "mobile.signPortablePsktSession");
+  assertNoHardkasKeyOnMainnet([session?.networkId], "mobile.signPortablePsktSession");
   const integrity = verifySessionIntegrity(session);
   if (!integrity.valid) {
     throw new HardkasError("PSKT_SESSION_INTEGRITY_FAILED", `Session integrity check failed: ${integrity.reason}`);

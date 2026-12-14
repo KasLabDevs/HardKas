@@ -70,9 +70,20 @@ async function startFake(ident: Ident): Promise<Fake> {
           return ok({ entries: (params?.addresses ?? []).map((address: string, i: number) => ({ address, outpoint: { transactionId: hashOf(0xf00 + i), index: 0 }, utxoEntry: { amount: 100_00000000, scriptPublicKey: spkHex(address), blockDaaScore: DAA - 100_000, isCoinbase: false } })) });
         case "getMempoolEntriesByAddresses":
           return ok({ entries: [] });
-        case "submitTransaction":
+        case "submitTransaction": {
           fake.submits++;
-          return ok({ transactionId: hashOf(0xabc) });
+          const tx = params?.transaction;
+          const id = tx ? String(new kaspa.Transaction({
+            version: tx.version ?? 0,
+            inputs: (tx.inputs ?? []).map((i: any) => ({ previousOutpoint: i.previousOutpoint, signatureScript: i.signatureScript ?? "", sequence: BigInt(i.sequence ?? 0), sigOpCount: i.sigOpCount ?? 1 })),
+            outputs: (tx.outputs ?? []).map((o: any) => ({ value: BigInt(o.value ?? o.amount ?? 0), scriptPublicKey: o.scriptPublicKey })),
+            lockTime: BigInt(tx.lockTime ?? 0),
+            subnetworkId: tx.subnetworkId ?? "00".repeat(20),
+            gas: BigInt(tx.gas ?? 0),
+            payload: tx.payload ?? ""
+          }).id) : hashOf(0xabc);
+          return ok({ transactionId: id });
+        }
         default:
           return err(`fake does not implement ${method}`);
       }

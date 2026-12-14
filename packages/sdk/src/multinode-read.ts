@@ -156,8 +156,10 @@ export async function readNodeSet(nodes: readonly ReadNode[], options: { expecte
   if (typeof options?.expectedNetwork !== "string" || options.expectedNetwork.trim() === "") {
     throw new HardkasError("MULTINODE_NETWORK_REQUIRED", "A node set is read for one network: say which (expectedNetwork). Nothing was read.");
   }
-  // MAINNET TOTAL LOCKDOWN: a mainnet node set is never read (MAINNET_CONNECTION_DISABLED, nothing contacted); a node of
-  // the set that answers mainnet is refused by the transport after its one identity answer
+  // MAINNET POLICY: while MAINNET_CONNECTIONS_ENABLED is off, a mainnet node set is never read
+  // (MAINNET_CONNECTION_DISABLED, nothing contacted) and a node of the set that answers mainnet is refused by the
+  // transport after its one identity answer. It is on in this build: a mainnet set is read like any other, and a node
+  // that does not name the expected network is `wrong-network`
   assertMainnetConnectionsDisabled([options.expectedNetwork], "readNodeSet");
   const labels = nodes.map((n) => n.label);
   if (new Set(labels).size !== labels.length) throw new HardkasError("MULTINODE_LABELS_NOT_UNIQUE", `Each node needs its own label (${labels.join(", ")}). Nothing was read.`);
@@ -275,8 +277,17 @@ export interface UtxoComparison {
  * scores account for it (a node not yet at the output's block, or listing nodes all behind the ones that no longer list
  * it), UTXO_PRESENCE_DISAGREES otherwise. A node without a UTXO index, or failing, is reported and left out.
  */
-export async function compareUtxosAcrossNodes(nodes: readonly ReadNode[], set: NodeSetReading, addresses: readonly string[]): Promise<UtxoComparison> {
+export async function compareUtxosAcrossNodes(
+  nodes: readonly ReadNode[],
+  set: NodeSetReading,
+  addresses: readonly string[],
+  options?: {
+    readonly isolateAddresses?: boolean | undefined;
+    readonly clientForAddress?: (node: ReadNode) => Promise<KaspaRpcClient> | KaspaRpcClient;
+  }
+): Promise<UtxoComparison> {
   if (addresses.length === 0) throw new HardkasError("MULTINODE_ADDRESSES_REQUIRED", "Name at least one address to compare. Nothing was read.");
+  const isolate = options?.isolateAddresses === true;
   const answers: Record<string, any> = {};
   const listings = new Map<string, { daaBefore: bigint; daaAfter: bigint; utxos: Map<string, ListedUtxo> }>();
   await Promise.all(
@@ -287,7 +298,24 @@ export async function compareUtxosAcrossNodes(nodes: readonly ReadNode[], set: N
       }
       try {
         const daaBefore = BigInt((await dagOf(node.client))?.virtualDaaScore);
-        const raw: any = await node.client.getUtxosByAddresses([...addresses]);
+        let rawEntries: any[] = [];
+        if (isolate) {
+          for (const addr of addresses) {
+            const c = options?.clientForAddress ? await options.clientForAddress(node) : node.client;
+            try {
+              const one: any = await c.getUtxosByAddresses([addr]);
+              const list = one?.entries ?? one ?? [];
+              if (Array.isArray(list)) rawEntries.push(...list);
+            } finally {
+              if (options?.clientForAddress && c !== node.client) {
+                await (c as any).close?.().catch(() => {});
+              }
+            }
+          }
+        } else {
+          const raw: any = await node.client.getUtxosByAddresses([...addresses]);
+          rawEntries = raw?.entries ?? raw ?? [];
+        }
         const after = await dagOf(node.client);
         const afterNetwork = named(after?.network ?? after?.networkName ?? after?.networkId);
         if (afterNetwork === undefined || canonicalNetworkId(afterNetwork) !== canonicalNetworkId(set.expectedNetwork)) {
@@ -295,7 +323,7 @@ export async function compareUtxosAcrossNodes(nodes: readonly ReadNode[], set: N
         }
         const daaAfter = BigInt(after?.virtualDaaScore);
         const utxos = new Map<string, ListedUtxo>();
-        for (const e of (raw?.entries ?? raw ?? []) as any[]) {
+        for (const e of rawEntries as any[]) {
           const u = v1NodeUtxoOf(e);
           if (!u) continue;
           utxos.set(u.key, {

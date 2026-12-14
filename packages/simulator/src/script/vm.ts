@@ -21,6 +21,7 @@ import {
   covenantOutputIndex,
   type CovenantsContext
 } from "./covenants.js";
+import { parseZkTag, verifyZk, zkTagCost, ZkPrecompileError } from "./zk-precompile.js";
 
 /*
  * Kaspa txscript engine, ported from rusty-kaspa v2.1.0 (`crypto/txscript/src/lib.rs` `TxScriptEngine`,
@@ -35,7 +36,10 @@ import {
  * - metering: script units charged as the node charges them (100 000 per signature check, 1 per newly pushed byte,
  *   2/1/1 per hashed byte for BLAKE2B/SHA256/BLAKE3, 100 per byte of script public key beyond 35) against the limit the
  *   caller passes (the input's committed script units).
- * Not reproduced (fail closed with SCRIPT_UNSUPPORTED_OPCODE): OpZkPrecompile and OpChainblockSeqCommit.
+ * OpZkPrecompile: Groth16 (tag 0x20) is reproduced in `zk-precompile.ts`; a RISC Zero succinct receipt (tag 0x21) is
+ * charged and verified by rusty-kaspa v2.1.0's own Rust verifier compiled to WebAssembly (`r0-succinct.ts`; without
+ * the module it fails closed with SCRIPT_UNSUPPORTED_OPCODE). OpChainblockSeqCommit reads the caller's
+ * `seqCommit` accessor (the DAG's KIP-21 commitments); without one it is an invalid opcode, as on the node.
  * Every failure is a typed result (`code`); the engine never throws.
  */
 
@@ -78,7 +82,20 @@ export interface ScriptUtxoEntry {
   readonly covenantId?: string | undefined;
 }
 
+/**
+ * txscript seq_commit_accessor.rs SeqCommitAccessor, from the point of view of the validating block's selected parent
+ * (consensus/src/model/services/seq_commit_accessor.rs).
+ */
+export interface SeqCommitAccessor {
+  /** try_is_chain_ancestor_of(block, selected parent): undefined for a block the DAG does not hold. */
+  isChainAncestorFromPov(blockHash: string): boolean | undefined;
+  /** The block's accepted_id_merkle_root when its blue score + finality depth > the selected parent's; else undefined. */
+  seqCommitmentWithinDepth(blockHash: string): string | undefined;
+}
+
 export interface ScriptExecutionContext {
+  /** OpChainblockSeqCommit's accessor; without it the opcode is invalid (as when the node gives none). */
+  readonly seqCommit?: SeqCommitAccessor;
   readonly tx: KaspaSighashTransaction;
   readonly inputIndex: number;
   /** The output this input spends (its script public key version is honoured). */
@@ -921,6 +938,35 @@ class TxScriptEngine {
       case Op.Within: {
         const [x, l, u] = d.popI64s(3);
         return d.pushNumber(x! >= l! && x! < u! ? 1n : 0n);
+      }
+
+      // OpZkPrecompile (opcodes/mod.rs): parse the tag, charge its cost, verify (zk-precompile.ts), push true.
+      case Op.ZkPrecompile: {
+        try {
+          const tag = parseZkTag(d);
+          this.consume(zkTagCost(tag));
+          verifyZk(tag, d, (units) => this.consume(units), (e) => (e instanceof ScriptError ? e.detail : undefined));
+        } catch (e) {
+          if (e instanceof ZkPrecompileError) {
+            throw e.kind === "unsupported" ? err("SCRIPT_UNSUPPORTED_OPCODE", e.detail) : err("SCRIPT_ZK_INTEGRITY", `ZK Integrity: ${e.detail}`);
+          }
+          throw e;
+        }
+        return d.pushBool(true);
+      }
+
+      // OpChainblockSeqCommit (opcodes/mod.rs): a chain block's sequencing commitment, from the validating block's point
+      // of view (seq_commit_accessor.rs). Without an accessor the opcode is invalid (handled below).
+      case Op.ChainblockSeqCommit: {
+        const accessor = this.ctx.seqCommit;
+        if (!accessor) break;
+        const block = d.popHash();
+        const isChain = accessor.isChainAncestorFromPov(block);
+        if (isChain === undefined) throw err("SCRIPT_BLOCK_ALREADY_PRUNED", `block ${block} already pruned`);
+        if (!isChain) throw err("SCRIPT_BLOCK_NOT_SELECTED", `block ${block} not selected`);
+        const commitment = accessor.seqCommitmentWithinDepth(block);
+        if (commitment === undefined) throw err("SCRIPT_BLOCK_TOO_DEEP", `block ${block} is too deep`);
+        return d.push(hexToBytes(commitment));
       }
 
       // Crypto

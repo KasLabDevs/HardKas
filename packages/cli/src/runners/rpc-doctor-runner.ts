@@ -1,30 +1,50 @@
 import { UI } from "../ui.js";
 import { KaspaWrpcClient } from "@hardkas/kaspa-rpc";
 import { loadHardkasConfig, resolveNodeEndpoint } from "@hardkas/config";
-import { MAINNET_CONNECTION_DISABLED, isMainnetNetworkId, mainnetConnectionDisabledMessage, redactUrlCredentials } from "@hardkas/core";
+import {
+  MAINNET_CONNECTIONS_ENABLED,
+  MAINNET_CONNECTION_DISABLED,
+  isMainnetNetworkId,
+  mainnetConnectionDisabledMessage,
+  normalizeNodeEndpointKey,
+  redactUrlCredentials
+} from "@hardkas/core";
 import net from "node:net";
 
 export interface RpcDoctorOptions {
   endpoints?: string[];
   config?: string;
+  /** MB-06: opt in to plaintext ws:// on non-loopback public network endpoints. */
+  insecureTransport?: boolean;
 }
 
 /**
- * A5 (audit 2026-11-13): the EVM chain ids that are always mainnet. It MIRRORS `KNOWN_MAINNET_CHAIN_IDS` of @hardkas/l2
- * (packages/l2/src/network-guard.ts: 1 = Ethereum mainnet, 38833 = Igra mainnet), which the CLI cannot import (the L2
- * package is not a CLI dependency in this release). Keep the two lists equal.
+ * A5 (audit 2026-11-13): the EVM chain ids this check treats as mainnet: 1 = Ethereum mainnet, 38833 = Igra mainnet, the
+ * list `KNOWN_MAINNET_CHAIN_IDS` of @hardkas/l2 (packages/l2/src/network-guard.ts) had then. That list has 13 ids since
+ * AUDIT 2026-11-21 · A3 and this copy was not updated: an endpoint whose eth_chainId answer is one of the other 11 is
+ * reported "ready" here (after that one request; nothing else is asked), while the l2 package's own guards refuse it.
+ * The CLI cannot import that list (the L2 package is not a CLI dependency in this release). The two lists should be equal.
  */
 const L2_MAINNET_CHAIN_IDS: ReadonlySet<number> = new Set([1, 38833]);
 
 /** Whether a config entry (its name and what it declares) is a mainnet, L1 or L2. */
-function configDeclaresMainnet(name: string, entry: Record<string, unknown>): boolean {
+function configDeclaresL2Mainnet(name: string, entry: Record<string, unknown>): boolean {
   const chainId = typeof entry.chainId === "string" ? Number(entry.chainId) : entry.chainId;
+  const kind = typeof entry.kind === "string" ? entry.kind : "";
+  const isL2 = kind.includes("igra") || entry.chainId !== undefined;
   return (
-    isMainnetNetworkId(name) ||
-    isMainnetNetworkId(entry.network) ||
-    entry.environment === "mainnet" ||
+    (isL2 && (isMainnetNetworkId(name) || isMainnetNetworkId(entry.network) || entry.environment === "mainnet")) ||
     (typeof chainId === "number" && L2_MAINNET_CHAIN_IDS.has(chainId))
   );
+}
+
+function configDeclaresL1Mainnet(name: string, entry: Record<string, unknown>): boolean {
+  return isMainnetNetworkId(name) || isMainnetNetworkId(entry.network);
+}
+
+function configDeclaresRefusedMainnet(name: string, entry: Record<string, unknown>): boolean {
+  if (configDeclaresL2Mainnet(name, entry)) return true;
+  return !MAINNET_CONNECTIONS_ENABLED && configDeclaresL1Mainnet(name, entry);
 }
 
 function mainnetRefused(url: string, contacted: "nothing" | "identity-only"): LayeredHealthResult {
@@ -81,7 +101,7 @@ interface KaspaRpcInfo {
   server_version?: string;
 }
 
-async function checkKaspaEndpoint(rpcUrl: string): Promise<LayeredHealthResult> {
+async function checkKaspaEndpoint(rpcUrl: string, allowInsecureTransport = false): Promise<LayeredHealthResult> {
   // Parse host:port from URL
   let host = "127.0.0.1";
   let port = 18210;
@@ -105,13 +125,14 @@ async function checkKaspaEndpoint(rpcUrl: string): Promise<LayeredHealthResult> 
   }
 
   // Layer 2: WebSocket protocol
-  const client = new KaspaWrpcClient(rpcUrl);
+  const client = new KaspaWrpcClient(rpcUrl, { allowInsecureTransport });
   const start = Date.now();
   try {
     await client.connect(3000);
   } catch (err) {
     await client.disconnect();
-    // A5: the transport asked the node its identity and dropped it because it serves mainnet
+    // A5: the transport asked the node its identity and dropped it because it serves mainnet (it does so only while
+    // MAINNET_CONNECTIONS_ENABLED is off; on in this build)
     if (/MAINNET_CONNECTION_DISABLED/.test(err instanceof Error ? err.message : String(err))) return mainnetRefused(rpcUrl, "identity-only");
     return {
       tcpReachable: true,
@@ -233,14 +254,17 @@ export async function runRpcDoctor(options: RpcDoctorOptions): Promise<RpcDoctor
   const results: RpcDoctorResult[] = [];
 
   for (const url of endpoints) {
-    // Resolve kind for the url
+    // Resolve kind for the url (MB-10(c): compare normalised endpoints so http:// ↔ ws:// and trailing slashes match)
     let kind = "kaspa-rpc"; // default to Kaspa L1
-    const found = Object.entries(loadedNetworks).find(
-      ([, n]) =>
-        typeof n === "object" &&
-        n !== null &&
-        (n as Record<string, unknown>).rpcUrl === url
-    ) as [string, Record<string, unknown>] | undefined;
+    const urlKey = normalizeNodeEndpointKey(url);
+    const found = Object.entries(loadedNetworks).find(([, n]) => {
+      if (typeof n !== "object" || n === null) return false;
+      const rpcUrl = (n as Record<string, unknown>).rpcUrl;
+      if (typeof rpcUrl !== "string" || rpcUrl === "") return false;
+      if (rpcUrl === url) return true;
+      const entryKey = normalizeNodeEndpointKey(rpcUrl);
+      return urlKey !== undefined && entryKey !== undefined && entryKey === urlKey;
+    }) as [string, Record<string, unknown>] | undefined;
     const foundNetwork = found?.[1];
     if (foundNetwork && typeof foundNetwork.kind === "string") {
       kind = foundNetwork.kind;
@@ -249,12 +273,12 @@ export async function runRpcDoctor(options: RpcDoctorOptions): Promise<RpcDoctor
     }
 
     let result: LayeredHealthResult;
-    // A5 (audit 2026-11-13): an endpoint the config declares as a mainnet (by name, by its network, its environment or its
-    // chain id) is refused before any TCP or HTTP contact
-    if (found && configDeclaresMainnet(found[0], found[1])) {
+    // A5 (audit 2026-11-13): an endpoint the config declares as an L2 mainnet (always) or an L1 mainnet (only while
+    // MAINNET_CONNECTIONS_ENABLED is off; on in this build) is refused before any TCP or HTTP contact
+    if (found && configDeclaresRefusedMainnet(found[0], found[1])) {
       result = mainnetRefused(url, "nothing");
     } else if (kind === "kaspa-rpc" || kind === "kaspa-node") {
-      result = await checkKaspaEndpoint(url);
+      result = await checkKaspaEndpoint(url, Boolean(options.insecureTransport || foundNetwork?.allowInsecureTransport));
     } else {
       result = await checkHttpJsonRpcEndpoint(url);
     }

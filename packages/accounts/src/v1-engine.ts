@@ -1,5 +1,6 @@
 import {
   assertMainnetTransactionsDisabled,
+  assertNoHardkasKeyOnMainnet,
   encodeSilverEntryArgs,
   loadManagedKaspaWasmSync,
   silverSigFromInputSignature,
@@ -244,13 +245,13 @@ export async function resolveV1PlanFacts(
 export async function checkV1Plan(
   input: Omit<BuildV1TransactionInput, "keys"> & { readonly keys?: Pick<V1KeyResolver, "publicKeyOf"> | undefined }
 ): Promise<{ readonly plan: Record<string, any>; readonly validation: V1ValidationResult; readonly txId: string }> {
-  // 1. A frozen copy: whatever happens to the caller's object afterwards, the engine works on what it checked.
+  // 1. Refuse mainnet before reading node/facts; Option B keeps SilverScript v1 disabled on mainnet
+  assertNoHardkasKeyOnMainnet([input?.plan?.networkId, input?.node?.networkId], "v1 engine");
+  // A frozen copy: whatever happens to the caller's object afterwards, the engine works on what it checked.
   const plan = JSON.parse(JSON.stringify(input.plan));
   const identity = checkArtifactIdentity(plan);
   if (!identity.ok) throw fail("V1_PLAN_IDENTITY_INVALID", `the plan's identity does not verify (${identity.issues.map((i) => i.code).join(", ")})`);
   if (plan.schema !== "hardkas.txPlan" || plan.txVersion !== 1) throw fail("V1_PLAN_INVALID", "the engine signs v1 TxPlan artifacts only");
-  // HK-12: the constant decides (the former `allowMainnet` escape was dead code: F1.4 refuses mainnet anyway)
-  assertMainnetTransactionsDisabled("sign", [plan.networkId, input.node.networkId], "v1 engine");
   const k = loadManagedKaspaWasmSync();
 
   // 2. The inputs as the node lists them now
@@ -274,6 +275,7 @@ export async function checkV1Plan(
 export async function buildV1Transaction(input: BuildV1TransactionInput): Promise<BuildV1TransactionResult> {
   // 1–4. The plan frozen, its identity, mainnet, the node's inputs, the facts, F1.4 (checkV1Plan)
   const { plan, validation } = await checkV1Plan(input);
+  assertNoHardkasKeyOnMainnet([plan.networkId, input.node.networkId], "v1 engine");
   const k = loadManagedKaspaWasmSync();
 
   // 5. Keys, only now, once per account

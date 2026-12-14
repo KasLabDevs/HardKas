@@ -172,13 +172,14 @@ export function opcodeName(op: number): string {
 }
 
 /**
- * Opcodes rusty-kaspa v2.1.0 enables but the simulator does not execute, because reproducing them needs state the
- * simulator does not have: the ZK precompile verifiers (Groth16 / RISC0, `zk_precompiles/`) and the sequencing
- * commitment of a chain block (`OpChainblockSeqCommit`, which reads the node's chain index). A script that EXECUTES one
- * fails with SCRIPT_UNSUPPORTED_OPCODE — never silently passes. Every other opcode the node enables is implemented in
- * `vm.ts`; the ones the node disables or reserves fail exactly as they do there (see `DISABLED_OPCODES`).
+ * Opcodes rusty-kaspa v2.1.0 enables but the simulator does not execute (a script that EXECUTES one fails with
+ * SCRIPT_UNSUPPORTED_OPCODE, never silently passes). None left: OpChainblockSeqCommit runs in `vm.ts` with the DAG's
+ * sequencing commitments (dag/seq-commit.ts), OpZkPrecompile in `vm.ts` / `zk-precompile.ts` (Groth16, and the RISC
+ * Zero succinct tag through the verifier module of `r0-succinct.ts`; that tag fails closed this way only when the
+ * module is missing or does not load). The opcodes the node disables or reserves fail exactly
+ * as they do there (see `DISABLED_OPCODES`).
  */
-export const UNSUPPORTED_OPCODES = new Set<number>([Op.ZkPrecompile, Op.ChainblockSeqCommit]);
+export const UNSUPPORTED_OPCODES = new Set<number>([]);
 
 /**
  * `is_disabled()` in `opcodes/mod.rs:134-136`: rejected with OpcodeDisabled wherever they appear in a script, even in a

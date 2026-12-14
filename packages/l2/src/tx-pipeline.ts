@@ -126,7 +126,7 @@ export interface EvmLocalAccountSignerOptions extends L2WriteOptions {}
 
 /**
  * Local private-key signer. Bound to one chain at construction; refuses any other chain,
- * refuses mainnet without `allowMainnet: true`, and enforces fee ceilings.
+ * refuses mainnet always (`allowMainnet` has no effect), and enforces fee ceilings.
  */
 export class EvmLocalAccountSigner implements EvmSigner {
   private readonly account: ReturnType<typeof privateKeyToAccount>;
@@ -239,7 +239,7 @@ export interface PrepareEvmTransactionOptions extends L2WriteOptions {
 /**
  * Prepares a transaction for signing. Refuses unless:
  * - a chain ID is bound and the RPC reports exactly that chain,
- * - the write guard passes (mainnet needs allowMainnet),
+ * - the write guard passes (mainnet never does; allowMainnet has no effect),
  * - every fee value (user-supplied or RPC-estimated) is within the ceilings.
  */
 export async function prepareEvmTransaction(
@@ -455,7 +455,7 @@ export interface ResilientBroadcastResult {
  * Broadcasts an already-signed transaction. The txHash is always keccak256(raw):
  * a node answer that differs is rejected with L2TxHashMismatchError (never reported as success).
  * Re-sending the same raw transaction is idempotent; this function never re-signs.
- * The write guard runs first (bound chain, mainnet authorization, fee ceilings when resolvable):
+ * The write guard runs first (bound chain, the mainnet refusal, fee ceilings when resolvable):
  * nothing reaches the node otherwise.
  */
 export async function sendRawTransactionResilient(
@@ -551,7 +551,7 @@ export interface SendAndConfirmOptions extends L2WriteOptions {
 /**
  * Broadcasts a signed transaction and waits for its receipt.
  * - chain bound and re-checked against the RPC and the raw transaction,
- * - mainnet only with allowMainnet,
+ * - mainnet never (allowMainnet has no effect),
  * - txHash = keccak256(raw) (RPC answer verified),
  * - receipt must be for that hash; "unknown" status is an error, never success,
  * - no receipt in time -> L2TxPendingError (not a failure; do not re-sign).

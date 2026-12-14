@@ -187,6 +187,13 @@ if (zk.status !== "ZK_GROTH16_VERIFIER_ERROR" || zk.verified || !zk.issues.some(
 
   run(`node smoke.mjs`, tempConsumerDir);
 
+  // 7. HardKAS 1.0.2 is read-only on mainnet (the owner's decision of 2026-12-13): the installed packages refuse a mainnet
+  // signature and send on their routes (core policy, mobile client, browser wallet, CLI), reach no node for it, and read.
+  // Behaviour, not only the constants: scripts/packaging-smoke-mainnet-read-only.mjs, run inside the consumer.
+  console.log("\n7. Checking that the packed release is read-only on mainnet...");
+  fs.copyFileSync(path.join(workspaceRoot, "scripts", "packaging-smoke-mainnet-read-only.mjs"), path.join(tempConsumerDir, "mainnet-read-only.mjs"));
+  console.log(run(`node mainnet-read-only.mjs`, tempConsumerDir));
+
   console.log("\n=== PACKAGING SMOKE PASS ===");
   process.exit(0);
 } catch (e) {

@@ -227,6 +227,11 @@
         "defaultValue": false
       },
       {
+        "flags": "--allow-new-payment-after-unknown",
+        "description": "Plan this payment although an earlier submission of the same payment (same sender, recipient and amount) recorded in this workspace has an unknown outcome: you state that a separate second payment is intended. Without it such a plan is refused (PAYMENT_OUTCOME_UNRESOLVED), because the node may hold the first transaction: check `hardkas tx status <txId>` first. Node networks only",
+        "defaultValue": false
+      },
+      {
         "flags": "--provider <type>",
         "description": "Provider mode (auto, rpc, simulated)",
         "defaultValue": "auto"
@@ -376,6 +381,11 @@
       {
         "flags": "--lookback <chainBlocks>",
         "description": "With --address and no --since: the history's window, in chain blocks back from the node's sink (default 1000, at most 100000)"
+      },
+      {
+        "flags": "--insecure-transport",
+        "description": "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE)",
+        "defaultValue": false
       },
       {
         "flags": "--json",
@@ -569,6 +579,11 @@
         "description": "With --address: chain blocks the wait may walk back from the node's sink (getBlock, selected parent) to find a tx accepted before it started (default 1000, at most 10000, 0 = never); the acceptance is the node's own virtual-chain answer from there. Given explicitly, the wait starts at the sink even when this workspace stored looks at the txId"
       },
       {
+        "flags": "--insecure-transport",
+        "description": "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE)",
+        "defaultValue": false
+      },
+      {
         "flags": "--json",
         "description": "Output as JSON",
         "defaultValue": false
@@ -679,7 +694,7 @@
   },
   {
     "commandPath": "hardkas artifact verify",
-    "description": "Verify an artifact: integrity (offline, every network), and on request its network level (NETWORK_OBSERVED by a node of its network) and consensus level (CONSENSUS_CONFIRMED by the declared confirmation policy; not finality). Mainnet: offline only stable",
+    "description": "Verify an artifact: integrity (offline, every network), and on request its network level (NETWORK_OBSERVED by a node of its network) and consensus level (CONSENSUS_CONFIRMED by the declared confirmation policy; not finality). Mainnet: only a node you name (--url, or the endpoint the workspace declares) stable",
     "arguments": [
       {
         "name": "path",
@@ -705,7 +720,7 @@
       },
       {
         "flags": "--network <network>",
-        "description": "Check the artifact's transaction on a node of this network (must be the artifact's own; mainnet is never contacted)"
+        "description": "Check the artifact's transaction on a node of this network (must be the artifact's own; on mainnet only a node you name: --url, or the endpoint the workspace declares)"
       },
       {
         "flags": "--url <url>",
@@ -893,6 +908,11 @@
         "description": "Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet, unchecked)"
       },
       {
+        "flags": "--insecure-transport",
+        "description": "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit)",
+        "defaultValue": false
+      },
+      {
         "flags": "--json",
         "description": "Output as JSON",
         "defaultValue": false
@@ -914,6 +934,11 @@
       {
         "flags": "--network <name>",
         "description": "Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet, unchecked)"
+      },
+      {
+        "flags": "--insecure-transport",
+        "description": "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit)",
+        "defaultValue": false
       },
       {
         "flags": "--wait",
@@ -941,6 +966,11 @@
       {
         "flags": "--endpoints <urls...>",
         "description": "Endpoints to probe, separated by spaces (commas are not split)"
+      },
+      {
+        "flags": "--insecure-transport",
+        "description": "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit)",
+        "defaultValue": false
       }
     ],
     "aliases": [],
@@ -954,27 +984,70 @@
     "options": [
       {
         "flags": "--endpoints <urls...>",
-        "description": "Node wRPC endpoints to read, separated by spaces (two or more)"
+        "description": "Node wRPC endpoints to read, separated by spaces (two or more; wss:// required on public networks)"
       },
       {
         "flags": "--network <id>",
-        "description": "The network every node must say it serves (e.g. simnet, testnet-10); a node serving another is not read"
+        "description": "The network every node must say it serves (e.g. simnet, testnet-10, mainnet); a node serving another is not read"
       },
       {
         "flags": "--address <addresses...>",
-        "description": "Compare the UTXOs of these addresses"
+        "description": "Compare the UTXOs of these addresses (privacy note: a batched query links addresses to your IP unless --isolate-addresses is set)"
       },
       {
-        "flags": "--tx <txId>",
-        "description": "Look at this transaction on every node"
+        "flags": "--isolate-addresses",
+        "description": "Query one address per separate node connection instead of batching all addresses together",
+        "defaultValue": false
       },
       {
         "flags": "--since <hash>",
         "description": "With --tx: a chain block every node holds to look from (default: each node's pruning point)"
       },
       {
+        "flags": "--tx <txId>",
+        "description": "Look at this transaction on every node"
+      },
+      {
         "flags": "--lag-threshold <daa>",
         "description": "DAA score behind the most advanced synced node beyond which a node is lagging (default: 100)"
+      },
+      {
+        "flags": "--insecure-transport",
+        "description": "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit)",
+        "defaultValue": false
+      },
+      {
+        "flags": "--json",
+        "description": "Output as JSON",
+        "defaultValue": false
+      }
+    ],
+    "aliases": [],
+    "category": "Rpc",
+    "status": "REGISTERED"
+  },
+  {
+    "commandPath": "hardkas rpc call",
+    "description": "Call any RPC method by name on the local node, for methods a CUSTOM node build adds (HARDKAS_KASPAD_IMAGE). Allowed only while the managed localnet runs a verified custom node: with the official node, use the typed commands",
+    "arguments": [
+      {
+        "name": "method",
+        "required": true,
+        "description": ""
+      }
+    ],
+    "options": [
+      {
+        "flags": "--params <json>",
+        "description": "The request params as a JSON object (default: {})"
+      },
+      {
+        "flags": "--params-file <path>",
+        "description": "Read the params JSON object from a file instead (what a program calling hardkas uses, so no shell touches the quotes)"
+      },
+      {
+        "flags": "--timeout <ms>",
+        "description": "How long to wait for the answer in ms (default: 15000)"
       },
       {
         "flags": "--json",
@@ -998,6 +1071,11 @@
       {
         "flags": "--network <name>",
         "description": "Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet, unchecked)"
+      },
+      {
+        "flags": "--insecure-transport",
+        "description": "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit)",
+        "defaultValue": false
       },
       {
         "flags": "--json",
@@ -1029,6 +1107,11 @@
         "description": "Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet, unchecked)"
       },
       {
+        "flags": "--insecure-transport",
+        "description": "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit)",
+        "defaultValue": false
+      },
+      {
         "flags": "--json",
         "description": "Output as JSON",
         "defaultValue": false
@@ -1056,6 +1139,11 @@
       {
         "flags": "--network <name>",
         "description": "Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet, unchecked)"
+      },
+      {
+        "flags": "--insecure-transport",
+        "description": "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit)",
+        "defaultValue": false
       },
       {
         "flags": "--json",
@@ -1160,7 +1248,7 @@
       },
       {
         "flags": "--network <network>",
-        "description": "Network the key is for (default: the address's: kaspasim simnet, kaspadev devnet; a kaspatest address needs testnet-<n> here or in the workspace). A mainnet network or address is refused while mainnet is locked down (MAINNET_SIGNING_DISABLED)"
+        "description": "Network the key is for (default: the address's: kaspasim simnet, kaspadev devnet; a kaspatest address needs testnet-<n> here or in the workspace). A mainnet network or address is refused: HardKAS takes no mainnet key (MAINNET_SIGNING_DISABLED)"
       },
       {
         "flags": "--private-key <hex>",
@@ -1337,7 +1425,7 @@
       },
       {
         "flags": "--network <network>",
-        "description": "Kaspa network (simnet, testnet-10; mainnet is refused while mainnet is locked down: MAINNET_SIGNING_DISABLED)",
+        "description": "Kaspa network (simnet, testnet-10; mainnet is refused: HardKAS makes no mainnet key, MAINNET_SIGNING_DISABLED)",
         "defaultValue": "simnet"
       },
       {
@@ -1409,6 +1497,11 @@
         "description": "RPC URL (optional override)"
       },
       {
+        "flags": "--insecure-transport",
+        "description": "Allow plaintext ws:// on a non-loopback public network endpoint (UNSAFE)",
+        "defaultValue": false
+      },
+      {
         "flags": "--local",
         "description": "Read the simulator state file (.hardkas/localnet.json) instead of a node",
         "defaultValue": false
@@ -1446,7 +1539,7 @@
   },
   {
     "commandPath": "hardkas accounts consolidate",
-    "description": "Consolidate dust UTXOs into a single UTXO alpha",
+    "description": "Merge an account's UTXOs, smallest first, in batches (each batch one transaction to the account's own address); without --execute it only estimates the batches preview",
     "arguments": [
       {
         "name": "account",
@@ -1470,13 +1563,13 @@
       },
       {
         "flags": "--target-utxos <n>",
-        "description": "Target number of UTXOs to leave behind",
+        "description": "Stop once the account holds this many UTXOs or fewer (the last batch can leave fewer); an account that already holds this many or fewer is left as it is",
         "defaultValue": "20"
       },
       {
         "flags": "--batch-size <n>",
-        "description": "Number of UTXOs to consolidate per batch (max 512)",
-        "defaultValue": "256"
+        "description": "UTXOs per batch, one transaction each. One standard transaction holds at most 88 Schnorr inputs: a larger batch is refused when it is planned (MULTI_TRANSACTION_PLAN_REQUIRED), before anything is signed",
+        "defaultValue": "70"
       },
       {
         "flags": "--min-utxo <sompi>",
@@ -1496,7 +1589,7 @@
       },
       {
         "flags": "--allow-mainnet",
-        "description": "No effect: mainnet is blocked (MAINNET TOTAL LOCKDOWN) and executing on mainnet stays refused (MAINNET_BROADCAST_DISABLED)"
+        "description": "No effect: executing on mainnet stays refused, since HardKAS keys never sign on mainnet (MAINNET_SIGNING_DISABLED)"
       },
       {
         "flags": "--password-env <env>",
@@ -2242,7 +2335,7 @@
   },
   {
     "commandPath": "hardkas doctor",
-    "description": "Perform a full system diagnostic and health report: local configuration, then the workspace's node (connectivity, network identity, sync, capability for a flow); mainnet is never contacted stable",
+    "description": "Perform a full system diagnostic and health report: local configuration, then the workspace's node (connectivity, network identity, sync, capability for a flow); a public network (a testnet or mainnet) only with the payments' opt-in stable",
     "arguments": [
       {
         "name": "module",
@@ -2258,7 +2351,7 @@
       },
       {
         "flags": "--network <name>",
-        "description": "Check the node of this network of hardkas.config.ts (default: the workspace's network; mainnet is refused, a public testnet needs the payments' opt-in)"
+        "description": "Check the node of this network of hardkas.config.ts (default: the workspace's network; a public network, a testnet or mainnet, needs the payments' opt-in)"
       },
       {
         "flags": "--url <url>",
@@ -2494,7 +2587,7 @@
   },
   {
     "commandPath": "hardkas localnet start",
-    "description": "Start (or adopt) the Docker rusty-kaspad node for the toccata-v2 profile and create dev accounts alice…erin; needs Docker alpha",
+    "description": "Start (or adopt) the Docker rusty-kaspad node for the toccata-v2 profile and create dev accounts alice…erin; needs Docker stable",
     "arguments": [],
     "options": [
       {
@@ -2538,7 +2631,7 @@
   },
   {
     "commandPath": "hardkas localnet stop",
-    "description": "Stop the Docker rusty-kaspad node of the toccata-v2 profile and its miner; needs Docker alpha",
+    "description": "Stop the Docker rusty-kaspad node of the toccata-v2 profile and its miner; needs Docker stable",
     "arguments": [],
     "options": [
       {
@@ -2563,7 +2656,7 @@
   },
   {
     "commandPath": "hardkas localnet reset",
-    "description": "Start the localnet over from an empty chain: stop the Docker toccata-v2 node and its miner and remove this workspace's chain data (.hardkas/kaspad); a running node whose chain is another workspace's is refused; dev accounts, keys and records are kept; needs Docker alpha",
+    "description": "Start the localnet over from an empty chain: stop the Docker toccata-v2 node and its miner and remove this workspace's chain data (.hardkas/kaspad); a running node whose chain is another workspace's is refused; dev accounts, keys and records are kept; needs Docker stable",
     "arguments": [],
     "options": [
       {
@@ -2593,7 +2686,7 @@
   },
   {
     "commandPath": "hardkas localnet status",
-    "description": "Show localnet status alpha",
+    "description": "Show localnet status stable",
     "arguments": [],
     "options": [
       {
@@ -2608,7 +2701,7 @@
   },
   {
     "commandPath": "hardkas localnet fund",
-    "description": "Fund a local Toccata/simnet account alpha",
+    "description": "Fund a local Toccata/simnet account stable",
     "arguments": [
       {
         "name": "identifier",
@@ -2659,7 +2752,7 @@
   },
   {
     "commandPath": "hardkas localnet seed",
-    "description": "Distribute an exact initial KAS balance to dev accounts from the localnet Treasury (1 -> N; the Treasury key is public by design, the same on every HardKAS localnet, and used on simnet only) alpha",
+    "description": "Distribute an exact initial KAS balance to dev accounts from the localnet Treasury (1 -> N; the Treasury key is public by design, the same on every HardKAS localnet, and used on simnet only) stable",
     "arguments": [],
     "options": [
       {
@@ -2703,7 +2796,7 @@
   },
   {
     "commandPath": "hardkas localnet account create",
-    "description": "Create a real simnet account: a random key, stored in plaintext in .hardkas/accounts.real.json alpha",
+    "description": "Create a real simnet account: a random key, stored in plaintext in .hardkas/accounts.real.json stable",
     "arguments": [
       {
         "name": "name",
@@ -2776,7 +2869,7 @@
   },
   {
     "commandPath": "hardkas localnet snapshot create",
-    "description": "Create a deterministic snapshot of current localnet state alpha",
+    "description": "Create a deterministic snapshot of current localnet state stable",
     "arguments": [
       {
         "name": "name",
@@ -2802,7 +2895,7 @@
   },
   {
     "commandPath": "hardkas localnet snapshot replay",
-    "description": "Restore a snapshot's missing artifacts into the workspace; never removes or overwrites one alpha",
+    "description": "Restore a snapshot's missing artifacts into the workspace; never removes or overwrites one stable",
     "arguments": [
       {
         "name": "name",
@@ -3288,7 +3381,7 @@
     "options": [
       {
         "flags": "--network <id>",
-        "description": "Kaspa network ID (simnet, testnet-10; mainnet, in any spelling or through a config alias, is refused while mainnet is locked down: MAINNET_SIGNING_DISABLED, nothing is generated)",
+        "description": "Kaspa network ID (simnet, testnet-10; mainnet, in any spelling or through a config alias, is refused: HardKAS makes no mainnet key, MAINNET_SIGNING_DISABLED, nothing is generated)",
         "defaultValue": "simnet"
       },
       {
@@ -3458,65 +3551,6 @@
     "status": "REGISTERED"
   },
   {
-    "commandPath": "hardkas torture matrix",
-    "description": "Execute the deterministic chaos-and-mutation torture matrix alpha",
-    "arguments": [],
-    "options": [
-      {
-        "flags": "--iterations <number>",
-        "description": "Number of torture cases to execute",
-        "defaultValue": "300"
-      },
-      {
-        "flags": "--seed <seed>",
-        "description": "Seed value for deterministic inputs or 'random'",
-        "defaultValue": "random"
-      },
-      {
-        "flags": "--report [path]",
-        "description": "Optional custom JSON output filepath for findings report"
-      },
-      {
-        "flags": "--bucket <name>",
-        "description": "Optional target bucket name to execute exclusively"
-      },
-      {
-        "flags": "--profile <name>",
-        "description": "Optional profile name to execute"
-      },
-      {
-        "flags": "--debug-stack",
-        "description": "Print raw stacktraces when cases fail",
-        "defaultValue": false
-      }
-    ],
-    "aliases": [],
-    "category": "Torture",
-    "status": "REGISTERED"
-  },
-  {
-    "commandPath": "hardkas torture replay",
-    "description": "Replay and debug a specific failed case from a torture run alpha",
-    "arguments": [],
-    "options": [
-      {
-        "flags": "--seed <number>",
-        "description": "Original global seed of the failed matrix run"
-      },
-      {
-        "flags": "--case <caseId>",
-        "description": "Failed case ID, e.g. case-001"
-      },
-      {
-        "flags": "--profile <name>",
-        "description": "Original profile filter of the failed matrix run"
-      }
-    ],
-    "aliases": [],
-    "category": "Torture",
-    "status": "REGISTERED"
-  },
-  {
     "commandPath": "hardkas telemetry inspect",
     "description": "Deep introspection of the telemetry stream stable",
     "arguments": [],
@@ -3562,7 +3596,7 @@
   },
   {
     "commandPath": "hardkas repair",
-    "description": "Report an outdated workspace, stale lock files (.hardkas/locks and .hardkas), torn JSONL tails and a corrupt query store; --force repairs them beta",
+    "description": "Report an outdated workspace, stale lock files (.hardkas/locks and .hardkas), torn JSONL tails and a corrupt query store; --force repairs them stable",
     "arguments": [],
     "options": [
       {
@@ -3582,7 +3616,7 @@
   },
   {
     "commandPath": "hardkas rotate",
-    "description": "Archive the telemetry stream (.hardkas/telemetry/telemetry.jsonl) once it reaches 10 MiB beta",
+    "description": "Archive the telemetry stream (.hardkas/telemetry/telemetry.jsonl) once it reaches 10 MiB stable",
     "arguments": [],
     "options": [
       {
@@ -3602,7 +3636,7 @@
   },
   {
     "commandPath": "hardkas inspect",
-    "description": "Inspect stream sizes and archive segments beta",
+    "description": "Inspect stream sizes and archive segments stable",
     "arguments": [],
     "options": [
       {
@@ -3613,74 +3647,6 @@
     ],
     "aliases": [],
     "category": "Inspect",
-    "status": "REGISTERED"
-  },
-  {
-    "commandPath": "hardkas chaos",
-    "description": "Run the internal Chaos Engine to stress-test the runtime experimental",
-    "arguments": [],
-    "options": [
-      {
-        "flags": "--runs <number>",
-        "description": "Number of chaos iterations to run",
-        "defaultValue": "300"
-      },
-      {
-        "flags": "--seed <number>",
-        "description": "Deterministic PRNG seed",
-        "defaultValue": "1337"
-      },
-      {
-        "flags": "--profile <smoke|targeted|full>",
-        "description": "No effect: smoke, targeted and full use the same actor weights",
-        "defaultValue": "smoke"
-      },
-      {
-        "flags": "--actor <LockHell|RotBot|DriftHunter|HumanChaos>",
-        "description": "Target a specific chaos actor instead of using a profile"
-      },
-      {
-        "flags": "--isolate",
-        "description": "Always on: every campaign runs in its own new temporary directory, never in the current one (the flag has no effect)",
-        "defaultValue": true
-      },
-      {
-        "flags": "--unsafe-current-dir",
-        "description": "No effect: a campaign never runs in the current directory; it runs in its own new temporary directory",
-        "defaultValue": false
-      },
-      {
-        "flags": "--force-ci-chaos",
-        "description": "No effect: there is no current-directory run to allow in CI",
-        "defaultValue": false
-      },
-      {
-        "flags": "--force-chaos-destructive",
-        "description": "No effect: there is no current-directory run whose guards could be bypassed",
-        "defaultValue": false
-      }
-    ],
-    "aliases": [],
-    "category": "Chaos",
-    "status": "REGISTERED"
-  },
-  {
-    "commandPath": "hardkas chaos replay",
-    "description": "Re-run one chaos run seed in a fresh temporary directory of its own (the actor is derived from the seed, so runs from an --actor campaign are not reproduced)",
-    "arguments": [],
-    "options": [
-      {
-        "flags": "--run-seed <number>",
-        "description": "The run seed to replay"
-      },
-      {
-        "flags": "--isolate",
-        "description": "Always on (the flag has no effect)",
-        "defaultValue": true
-      }
-    ],
-    "aliases": [],
-    "category": "Chaos",
     "status": "REGISTERED"
   },
   {
@@ -3748,34 +3714,6 @@
     "options": [],
     "aliases": [],
     "category": "Ci",
-    "status": "REGISTERED"
-  },
-  {
-    "commandPath": "hardkas sandbox",
-    "description": "Start a temporary, ephemeral HardKAS local experimentation environment",
-    "arguments": [],
-    "options": [
-      {
-        "flags": "--with-node",
-        "description": "Not supported: the sandbox starts no node (refuses with SANDBOX_WITH_NODE_UNSUPPORTED)"
-      },
-      {
-        "flags": "--recipe <name>",
-        "description": "Run an initial recipe/template inside the sandbox"
-      },
-      {
-        "flags": "-p, --port <port>",
-        "description": "Port for dev-server API",
-        "defaultValue": "3000"
-      },
-      {
-        "flags": "-H, --host <host>",
-        "description": "Host for dev-server API",
-        "defaultValue": "localhost"
-      }
-    ],
-    "aliases": [],
-    "category": "Sandbox",
     "status": "REGISTERED"
   },
   {
@@ -3897,7 +3835,7 @@
   },
   {
     "commandPath": "hardkas silver compile",
-    "description": "Compile SilverScript with the managed silverc v1.0.0 and record its provenance",
+    "description": "Compile SilverScript with the managed silverc v1.0.0 and record its provenance stable",
     "arguments": [
       {
         "name": "source",
@@ -3951,7 +3889,7 @@
   },
   {
     "commandPath": "hardkas silver verify",
-    "description": "Reproduce a compile record with the managed silverc (byte-for-byte)",
+    "description": "Reproduce a compile record with the managed silverc (byte-for-byte) stable",
     "arguments": [
       {
         "name": "record",
@@ -3976,7 +3914,7 @@
   },
   {
     "commandPath": "hardkas silver test",
-    "description": "Run a compiled contract's tests on the SilverScript runner (cli-debugger) experimental (script engine on scenario transactions, verdict level SCRIPT_VM; not transaction validity), or with --on-node on a Kaspa node (each case's real transaction, verdict level CONSENSUS_SIMNET on simnet; a case no real transaction reproduces is NOT_REPRODUCIBLE, never a pass). Exit codes: 0 every test passed; 1 a test failed (SILVER_TEST_FAILED) or the runner gave no verdict (SILVER_RUNNER_FAILED, _START_FAILED, _CHANGED, _TIMEOUT, _OUTPUT_UNRECOGNIZED, _PROTOCOL_ERROR or _INTERNAL_ERROR), with --on-node a case without a node verdict (SILVER_TEST_INCONCLUSIVE, SILVER_TEST_NOT_REPRODUCIBLE) or a run the node setup or a send stopped (SILVER_TEST_FUNDING_FAILED, SILVER_SUBMIT_NOT_SENT, SILVER_SUBMIT_OUTCOME_UNKNOWN, SILVER_CONFIRMATION_TIMEOUT); 2 usage; 3 runner refused by the trust policy (SILVER_RUNNER_UNVERIFIED), or a network refused by policy; 4 tampered compile record",
+    "description": "Run a compiled contract's tests. On the SilverScript runner (cli-debugger), the default: experimental (script engine on scenario transactions, verdict level SCRIPT_VM; not transaction validity). With --on-node, on a Kaspa node: preview, proven on simnet and exercised on Testnet-10 (each case's real transaction, verdict level CONSENSUS_SIMNET on simnet and CONSENSUS_NODE elsewhere; a case no real transaction reproduces is NOT_REPRODUCIBLE, never a pass). Exit codes: 0 every test passed; 1 a test failed (SILVER_TEST_FAILED) or the runner gave no verdict (SILVER_RUNNER_FAILED, _START_FAILED, _CHANGED, _TIMEOUT, _OUTPUT_UNRECOGNIZED, _PROTOCOL_ERROR or _INTERNAL_ERROR), with --on-node a case without a node verdict (SILVER_TEST_INCONCLUSIVE, SILVER_TEST_NOT_REPRODUCIBLE) or a run the node setup or a send stopped (SILVER_TEST_FUNDING_FAILED, SILVER_SUBMIT_NOT_SENT, SILVER_SUBMIT_OUTCOME_UNKNOWN, SILVER_CONFIRMATION_TIMEOUT); 2 usage; 3 runner refused by the trust policy (SILVER_RUNNER_UNVERIFIED), or a network refused by policy; 4 tampered compile record",
     "arguments": [
       {
         "name": "record",
@@ -4056,7 +3994,7 @@
   },
   {
     "commandPath": "hardkas silver deploy",
-    "description": "Fund a compiled contract's P2SH output on a Kaspa node (the canonical localnet, or the node --url / the workspace names)",
+    "description": "Fund a compiled contract's P2SH output on a Kaspa node (the canonical localnet, or the node --url / the workspace names). As transaction v0, the default: stable; with --tx-version 1, the SDK's v1 engine: preview",
     "arguments": [
       {
         "name": "record",
@@ -4126,7 +4064,7 @@
   },
   {
     "commandPath": "hardkas silver spend",
-    "description": "Spend a deployed contract output through one of its entries",
+    "description": "Spend a deployed contract output through one of its entries. As transaction v0, the default: stable; with --tx-version 1, the SDK's v1 engine: preview",
     "arguments": [
       {
         "name": "deploy-record",
@@ -4220,7 +4158,7 @@
   },
   {
     "commandPath": "hardkas silver covenant genesis",
-    "description": "Create a covenant: bind a new output to the covenant id the SDK derives",
+    "description": "Create a covenant: bind a new output to the covenant id the SDK derives preview",
     "arguments": [
       {
         "name": "record",
@@ -4297,7 +4235,7 @@
   },
   {
     "commandPath": "hardkas silver covenant transition",
-    "description": "Advance a 1:1 auth-bound covenant: successor state compiled by silverc, same covenant id",
+    "description": "Advance a 1:1 auth-bound covenant: successor state compiled by silverc, same covenant id preview",
     "arguments": [
       {
         "name": "covenant-record",
@@ -4390,7 +4328,7 @@
   },
   {
     "commandPath": "hardkas silver covenant inspect",
-    "description": "A covenant's lineage and state (its id, or one of its covenant records): genesis anchored by its recomputed id, transitions linked by outpoints, the tip checked at the node",
+    "description": "A covenant's lineage and state (its id, or one of its covenant records): genesis anchored by its recomputed id, transitions linked by outpoints, the tip checked at the node preview",
     "arguments": [
       {
         "name": "covenant",
@@ -4432,7 +4370,7 @@
   },
   {
     "commandPath": "hardkas silver covenant start",
-    "description": "Create a covenant with one or more outputs, each holding its own state, all bound to the one covenant id the SDK derives (what an N:M transition spends): planned, checked, signed and sent by the SDK's v1 engine. `genesis` keeps the one-output form and its record",
+    "description": "Create a covenant with one or more outputs, each holding its own state, all bound to the one covenant id the SDK derives (what an N:M transition spends): planned, checked, signed and sent by the SDK's v1 engine. `genesis` keeps the one-output form and its record preview",
     "arguments": [
       {
         "name": "record",
@@ -4510,7 +4448,7 @@
   },
   {
     "commandPath": "hardkas silver covenant advance",
-    "description": "Advance a covenant through any transition its declaration allows — one input to several continuations (1:N), several inputs with a leader and delegates (N:M), or none (termination) — planned, checked against the node and the compiler before any key is read, signed and sent by the SDK's v1 engine. <record> is the covenant's compile record (its template); `transition` keeps the 1:1 form and its records",
+    "description": "Advance a covenant through any transition its declaration allows — one input to several continuations (1:N), several inputs with a leader and delegates (N:M), or none (termination) — planned, checked against the node and the compiler before any key is read, signed and sent by the SDK's v1 engine. <record> is the covenant's compile record (its template); `transition` keeps the 1:1 form and its records preview",
     "arguments": [
       {
         "name": "record",
@@ -4632,7 +4570,7 @@
   },
   {
     "commandPath": "hardkas silver engine plan",
-    "description": "Plan a v1 transaction (genesis, transition, multi-transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings",
+    "description": "Plan a v1 transaction (genesis, transition, multi-transition, deploy or spend) from a JSON spec of the SDK's options, sompi as decimal strings preview",
     "arguments": [
       {
         "name": "operation",
@@ -4662,7 +4600,7 @@
   },
   {
     "commandPath": "hardkas silver engine sign",
-    "description": "Sign a v1 plan (its path or artifact id) with the SDK's engine: checked against the node and the compiler first, no key read for a plan it refuses",
+    "description": "Sign a v1 plan (its path or artifact id) with the SDK's engine: checked against the node and the compiler first, no key read for a plan it refuses preview",
     "arguments": [
       {
         "name": "plan",
@@ -4696,7 +4634,7 @@
   },
   {
     "commandPath": "hardkas silver engine draft prepare",
-    "description": "Prepare a draft of a v1 plan (its path or artifact id): checked against the node and the compiler now, its signature slots unsigned",
+    "description": "Prepare a draft of a v1 plan (its path or artifact id): checked against the node and the compiler now, its signature slots unsigned preview",
     "arguments": [
       {
         "name": "plan",
@@ -4725,7 +4663,7 @@
   },
   {
     "commandPath": "hardkas silver engine draft sign",
-    "description": "Sign one account's slots of a draft with its local key (the draft checked first; each signature verified before it is kept)",
+    "description": "Sign one account's slots of a draft with its local key (the draft checked first; each signature verified before it is kept) preview",
     "arguments": [
       {
         "name": "draft",
@@ -4771,7 +4709,7 @@
   },
   {
     "commandPath": "hardkas silver engine draft combine",
-    "description": "Combine drafts signed by different parties: the same transaction and slots, every signature verified (one bad signature refuses all)",
+    "description": "Combine drafts signed by different parties: the same transaction and slots, every signature verified (one bad signature refuses all) preview",
     "arguments": [
       {
         "name": "drafts",
@@ -4800,7 +4738,7 @@
   },
   {
     "commandPath": "hardkas silver engine draft finalize",
-    "description": "Finalize a fully signed draft into the signed transaction (checked against the node and the compiler again, every signature verified)",
+    "description": "Finalize a fully signed draft into the signed transaction (checked against the node and the compiler again, every signature verified) preview",
     "arguments": [
       {
         "name": "draft",
@@ -5781,7 +5719,7 @@
   },
   {
     "commandPath": "hardkas zk toccata build-scripts",
-    "description": "Build P2SH redeem and signature scripts for a RISC Zero Groth16 receipt (the receipt's claim is cross-checked against imageId/journalHash). Modes: proof-only (default; the lock binds the image id only: any holder of a valid receipt spends) or proof-and-output-bound (the redeem script also enforces the payout/change outputs by introspection). Simnet address only unless public networks are requested (proof-only also needs the acknowledgement)",
+    "description": "Build P2SH redeem and signature scripts for a RISC Zero Groth16 receipt (the receipt's claim is cross-checked against imageId/journalHash). Modes: proof-and-output-bound (default; the redeem script enforces the payout/change outputs by introspection, requiring --payout-address and --payout-amount) or proof-only (blocked unless --mode proof-only --ack-image-id-only-lock are passed; the lock binds the image id only, so anyone holding a valid receipt can spend or front-run). Simnet address only unless public networks are requested",
     "arguments": [],
     "options": [
       {
@@ -5798,8 +5736,8 @@
       },
       {
         "flags": "--mode <mode>",
-        "description": "Binding mode: 'proof-only' (unbound outputs) or 'proof-and-output-bound' (consensus output introspection)",
-        "defaultValue": "proof-only"
+        "description": "Binding mode: 'proof-and-output-bound' (default, consensus output introspection) or 'proof-only' (unbound outputs; requires --ack-image-id-only-lock)",
+        "defaultValue": "proof-and-output-bound"
       },
       {
         "flags": "--payout-address <address>",
@@ -5823,11 +5761,11 @@
       },
       {
         "flags": "--address-network <networks>",
-        "description": "Also return the P2SH address for testnet-10; proof-only needs --ack-image-id-only-lock, and is never built for a public test program (an output-bound lock of one is, with a warning: anyone can trigger its payout). mainnet (any spelling) is refused while mainnet is locked down (MAINNET_SIGNING_DISABLED): nothing is built"
+        "description": "Also return the P2SH address for testnet-10; proof-only is never built for a public test program (an output-bound lock of one is, with a warning: anyone can trigger its payout). mainnet (any spelling) is refused (MAINNET_SIGNING_DISABLED): ZK stays off mainnet, so nothing is built"
       },
       {
         "flags": "--ack-image-id-only-lock",
-        "description": "Acknowledge that a proof-only lock binds only the image id (anyone with a valid receipt can spend, replay or front-run)",
+        "description": "Required explicit opt-in for --mode proof-only: acknowledge that the lock binds only the image id (anyone with a valid receipt can spend, replay or front-run)",
         "defaultValue": false
       },
       {
@@ -5954,7 +5892,7 @@
       },
       {
         "flags": "--mode <mode>",
-        "description": "Without --scripts: the lock's binding mode, 'proof-only' (default) or 'proof-and-output-bound'"
+        "description": "Without --scripts: the lock's binding mode, 'proof-and-output-bound' (default) or 'proof-only' (requires --ack-image-id-only-lock)"
       },
       {
         "flags": "--payout-address <address>",
@@ -5990,7 +5928,7 @@
       },
       {
         "flags": "--ack-image-id-only-lock",
-        "description": "testnet-10, proof-only: acknowledge that the lock binds only the image id (whoever sees the proof in the mempool can redirect the spend)",
+        "description": "Required explicit opt-in for proof-only: acknowledge that the lock binds only the image id (whoever sees the proof in the mempool can redirect the spend)",
         "defaultValue": false
       },
       {
@@ -6061,7 +5999,7 @@
   },
   {
     "commandPath": "hardkas watch",
-    "description": "Watch an address's UTXOs on a Kaspa node: one line per event (outputs added, removed, matured; a resync after every reconnect; errors), covenant outputs labelled. Read-only; mainnet is refused",
+    "description": "Watch an address's UTXOs on a Kaspa node: one line per event (outputs added, removed, matured; a resync after every reconnect; errors), covenant outputs labelled. Read-only; requires wss:// on public networks",
     "arguments": [
       {
         "name": "address",
@@ -6077,6 +6015,11 @@
       {
         "flags": "--url <url>",
         "description": "Node wRPC (JSON) endpoint"
+      },
+      {
+        "flags": "--insecure-transport",
+        "description": "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE)",
+        "defaultValue": false
       },
       {
         "flags": "--timeout <seconds>",
@@ -6098,7 +6041,7 @@
   },
   {
     "commandPath": "hardkas history",
-    "description": "The history of an address over a bounded window of a Kaspa node's selected chain: every transaction accepted in it that pays the address or spends an output of it, with its depth; this workspace's own records merged in. The result says what the window covered and what it did not. Read-only; mainnet is refused",
+    "description": "The history of an address over a bounded window of a Kaspa node's selected chain: every transaction accepted in it that pays the address or spends an output of it, with its depth; this workspace's own records merged in. The result says what the window covered and what it did not. Read-only (public endpoints require wss://)",
     "arguments": [
       {
         "name": "address",
@@ -6140,6 +6083,10 @@
         "description": "Node wRPC (JSON) endpoint"
       },
       {
+        "flags": "--insecure-transport",
+        "description": "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE)"
+      },
+      {
         "flags": "--no-workspace-records",
         "description": "Do not merge this workspace's own records (submissions, receipts) into the history"
       },
@@ -6151,182 +6098,6 @@
     ],
     "aliases": [],
     "category": "History",
-    "status": "REGISTERED"
-  },
-  {
-    "commandPath": "hardkas vprogs capabilities",
-    "description": "Show vProgs inspect capabilities",
-    "arguments": [],
-    "options": [
-      {
-        "flags": "--json",
-        "description": "Output as JSON",
-        "defaultValue": false
-      }
-    ],
-    "aliases": [],
-    "category": "Vprogs",
-    "status": "REGISTERED"
-  },
-  {
-    "commandPath": "hardkas vprogs status",
-    "description": "Show vProgs inspect status",
-    "arguments": [],
-    "options": [
-      {
-        "flags": "--json",
-        "description": "Output as JSON",
-        "defaultValue": false
-      }
-    ],
-    "aliases": [],
-    "category": "Vprogs",
-    "status": "REGISTERED"
-  },
-  {
-    "commandPath": "hardkas vprogs inspect",
-    "description": "Inspect a local vProgs artifact without runtime claims",
-    "arguments": [
-      {
-        "name": "artifact",
-        "required": true,
-        "description": ""
-      }
-    ],
-    "options": [
-      {
-        "flags": "--json",
-        "description": "Output as JSON",
-        "defaultValue": false
-      }
-    ],
-    "aliases": [],
-    "category": "Vprogs",
-    "status": "REGISTERED"
-  },
-  {
-    "commandPath": "hardkas programmability capabilities",
-    "description": "Show local programmability capabilities",
-    "arguments": [],
-    "options": [
-      {
-        "flags": "--json",
-        "description": "Output as JSON (always: this command only prints JSON; the flag changes nothing)",
-        "defaultValue": false
-      }
-    ],
-    "aliases": [],
-    "category": "Programmability",
-    "status": "REGISTERED"
-  },
-  {
-    "commandPath": "hardkas programmability audit",
-    "description": "Print the fixed list of what this build's programmability layers do not do (on-chain ZK verification, vProgs runtime, L2 bridge and exit, real stable-asset issuer): a static statement that inspects and runs nothing",
-    "arguments": [],
-    "options": [
-      {
-        "flags": "--json",
-        "description": "Output as JSON",
-        "defaultValue": false
-      }
-    ],
-    "aliases": [],
-    "category": "Programmability",
-    "status": "REGISTERED"
-  },
-  {
-    "commandPath": "hardkas programmability inspect",
-    "description": "Inspect a Silver, ZK, or vProgs artifact: its schema and content hash. It never establishes node evidence for the artifact (artifactEvidence.realNodeEvidence: NOT_ESTABLISHED); the product's claims are in 'programmability capabilities'",
-    "arguments": [
-      {
-        "name": "path",
-        "required": true,
-        "description": ""
-      }
-    ],
-    "options": [
-      {
-        "flags": "--kind <kind>",
-        "description": "Artifact kind: silver, zk, or vprog"
-      },
-      {
-        "flags": "--json",
-        "description": "Output as JSON (always: this command only prints JSON; the flag changes nothing)",
-        "defaultValue": false
-      }
-    ],
-    "aliases": [],
-    "category": "Programmability",
-    "status": "REGISTERED"
-  },
-  {
-    "commandPath": "hardkas programmability verify",
-    "description": "Verify a local programmability artifact's integrity. It never establishes node evidence for the artifact (artifactEvidence.realNodeEvidence: NOT_ESTABLISHED)",
-    "arguments": [
-      {
-        "name": "path",
-        "required": true,
-        "description": ""
-      }
-    ],
-    "options": [
-      {
-        "flags": "--kind <kind>",
-        "description": "Artifact kind: silver, zk, or vprog"
-      },
-      {
-        "flags": "--json",
-        "description": "Output as JSON (always: this command only prints JSON; the flag changes nothing)",
-        "defaultValue": false
-      }
-    ],
-    "aliases": [],
-    "category": "Programmability",
-    "status": "REGISTERED"
-  },
-  {
-    "commandPath": "hardkas programmability corpus verify",
-    "description": "Verify the root Toccata programmability corpus",
-    "arguments": [
-      {
-        "name": "path",
-        "required": true,
-        "description": ""
-      }
-    ],
-    "options": [
-      {
-        "flags": "--json",
-        "description": "Output as JSON (always: this command only prints JSON; the flag changes nothing)",
-        "defaultValue": false
-      }
-    ],
-    "aliases": [],
-    "category": "Programmability",
-    "status": "REGISTERED"
-  },
-  {
-    "commandPath": "hardkas programmability app plan",
-    "description": "Return a local app plan for a programmable HardKAS app",
-    "arguments": [],
-    "options": [
-      {
-        "flags": "--kind <kind>",
-        "description": "silver, zk, vprog, or full-lab",
-        "defaultValue": "full-lab"
-      },
-      {
-        "flags": "--template <path>",
-        "description": "Template path"
-      },
-      {
-        "flags": "--json",
-        "description": "Output as JSON (always: this command only prints JSON; the flag changes nothing)",
-        "defaultValue": false
-      }
-    ],
-    "aliases": [],
-    "category": "Programmability",
     "status": "REGISTERED"
   },
   {
@@ -6519,7 +6290,7 @@
   },
   {
     "commandPath": "hardkas wallet hd create",
-    "description": "Create a wallet with a new random recovery phrase, encrypted under its password (the phrase is not printed: back it up with 'wallet hd reveal') experimental",
+    "description": "Create a wallet with a new random recovery phrase, encrypted under its password (the phrase is not printed: back it up with 'wallet hd reveal') preview",
     "arguments": [],
     "options": [
       {
@@ -6559,7 +6330,7 @@
   },
   {
     "commandPath": "hardkas wallet hd import",
-    "description": "Recover a wallet from its BIP39 recovery phrase (12 or 24 English words) and, if it had one, its passphrase experimental",
+    "description": "Recover a wallet from its BIP39 recovery phrase (12 or 24 English words) and, if it had one, its passphrase preview",
     "arguments": [],
     "options": [
       {
@@ -6609,7 +6380,7 @@
   },
   {
     "commandPath": "hardkas wallet hd import-watch-only",
-    "description": "Add a watch-only wallet from an account's extended public key (kpub/ktub of m/44'/111111'/<account>'): addresses and balance, no keys, nothing to sign with experimental",
+    "description": "Add a watch-only wallet from an account's extended public key (kpub/ktub of m/44'/111111'/<account>'): addresses and balance, no keys, nothing to sign with preview",
     "arguments": [],
     "options": [
       {
@@ -6622,7 +6393,7 @@
       },
       {
         "flags": "--network <network>",
-        "description": "Network the wallet is declared on (as for create). Mainnet is refused: MAINNET_CONNECTION_DISABLED"
+        "description": "Network the wallet is declared on (simnet, devnet, testnet-<n>, mainnet, or a workspace alias)"
       },
       {
         "flags": "--json",
@@ -6636,7 +6407,7 @@
   },
   {
     "commandPath": "hardkas wallet hd list",
-    "description": "List the workspace's HD wallets (public header only; nothing is decrypted) experimental",
+    "description": "List the workspace's HD wallets (public header only; nothing is decrypted) preview",
     "arguments": [],
     "options": [
       {
@@ -6651,7 +6422,7 @@
   },
   {
     "commandPath": "hardkas wallet hd address",
-    "description": "Show a receive (or --change) address. Without --index: the next unused one, and the wallet's index advances. An HD wallet is opened with its password first, so the address comes from its authenticated keys experimental",
+    "description": "Show a receive (or --change) address. Without --index: the next unused one, and the wallet's index advances. An HD wallet is opened with its password first, so the address comes from its authenticated keys preview",
     "arguments": [
       {
         "name": "wallet",
@@ -6698,7 +6469,7 @@
   },
   {
     "commandPath": "hardkas wallet hd balance",
-    "description": "Scan the wallet's receive and change addresses on the node (gap limit) and show what they hold: every address the wallet's index handed out (zero where emptied) and any funded one past it. Mainnet is refused: MAINNET_CONNECTION_DISABLED experimental",
+    "description": "Scan the wallet's receive and change addresses on the node (gap limit) and show what they hold: every address the wallet's index handed out (zero where emptied) and any funded one past it. On mainnet (watch-only wallets only) it needs experimental + network.allowPublic and a node endpoint declared in the config (wss:// for a remote node unless --insecure-transport) preview",
     "arguments": [
       {
         "name": "wallet",
@@ -6733,6 +6504,11 @@
         "description": "Read the wallet's BIP39 passphrase (the optional \"25th word\") from this environment variable; never stored"
       },
       {
+        "flags": "--insecure-transport",
+        "description": "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE)",
+        "defaultValue": false
+      },
+      {
         "flags": "--json",
         "description": "Output as JSON",
         "defaultValue": false
@@ -6744,7 +6520,7 @@
   },
   {
     "commandPath": "hardkas wallet hd send",
-    "description": "Pay from the wallet: one plan over the UTXOs of all its addresses (the payment planner), change to its next unused change address, each input signed with its own address's key, sent through the same send path as 'tx send' (synced node, one submission per txId, records). Mainnet is refused: MAINNET_BROADCAST_DISABLED, before the password is read; off simnet it needs --yes, as 'tx send' experimental",
+    "description": "Pay from the wallet: one plan over the UTXOs of all its addresses (the payment planner), change to its next unused change address, each input signed with its own address's key, sent through the same send path as 'tx send' (synced node, one submission per txId, records). Mainnet is refused: MAINNET_SIGNING_DISABLED (HardKAS keys never sign on mainnet), before the password is read; off simnet it needs --yes, as 'tx send' preview",
     "arguments": [
       {
         "name": "wallet",
@@ -6816,7 +6592,7 @@
   },
   {
     "commandPath": "hardkas wallet hd reveal",
-    "description": "Print the wallet's recovery phrase (SECRET: anyone who reads it owns the funds). Needs the password and --yes experimental",
+    "description": "Print the wallet's recovery phrase (SECRET: anyone who reads it owns the funds). Needs the password and --yes preview",
     "arguments": [
       {
         "name": "wallet",
@@ -6851,7 +6627,7 @@
   },
   {
     "commandPath": "hardkas wallet hd change-password",
-    "description": "Re-encrypt the wallet under a new password (the recovery phrase and the addresses do not change) experimental",
+    "description": "Re-encrypt the wallet under a new password (the recovery phrase and the addresses do not change) preview",
     "arguments": [
       {
         "name": "wallet",
@@ -6901,7 +6677,7 @@
       },
       {
         "flags": "--network <net>",
-        "description": "Target network (e.g. simulated, simnet, testnet-10; mainnet is blocked)"
+        "description": "Target network (e.g. simulated, simnet, testnet-10; on mainnet no workflow step signs or sends)"
       },
       {
         "flags": "--offline",

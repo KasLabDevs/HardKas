@@ -199,18 +199,18 @@ describe("ESCROW-LIFECYCLE-1 · sdk.escrow guards", () => {
     try {
       const id = crypto.randomUUID();
       const request: any = { schema: "hardkas.escrow.releaseRequest.v1", networkId: "mainnet" };
-      for (const [what, p] of [
-        ["create", sdk.escrow.create(seed().config)],
-        ["fund", sdk.escrow.fund(id, { account: "alice" })],
-        ["prepare", sdk.escrow.prepare(id, { branch: "mutualRelease" })],
-        ["sign", sdk.escrow.sign(id, { role: "buyer", account: "alice" })],
-        ["signRequest", sdk.escrow.signRequest(request, { role: "buyer", account: "alice" })],
-        ["addSignatures", sdk.escrow.addSignatures(id, request)],
-        ["release", sdk.escrow.release(id)],
-        ["reconcile", sdk.escrow.reconcile(id)],
-        ["status", sdk.escrow.status(id)]
+      for (const [what, run] of [
+        ["create", () => sdk.escrow.create(seed().config)],
+        ["fund", () => sdk.escrow.fund(id, { account: "alice" })],
+        ["prepare", () => sdk.escrow.prepare(id, { branch: "mutualRelease" })],
+        ["sign", () => sdk.escrow.sign(id, { role: "buyer", account: "alice" })],
+        ["signRequest", () => sdk.escrow.signRequest(request, { role: "buyer", account: "alice" })],
+        ["addSignatures", () => sdk.escrow.addSignatures(id, request)],
+        ["release", () => sdk.escrow.release(id)],
+        ["reconcile", () => sdk.escrow.reconcile(id)],
+        ["status", () => sdk.escrow.status(id)]
       ] as const) {
-        const r = await outcome(p);
+        const r = await outcome(run());
         expect({ what, code: r.code }, r.message).toEqual({ what, code: "MAINNET_CONNECTION_DISABLED" });
       }
       expect(fs.existsSync(path.join(ws, ".hardkas", "escrows"))).toBe(false);

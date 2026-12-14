@@ -8,11 +8,12 @@
 
 > **verifyArtifactOnNetwork**(`input`): `Promise`\<[`ArtifactNetworkVerification`](../interfaces/ArtifactNetworkVerification.md)\>
 
-Defined in: [packages/sdk/src/artifact-network-verify.ts:281](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/artifact-network-verify.ts#L281)
+Defined in: packages/sdk/src/artifact-network-verify.ts:286
 
 One look at the node for the artifact's transaction, never persisted, never sending anything. `node` is the identity
 the caller established for `subject.networkId` (a rusty-kaspad, proven by container or endpoint); anything else is
-NOT_CHECKED. The caller has already refused mainnet; this refuses it again (nothing is asked).
+NOT_CHECKED. While MAINNET_CONNECTIONS_ENABLED is off, the caller has already refused mainnet and this refuses it
+again (nothing is asked); it is on in this build, so a mainnet record is looked up like any other.
 
 ## Parameters
 

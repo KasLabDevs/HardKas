@@ -49,7 +49,8 @@ Find the earliest link that failed. A workspace failure is fundamentally differe
 | Localnet (simnet) | a Docker container in the background | the chain in `.hardkas/kaspad/` of the workspace that started it |
 | testnet-10 (opt-in) | an external node | the public network |
 
-Mainnet is locked down: no keys, no connection, no broadcast.
+Mainnet (experimental, read-only in 1.0.2) is an external node you name: HardKAS holds no mainnet key, and signs and
+sends nothing there ([security model](../concepts/security-model.md#mainnet)).
 
 ## What is safe to delete
 

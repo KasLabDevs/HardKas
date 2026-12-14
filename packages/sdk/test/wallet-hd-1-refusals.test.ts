@@ -54,20 +54,25 @@ afterAll(async () => {
   for (const d of made) fs.rmSync(d, { recursive: true, force: true });
 });
 
-describe("WALLET-HD-1 · mainnet is refused first, nothing contacted", () => {
-  it.each(["mainnet", "prod"])("an instance on %s: scan / plan MAINNET_CONNECTION_DISABLED, send MAINNET_BROADCAST_DISABLED (wrong password never tried)", async (network) => {
+describe("WALLET-HD-1 · mainnet watch-only reads allowed with allowPublic, while HardKAS own HD signing/sending stays permanently prohibited", () => {
+  it.each(["mainnet", "prod"])("an instance on %s: send permanently MAINNET_SIGNING_DISABLED (wrong password never tried, zero connections)", async (network) => {
     const sdk = await open({ cwd: ws, network });
     const hd = new HardkasHdWallets(sdk, { kdf: FAST });
-    await expect(hd.scan("sim")).rejects.toMatchObject({ code: "MAINNET_CONNECTION_DISABLED" });
-    await expect(hd.scan("sim", { password: PW })).rejects.toMatchObject({ code: "MAINNET_CONNECTION_DISABLED" });
-    await expect(hd.plan("sim", { to: "kaspa:qz7ulu4c25dh7fzec9zjyrmlhnkzrg4wmf89q7gzr3gfrsj3uz6xjellj43pf", amount: "1", password: PW })).rejects.toMatchObject({
-      code: "MAINNET_CONNECTION_DISABLED"
-    });
     await expect(hd.send("sim", { to: "kaspa:qz7ulu4c25dh7fzec9zjyrmlhnkzrg4wmf89q7gzr3gfrsj3uz6xjellj43pf", amount: "1", password: "not-the-password" })).rejects.toMatchObject({
-      code: "MAINNET_BROADCAST_DISABLED"
+      code: "MAINNET_SIGNING_DISABLED"
     });
     expect(decoy.connections).toBe(0);
     expect(decoy.methods).toEqual([]);
+  });
+
+  it("hd scan/plan with an unverified simnet wallet against mainnet instance fails HD_WALLET_NETWORK_MISMATCH without contacting decoy", async () => {
+    const sdk = await open({ cwd: ws, network: "mainnet" });
+    const hd = new HardkasHdWallets(sdk, { kdf: FAST });
+    await expect(hd.scan("sim")).rejects.toMatchObject({ code: "HD_WALLET_NETWORK_MISMATCH" });
+    await expect(hd.plan("sim", { to: "kaspa:qz7ulu4c25dh7fzec9zjyrmlhnkzrg4wmf89q7gzr3gfrsj3uz6xjellj43pf", amount: "1", password: PW })).rejects.toMatchObject({
+      code: "HD_WALLET_NETWORK_MISMATCH"
+    });
+    expect(decoy.connections).toBe(0);
   });
 });
 

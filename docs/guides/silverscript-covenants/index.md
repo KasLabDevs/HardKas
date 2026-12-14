@@ -82,16 +82,17 @@ node you run, and writes a verifiable record of each step.
 | `hardkas silver deploy` | Funds the contract's P2SH output on a node: transaction v0 by default, v1 with `--tx-version 1` | Real-node corpus (simnet) |
 | `hardkas silver spend` | Spends it through one entry, with signatures from local accounts | Real-node corpus (simnet) |
 | `hardkas silver covenant genesis` and `transition` | Create a covenant and advance it, 1:1 auth-bound, transaction v1 | Real-node corpus (simnet) |
-| `hardkas silver covenant start` and `advance` | Several outputs, 1:N, N:M with delegates, termination (experimental) | Simnet suites |
+| `hardkas silver covenant start` and `advance` | Several outputs, 1:N, N:M with delegates, termination (preview) | Simnet suites; a Testnet-10 run on 2026-11-22 |
 | `hardkas silver covenant inspect` | A covenant's lineage from this workspace's records, its tip checked at the node | Simnet |
-| `hardkas silver engine` | The SDK's v1 engine from the CLI: plan, sign, and drafts signed in turns by several parties | Simnet |
-| `hardkas silver test` and `preflight` | The SilverScript runner (a local build, always UNVERIFIED); `silver test --on-node` asks a node instead (experimental) | Script engine, or the node's verdict |
+| `hardkas silver engine` (with `silver engine draft`) | The SDK's v1 engine from the CLI: plan, sign, and drafts signed in turns by several parties (preview) | Simnet; a Testnet-10 run on 2026-11-22 |
+| `hardkas silver test` and `preflight` | The SilverScript runner (a local build, always UNVERIFIED, experimental); `silver test --on-node` asks a node instead (preview) | Script engine, or the node's verdict (simnet; a Testnet-10 run on 2026-11-24) |
 | `hardkas silver doctor` | Whether the pinned toolchains and the node these commands would use are ready | Local and node |
 
 The SDK has the same engine: `sdk.covenants` (`planGenesis`, `planTransition`, `planContractDeploy`, `planContractSpend`,
 `check`, `sign`, `send`, and `inspect`, `history`, `lineage`, `getState` for a covenant's lineage). Compilation from code
-is `sdk.experimental.silver` (`compile`, `reproduce`). KCC-20 tokens are `sdk.kcc20` and `hardkas kcc20` (experimental,
-see [KCC-1, KCC-2 and KCC-20 support](../../reference/kcc.md)). Every option is in the
+is `sdk.experimental.silver` (`compile`, `reproduce`). KCC-20 tokens are `sdk.kcc20` and `hardkas kcc20` (preview,
+see [KCC-1, KCC-2 and KCC-20 support](../../reference/kcc.md)). The Testnet-10 runs are dated maintainer runs with test
+funds, listed in the [evidence index](../../community/rc-0.13.0-rc.1/EVIDENCE_INDEX.md). Every option is in the
 [CLI reference](../../reference/cli.md#hardkas-silver).
 
 ### Timelocks
@@ -106,12 +107,15 @@ see [KCC-1, KCC-2 and KCC-20 support](../../reference/kcc.md)). Every option is 
 ### Where it runs
 
 - **Simnet.** The canonical localnet (`hardkas localnet start --toccata`) or a node of your own (`--url`, or the one the
-  workspace declares), which proves its identity by what it reports before any key is used. All the real-node evidence
-  above is simnet.
+  workspace declares), which proves its identity by what it reports before any key is used. The release's real-node
+  evidence (the corpus and the repository's node suites) is simnet.
 - **Testnet-10.** Accepted behind the workspace opt-in (`experimental: true` and `network.allowPublic: true`), with
-  `--yes` to confirm each broadcast. Not evidenced for these commands.
-- **Mainnet** is locked down: no keys, no connection, no broadcast. SilverScript on mainnet is
-  `SILVERSCRIPT_MAINNET_NOT_ENABLED`.
+  `--yes` to confirm each broadcast. The commands were exercised there in dated maintainer runs with test funds:
+  deploy, spend and a 1:1 covenant on 2026-11-11 with 0.13.0-rc.1; the other covenant shapes, the engine and
+  `silver test --on-node` between 2026-11-22 and 2026-11-24
+  ([evidence index](../../community/rc-0.13.0-rc.1/EVIDENCE_INDEX.md)). No release check runs on Testnet-10.
+- **Mainnet:** SilverScript is refused there (`SILVERSCRIPT_MAINNET_NOT_ENABLED`). HardKAS's mainnet support
+  (experimental) covers reads only: HardKAS 1.0.2 signs and sends nothing on mainnet.
 
 What a policy computes (a `require`, the conservation of amounts) is evaluated by the node, not by HardKAS before sending.
 The simulator does not execute Kaspa script, so covenant logic is tested on a node. The current support boundary is in

@@ -2,10 +2,11 @@ import { IgraTxPlanArtifact } from "@hardkas/artifacts";
 import type { L2NetworkProfile } from "./profiles.js";
 import type { L2FeeLimitsInput } from "./network-guard.js";
 
-/** Network binding a plan signer must enforce (chain, mainnet authorization, fee ceilings). */
+/** Network binding a plan signer must enforce (chain, the mainnet refusal, fee ceilings). */
 export interface IgraTxSigningGuard {
   readonly expectedChainId: number;
   readonly profile?: L2NetworkProfile | undefined;
+  /** No effect, kept for compatibility: a mainnet chain is always refused (L2_MAINNET_WRITE_BLOCKED). */
   readonly allowMainnet?: boolean | undefined;
   readonly feeLimits?: L2FeeLimitsInput | undefined;
 }

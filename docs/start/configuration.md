@@ -171,9 +171,11 @@ export default {
 
 The whole Testnet-10 path (account, funding, send, browser wallets) is in [Kaspa Testnet-10](testnet-10.md).
 
-Use test funds only. **Mainnet is locked down whatever the config says:** no
-connection, reads included (`MAINNET_CONNECTION_DISABLED`), no signing, no
-broadcast; `allowPublic` does not lift it.
+Use test funds only. **Mainnet** (experimental, read-only in 1.0.2) takes the
+same opt-in and a node endpoint you declare (`wss://` for a node on another
+machine). Whatever the config says, HardKAS 1.0.2 only reads there: it signs
+nothing, asks no wallet to sign and sends nothing
+([security model](../concepts/security-model.md#mainnet)).
 
 ## Other fields
 

@@ -177,6 +177,17 @@ export function classifyRpcError(error: Error | string): RpcErrorCode {
 }
 
 /**
+ * P4 (review of MAINNET-ONE-DOOR-1, 2026-12-06): a refusal of HardKAS's mainnet policy raised before the transport
+ * (`MAINNET_DIRECT_SUBMIT_REFUSED`, `MAINNET_BROADCAST_DISABLED`, any `MAINNET_*` code) or by the read-only official
+ * client (`OFFICIAL_RPC_FACTORY_READ_ONLY`). The transport marks it as not sent, which it is; a command reports it under
+ * its own code, which says what to do instead, never as a transport outcome such as SILVER_SUBMIT_NOT_SENT.
+ */
+export function isPolicyRefusalBeforeTransport(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && (/^MAINNET_[A-Z0-9_]+$/.test(code) || code === "OFFICIAL_RPC_FACTORY_READ_ONLY");
+}
+
+/**
  * Return a short, human-friendly label for an {@link RpcErrorCode}.
  */
 export function humanReadableRpcError(code: RpcErrorCode): string {

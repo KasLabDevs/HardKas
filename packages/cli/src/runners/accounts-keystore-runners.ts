@@ -126,18 +126,18 @@ export async function runAccountsKeystoreImport(options: {
   /** MA-01 · `--acknowledge-key-reuse`: the key holds no mainnet funds (required before the key is read, except for a fixture). */
   acknowledgeKeyReuse?: boolean;
 }) {
-  // ESCALÓN 4 · P36 · MAINNET TOTAL LOCKDOWN: no mainnet key enters the store while mainnet is locked down (Kaspa's
+  // ESCALÓN 4 · P36 · MAINNET POLICY: no mainnet key ever enters the store (the permanent own-key ban; Kaspa's
   // sighash does not commit to the network, so it could sign a manipulated plan). Refused with the signing code first,
   // before any key, password or fixture is read: a `--network` of the mainnet type in any spelling, a config entry that
   // declares one (an alias such as `prod`), and a mainnet address (`kaspa:`), which names mainnet by itself.
   {
-    const { refuseMainnetSigning, workspaceConfigForGuard } = await import("../mainnet-guard.js");
+    const { refuseMainnetOwnKeys, workspaceConfigForGuard } = await import("../mainnet-guard.js");
     const given = typeof options.address === "string" ? options.address.trim().toLowerCase() : "";
     const addressNetwork = given.startsWith("kaspa:") && !given.startsWith("kaspa:sim_") ? "mainnet" : undefined;
-    refuseMainnetSigning(
+    refuseMainnetOwnKeys(
       await workspaceConfigForGuard(options.workspaceRoot),
       [options.network, addressNetwork],
-      "accounts real import: no mainnet key is imported while mainnet is locked down"
+      "accounts real import: HardKAS own mainnet keys are permanently prohibited"
     );
   }
   let name = options.name || "default";
@@ -171,14 +171,11 @@ export async function runAccountsKeystoreImport(options: {
       }));
   assertAccountNamesFree([name], (await loadRealAccountStore({ cwd: options.workspaceRoot }))?.accounts ?? [], keystoreTarget?.dir, "imported");
 
-  // AUD-20: a mainnet key is never written in plaintext; refused before the key is even read.
-  if (options.unsafePlaintext && address && address.startsWith("kaspa:") && !address.startsWith("kaspa:sim_")) {
-    const { HardkasCliError, HardkasExitCode } = await import("../cli-errors.js");
-    throw new HardkasCliError(
-      "PLAINTEXT_MAINNET_FORBIDDEN",
-      "Plaintext storage is refused for mainnet keys. Nothing was imported; import it encrypted (--password-env <VAR> or --password-stdin).",
-      { exitCode: HardkasExitCode.USAGE_ERROR }
-    );
+  // AUD-20 + MA-10: a mainnet key is never written in plaintext; refused before the key is even read.
+  if (options.unsafePlaintext) {
+    const { assertMainnetNoPlaintext } = await import("@hardkas/core");
+    const addrNet = address && address.startsWith("kaspa:") && !address.startsWith("kaspa:sim_") ? "mainnet" : undefined;
+    assertMainnetNoPlaintext([options.network, addrNet], true, "accounts real import");
   }
 
   if (options.unsafePlaintext) {
@@ -195,7 +192,7 @@ export async function runAccountsKeystoreImport(options: {
     UI.info(
       "HardKAS: Encrypted keystore is for local developer workflows, not institutional custody."
     );
-    UI.info("Do not import mainnet keys unless you fully understand the risks.");
+    UI.info("Mainnet keys are never imported (MAINNET_SIGNING_DISABLED): use a key that holds no mainnet funds.");
   }
 
   if (!address) {

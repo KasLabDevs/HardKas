@@ -84,7 +84,8 @@ describe("SimulatorRpcClient (Kaspa RPC Implementation)", () => {
     // 6. getBlockDagInfo reflects DAG progress
     const dagInfo = await sim.rpc.getBlockDagInfo();
     expect(dagInfo.networkId).toBe("simnet");
-    expect(dagInfo.virtualDaaScore).toBeGreaterThan(1n);
+    // one automined block on a genesis of DAA score 0: the virtual's DAA score is 1, as on a fresh rusty-kaspad simnet
+    expect(dagInfo.virtualDaaScore).toBe(1n);
 
     // 7. getFeeEstimate has the node's shape only (CA-TX-07), at the minimum relay feerate (100 sompi/gram)
     const feeEst = await sim.rpc.getFeeEstimate();

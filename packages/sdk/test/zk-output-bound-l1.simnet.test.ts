@@ -151,7 +151,7 @@ describe.each(VECTORS)("ZK output-bound locks and the SDK transaction builder on
   });
 
   it("proof-only (ZK-16): the SDK's own transaction builder produces a spend the node accepts", async () => {
-    const scripts = buildR0Groth16Scripts({ imageId, journalHash, receiptHex });
+    const scripts = buildR0Groth16Scripts({ imageId, journalHash, receiptHex, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     expect(scripts.ok, JSON.stringify(scripts.issues)).toBe(true);
     expect(scripts.authorizationModel).toBe("IMAGE_ID_ONLY");
     expect(scripts.consensusEnforced).toBe(false);

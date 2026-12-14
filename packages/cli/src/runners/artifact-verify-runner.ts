@@ -42,7 +42,8 @@ export interface ArtifactVerifyOptions {
   storeVerification?: boolean;
   /**
    * INT9-A (I-1): the network level. Without any of these the verification is offline (integrity only; the network and
-   * consensus levels are NOT_CHECKED). With them: one read-only look at a node of the artifact's network (never mainnet).
+   * consensus levels are NOT_CHECKED). With them: one read-only look at a node of the artifact's network (mainnet only
+   * while MAINNET_CONNECTIONS_ENABLED is on, as in this build).
    */
   network?: string | undefined;
   url?: string | undefined;

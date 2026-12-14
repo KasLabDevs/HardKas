@@ -76,9 +76,7 @@ describe("NODE-NETWORK-IDENTITY-1 · the session verifies the node's network bef
     // a well-formed request (the session converts it, storage mass included, before it connects)
     const transaction = { version: 0, inputs: [], outputs: [], lockTime: "0", subnetworkId: "00".repeat(20), gas: "0", payload: "", storageMass: "0" };
     const e = await failure(s.request("submitTransaction", { transaction }));
-    // MAINNET TOTAL LOCKDOWN: a node that answers mainnet is refused as such, before the mismatch rule (it was
-    // NODE_NETWORK_MISMATCH); still its identity answer only
-    expect(e.code).toBe("MAINNET_CONNECTION_DISABLED");
+    expect(e.code).toBe("NODE_NETWORK_MISMATCH");
     expect(e.data).toMatchObject({ expected: "testnet-10", observed: "mainnet" });
     expect(methods()).toEqual(["getServerInfo"]);
   });
@@ -129,14 +127,11 @@ describe("NODE-NETWORK-IDENTITY-1 · the session verifies the node's network bef
     const sb = session(b.fake, "testnet-10", "ws://127.0.0.1:28211");
     await sa.request("getBlockDagInfo");
     const e = await failure(sb.request("getBlockDagInfo"));
-    expect(e.code).toBe("MAINNET_CONNECTION_DISABLED"); // MAINNET TOTAL LOCKDOWN (b says mainnet; was NODE_NETWORK_MISMATCH)
+    expect(e.code).toBe("NODE_NETWORK_MISMATCH");
     expect(b.methods()).toEqual(["getServerInfo"]);
   });
 
-  // MAINNET TOTAL LOCKDOWN: this case read "without an expected network nothing changes: no identity call". Every
-  // connection is now asked its identity once (the transport's mainnet check); without an expected network nothing
-  // ELSE changes: a non-mainnet node is used as before, whatever network it names.
-  it("without an expected network: one identity call (never mainnet), then the request, as before", async () => {
+  it("without an expected network: Phase 1 allows mainnet reads, while broadcast remains refused (MAINNET_BROADCAST_DISABLED)", async () => {
     const { fake, methods } = nodeClaiming("simnet");
     const s = session(fake);
     await s.request("getBlockDagInfo");
@@ -146,20 +141,32 @@ describe("NODE-NETWORK-IDENTITY-1 · the session verifies the node's network bef
     expect(other.methods()).toEqual(["getServerInfo", "getBlockDagInfo"]);
     const main = nodeClaiming("mainnet");
     const raw = session(main.fake);
-    expect((await failure(raw.request("getBlockDagInfo"))).code).toBe("MAINNET_CONNECTION_DISABLED");
-    expect((await failure(raw.request("getBlockDagInfo"))).code).toBe("MAINNET_CONNECTION_DISABLED");
-    // asked once, never reconnected
-    expect(main.methods()).toEqual(["getServerInfo"]);
-    expect(main.fake.connects).toBe(1);
+    await raw.request("getBlockDagInfo");
+    expect(main.methods()).toEqual(["getServerInfo", "getBlockDagInfo"]);
+    const tx = { version: 0, inputs: [], outputs: [], lockTime: "0", subnetworkId: "00".repeat(20), gas: "0", payload: "", storageMass: "0" };
+    expect((await failure(raw.request("submitTransaction", { transaction: tx }))).code).toBe("MAINNET_BROADCAST_DISABLED");
+    expect(main.methods()).not.toContain("submitTransaction");
+    expect(main.methods()).toEqual(["getServerInfo", "getBlockDagInfo", "getServerInfo", "getBlockDagInfo"]);
   });
 
-  it("MAINNET TOTAL LOCKDOWN · a session used as mainnet (any spelling) never creates a client: zero connections", async () => {
+  it("PHASE 1 + MB-06 · mainnet (any spelling) connects for reads on loopback / wss, refuses remote ws://, and blocks submit", async () => {
     for (const net of ["mainnet", "MAINNET", "mainnet-1", "kaspa", "kaspa-mainnet", " Mainnet "]) {
-      const { fake, methods } = nodeClaiming("testnet-10");
-      const e = await failure(session(fake, net).request("getBlockDagInfo"));
-      expect(e.code, net).toBe("MAINNET_CONNECTION_DISABLED");
-      expect(e.isRetriable, net).toBe(false);
-      expect({ urls: fake.urls, connects: fake.connects, methods: methods() }, net).toEqual({ urls: [], connects: 0, methods: [] });
+      const remote = nodeClaiming("mainnet");
+      const e = await failure(session(remote.fake, net, "ws://mainnet.example.invalid:16110").request("getBlockDagInfo"));
+      expect(e.code, net).toBe("INSECURE_TRANSPORT_FORBIDDEN");
+      expect({ urls: remote.fake.urls, connects: remote.fake.connects, methods: remote.methods() }, net).toEqual({ urls: [], connects: 0, methods: [] });
+
+      const local = nodeClaiming(net.trim().toLowerCase() === "mainnet-1" ? "mainnet-1" : "mainnet");
+      const sl = session(local.fake, net, "ws://127.0.0.1:28210");
+      await sl.request("getBlockDagInfo");
+      expect(local.methods()).toEqual(["getServerInfo", "getBlockDagInfo"]);
+      const tx = { version: 0, inputs: [], outputs: [], lockTime: "0", subnetworkId: "00".repeat(20), gas: "0", payload: "", storageMass: "0" };
+      // MAINNET-ONE-DOOR-1: a session used as mainnet never submits, whatever the switches say: refused before it asks the
+      // node anything more (the one mainnet route is the SDK's send, which opens its own connection)
+      const b = await failure(sl.request("submitTransaction", { transaction: tx }));
+      expect(b.code).toBe("MAINNET_DIRECT_SUBMIT_REFUSED");
+      expect(local.methods()).toEqual(["getServerInfo", "getBlockDagInfo"]);
+      await sl.close();
     }
   });
 
@@ -178,7 +185,7 @@ describe("NODE-NETWORK-IDENTITY-1 · the session verifies the node's network bef
     const { fake, methods } = nodeClaiming("mainnet");
     const w = new KaspaWrpcClient("ws://127.0.0.1:28210", { rpcFactory: fake.factory, expectedNetworkId: "testnet-10" } as any);
     const e = await failure(w.connect(2000));
-    expect(e.code).toBe("MAINNET_CONNECTION_DISABLED"); // MAINNET TOTAL LOCKDOWN (was NODE_NETWORK_MISMATCH)
+    expect(e.code).toBe("NODE_NETWORK_MISMATCH");
     expect(methods()).toEqual(["getServerInfo"]);
     await w.disconnect();
   });
