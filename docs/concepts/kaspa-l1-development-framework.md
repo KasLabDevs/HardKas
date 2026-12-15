@@ -23,8 +23,8 @@ Developing directly against raw RPC nodes is still hard work:
 
 **HardKAS** is an open-source, community-led, local-first development framework for Kaspa L1, built by KasLabDevs. It
 provides the tooling, a deterministic simulator and reproducible artifacts to develop and test Kaspa applications before
-they reach a public network. HardKAS does not claim mainnet production readiness, and mainnet is locked down in this
-release.
+they reach a public network. HardKAS does not claim mainnet production readiness. Its mainnet support is experimental
+and read-only: HardKAS 1.0.2 reads mainnet and signs and sends nothing there.
 
 ---
 
@@ -91,7 +91,8 @@ stateDiagram-v2
   (`hardkas localnet start --toccata`).
 - **Public testnet (`testnet-10`):** experimental, behind an explicit opt-in in the workspace config (`experimental` and
   `network.allowPublic`). Public test funds only.
-- **Mainnet** is locked down: no keys, no connection, no broadcast.
+- **Mainnet:** experimental and read-only in 1.0.2. Reads from a node you name; no signing and no broadcast, and
+  HardKAS holds no mainnet key ([security model](./security-model.md#mainnet)). 1.0.1 and earlier refuse mainnet.
 
 A signed artifact carries its execution target: sending it with another `--network` or `--target` is refused
 (`EXECUTION_NETWORK_MISMATCH`, `EXECUTION_TARGET_MISMATCH`).
@@ -156,9 +157,11 @@ runs it against a real node.
 Developer errors can have irreversible consequences on a public network: spending the wrong UTXO, broadcasting from an
 integration test, exceeding a mass limit. HardKAS enforces guards:
 
-- **Mainnet lockdown (`BLOCKED_BY_POLICY`):** mainnet is locked down in this release: no connection (reads included, even
-  to an endpoint you declare), no signing, no broadcast; no flag, option or configuration enables it
-  (`MAINNET_CONNECTION_DISABLED`, `MAINNET_SIGNING_DISABLED`, `MAINNET_BROADCAST_DISABLED`).
+- **Mainnet guards (experimental):** HardKAS 1.0.2 reads mainnet only: every mainnet signature is refused
+  (`MAINNET_SIGNING_DISABLED`) and every send (`MAINNET_BROADCAST_DISABLED`), before a wallet is asked or a node is
+  sent anything; no flag, option, environment variable or configuration turns them on. HardKAS never signs with a key
+  of its own on mainnet, and covenants, KCC-20, escrow and ZK stay refused
+  ([security model](./security-model.md#mainnet)).
 - **Pending spends:** on a node, the planner looks at the node's mempool once and leaves out every output the sender's
   pending transactions are already spending, and re-checks at the node that each selected input is still unspent.
 - **Network binding:** an artifact made for one network or target is refused on another.
@@ -175,7 +178,7 @@ integration test, exceeding a mass limit. HardKAS enforces guards:
    records are intact. They are not a proof of inclusion or finality in the public BlockDAG; only the network's
    confirmations are.
 4. **Covenant scope.** HardKAS builds 1:1 auth-bound covenant transitions (`silver covenant genesis`, `transition`), local
-   inspection and validation, and, experimentally, 1:N, N:M and termination (`silver covenant start`, `advance`). It does
+   inspection and validation, and, in preview, 1:N, N:M and termination (`silver covenant start`, `advance`). It does
    not claim support for arbitrary unbounded multi-state covenants. See
    [SilverScript and Toccata covenants](../guides/silverscript-covenants/index.md).
 5. **Experimental modules (vProgs and ZK).** vProgs (offline artifact inspection only) and the ZK tools are experimental

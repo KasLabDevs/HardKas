@@ -68,9 +68,15 @@ export async function calculateDynamicFeeRate(
             if (typeof client.getFeeEstimate === "function") answer = await client.getFeeEstimate();
             else if (typeof client.getFeeEstimateExperimental === "function") answer = await client.getFeeEstimateExperimental();
         } catch (e: any) {
-            // MAINNET TOTAL LOCKDOWN (lockdown oracle O6): a mainnet refusal (the node answered mainnet to its identity
-            // question) is the answer, never "no estimate, the floor applies" — the caller must not plan on it
-            if (/^MAINNET_(CONNECTION|SIGNING|BROADCAST)_DISABLED$/.test(String(e?.code ?? ""))) throw e;
+            // MAINNET / IDENTITY / TRANSPORT DECISIONS (O6, MB-06): never fall back to the relay floor on a refusal
+            // or a wrong-network node
+            if (
+                /^(MAINNET_(CONNECTION|SIGNING|BROADCAST)_DISABLED|INSECURE_TRANSPORT_FORBIDDEN|NODE_NETWORK_MISMATCH|NODE_NETWORK_UNKNOWN|NETWORK_ENDPOINT_REQUIRED)$/.test(
+                    String(e?.code ?? "")
+                )
+            ) {
+                throw e;
+            }
             answer = undefined; // unreachable or failing node: no estimate, the floor applies
         }
         const estimate = answer?.estimate ?? answer;

@@ -10,7 +10,7 @@ name: Test levels (silverc, SilverScript runner, simnet)
 # It supersedes kcc-levels.yml (R-09): the KCC-20 suites are part of these levels and still fail without the
 # reference (KCC20_REFERENCE_MISSING). The reference is not vendored (ISC): it is checked out at the pinned commit and
 # the tests check the digests of the files they read. Nothing here skips a suite.
-# No job has a mainnet endpoint, key or token, and none uses a secret: mainnet stays blocked by policy.
+# No job has a mainnet endpoint, key or token, and none uses a secret: no job reaches mainnet.
 
 on:
   push:

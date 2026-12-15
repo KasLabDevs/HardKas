@@ -8,17 +8,30 @@ export {
   BROWSER_WALLET_KINDS,
   WALLET_SIGN_REQUEST_SCHEMA,
   connectBrowserWallet,
+  deriveWalletSignSummary,
   describeBrowserWallet,
   detectBrowserWallets,
+  formatWalletSignSummary,
+  validateWalletSignSummary,
   walletSignCallOf,
   type BrowserWalletKind,
   type BrowserWalletSession,
   type ConnectBrowserWalletOptions,
   type WalletSignCall,
+  type WalletSignExpectation,
+  type WalletSignOptions,
   type WalletSignRequest,
+  type WalletSignSummary,
   type WalletSignedMessage,
   type WalletSignedTransaction
 } from "./browser-signer.js";
+// R1-5 · the strict reading of a payment request's transaction, from which its summary is derived
+export {
+  readWalletPaymentTransaction,
+  type WalletPaymentReading,
+  type WalletPaymentReadingResult,
+  type WalletSummaryOutput
+} from "./wallet-transaction.js";
 export {
   normalizeWalletMessageSignature,
   verifyWalletMessageSignature,

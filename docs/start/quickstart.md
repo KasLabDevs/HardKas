@@ -23,8 +23,8 @@ Install the SDK and CLI in your project. Name the version, as below: a bare
 ([Install HardKAS](./installation.md) has the details).
 
 ```bash
-npm install @hardkas/sdk@1.0.1
-npm install -D @hardkas/cli@1.0.1
+npm install @hardkas/sdk@1.0.2
+npm install -D @hardkas/cli@1.0.2
 ```
 
 ## 2. Initialize The Workspace

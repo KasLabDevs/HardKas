@@ -8,7 +8,7 @@ import { invocationWorkspaceRoot } from "../workspace-root.js";
 export function registerRotateCommand(program: Command) {
   program
     .command("rotate")
-    .description(`Archive the telemetry stream (.hardkas/telemetry/telemetry.jsonl) once it reaches 10 MiB ${UI.maturity("beta")}`)
+    .description(`Archive the telemetry stream (.hardkas/telemetry/telemetry.jsonl) once it reaches 10 MiB ${UI.maturity("stable")}`)
     .option("--json", "Output results as stable JSON schema", false)
     .option("--force", "Force rotation even if file size is below threshold", false)
     .action(async (opts) => {

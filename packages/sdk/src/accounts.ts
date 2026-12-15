@@ -32,7 +32,8 @@ export class HardkasAccounts {
   async getBalance(
     accountNameOrAddress: string
   ): Promise<{ sompi: bigint; formatted: string }> {
-    // MAINNET TOTAL LOCKDOWN: a mainnet balance is a mainnet read
+    // MAINNET POLICY: a mainnet balance is a mainnet read, refused here only while MAINNET_CONNECTIONS_ENABLED is off (on in
+    // this build)
     assertSdkMayConnect(this.sdk, "sdk.accounts.getBalance");
     const account = await this.resolve(accountNameOrAddress);
     if (!account.address)

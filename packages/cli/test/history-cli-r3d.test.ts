@@ -95,21 +95,33 @@ function expectRefused(r: Run, d: Decoy, code: string) {
   expect(attemptsIn(r.log, d.port).toPort, brief).toBe(0);
 }
 
-describe("R3-D · hardkas history: refused before any contact", () => {
-  it("HC-1 a workspace whose network is mainnet (any spelling): MAINNET_CONNECTION_DISABLED, the decoy never contacted", async () => {
+describe("R3-D · hardkas history: Phase 1 mainnet reads enforce TLS (MB-06) and config validation", () => {
+  it("HC-1 a workspace whose network is mainnet (any spelling): enforces MB-06 TLS on remote ws:// and reads loopback safely", async () => {
     for (const spelling of ["mainnet", "kaspa-mainnet"]) {
+      const wsRemote = workspace(`m-${spelling}-tls`, "main", spelling, "ws://mainnet.example.invalid:16110");
+      const rRemote = await cli(["history", MAIN, "--json"], wsRemote);
+      expect(envelopeCode(rRemote), rRemote.stdout + rRemote.stderr).toBe("INSECURE_TRANSPORT_FORBIDDEN");
+      expect(rRemote.exit).not.toBe(0);
+      expect(attemptsIn(rRemote.log).all, "zero connections on remote ws://").toEqual([]);
+
       const d = await decoy("mainnet");
       const ws = workspace(`m-${spelling}`, "main", spelling, d.url);
-      expectRefused(await cli(["history", SIM, "--json"], ws), d, "MAINNET_CONNECTION_DISABLED");
+      const r = await cli(["history", MAIN, "--json"], ws);
+      expect(r.exit, r.stdout + r.stderr).toBe(0);
+      expect(d.connections).toBeGreaterThan(0);
     }
   });
 
-  it("HC-2 --network mainnet with a --url, and a mainnet address: MAINNET_CONNECTION_DISABLED, nothing contacted", async () => {
+  it("HC-2 --network mainnet with remote ws:// --url refuses INSECURE_TRANSPORT_FORBIDDEN; loopback read succeeds", async () => {
     const d = await decoy("mainnet");
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "hk-r3d-hist-raw-"));
     made.push(cwd);
-    expectRefused(await cli(["history", SIM, "--network", "mainnet", "--url", d.url, "--json"], cwd), d, "MAINNET_CONNECTION_DISABLED");
-    expectRefused(await cli(["history", MAIN, "--url", d.url, "--json"], cwd), d, "MAINNET_CONNECTION_DISABLED");
+    const rRemote = await cli(["history", MAIN, "--url", "ws://mainnet.example.invalid:16110", "--json"], cwd);
+    expect(envelopeCode(rRemote), rRemote.stdout + rRemote.stderr).toBe("INSECURE_TRANSPORT_FORBIDDEN");
+    expect(attemptsIn(rRemote.log).all).toEqual([]);
+
+    const rOk = await cli(["history", MAIN, "--url", d.url, "--json"], cwd);
+    expect(rOk.exit, rOk.stdout + rOk.stderr).toBe(0);
   });
 
   it("HC-4 a workspace config that cannot be read: HARDKAS_CONFIG_ERROR before any connection (never a fallback to the canonical localnet)", async () => {

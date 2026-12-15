@@ -2,6 +2,7 @@ import { blake2b } from "@noble/hashes/blake2.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { schnorr, secp256k1 } from "@noble/curves/secp256k1";
 import { bytesToHex, hexToBytes } from "./bytes-portable.js";
+import { assertNoHardkasKeyOnMainnet } from "./mainnet-policy.js";
 
 /*
  * The Kaspa signature hash of a transaction input (rusty-kaspa v2.1.0 consensus/core/src/hashing/sighash.rs,
@@ -226,8 +227,14 @@ export function signKaspaInputSchnorr(input: {
   readonly utxo: KaspaSighashUtxo;
   readonly privateKey: string;
   readonly hashType?: number | undefined;
+  readonly networkId?: unknown;
+  readonly allowUnsafeHashType?: boolean | undefined;
 }): string {
+  if (input.networkId !== undefined) assertNoHardkasKeyOnMainnet([input.networkId], "signKaspaInputSchnorr");
   const hashType = input.hashType ?? SIGHASH_ALL;
+  if (hashType !== SIGHASH_ALL && input.allowUnsafeHashType !== true) {
+    throw sighashError("non-SIGHASH_ALL signing is refused by default; pass allowUnsafeHashType: true only when required");
+  }
   if (typeof input.privateKey !== "string" || !/^[0-9a-f]{64}$/i.test(input.privateKey)) {
     throw sighashError("a Schnorr private key is 32 bytes (64 hex)");
   }
@@ -247,8 +254,14 @@ export function signKaspaInputEcdsa(input: {
   readonly utxo: KaspaSighashUtxo;
   readonly privateKey: string;
   readonly hashType?: number | undefined;
+  readonly networkId?: unknown;
+  readonly allowUnsafeHashType?: boolean | undefined;
 }): string {
+  if (input.networkId !== undefined) assertNoHardkasKeyOnMainnet([input.networkId], "signKaspaInputEcdsa");
   const hashType = input.hashType ?? SIGHASH_ALL;
+  if (hashType !== SIGHASH_ALL && input.allowUnsafeHashType !== true) {
+    throw sighashError("non-SIGHASH_ALL signing is refused by default; pass allowUnsafeHashType: true only when required");
+  }
   if (typeof input.privateKey !== "string" || !/^[0-9a-f]{64}$/i.test(input.privateKey)) throw sighashError("an ECDSA private key is 32 bytes (64 hex)");
   const msg = kaspaEcdsaSignatureHash(input.tx, input.inputIndex, input.utxo, hashType);
   const sig = secp256k1.sign(msg, hexToBytes(input.privateKey, "privateKey"), { lowS: true, prehash: false });

@@ -11,7 +11,7 @@ vi.mock("@hardkas/config", async (importOriginal) => {
       if (opts.explicitTarget) return opts.explicitTarget;
       return { mode: "rpc", domain: "kaspa-l1", network: "testnet-10" };
     }),
-    resolveProvider: vi.fn((opts) => ({ mode: "kaspa-rpc", endpoint: "http://mock", network: opts.network || "testnet-10" }))
+    resolveProvider: vi.fn((opts) => ({ mode: "kaspa-rpc", endpoint: "wss://mock", network: opts.network || "testnet-10" }))
   };
 });
 
@@ -45,11 +45,11 @@ vi.mock("@hardkas/accounts", async (importOriginal) => {
 describe("Execution Guard - CLI Runners", () => {
   const dummyConfig: HardkasConfig = {
     networks: {
-      "testnet-10": { kind: "kaspa-rpc", rpcUrl: "http://mock" },
+      "testnet-10": { kind: "kaspa-rpc", rpcUrl: "wss://mock" },
       // MAINNET TOTAL LOCKDOWN: the mismatch is now shown on devnet — a mainnet plan is refused before any account is
       // resolved (the case below pins that), so mainnet can no longer stand for "a network the account is not on"
-      devnet: { kind: "kaspa-rpc", rpcUrl: "http://mock" },
-      mainnet: { kind: "kaspa-rpc", rpcUrl: "http://mock" }
+      devnet: { kind: "kaspa-rpc", rpcUrl: "wss://mock" },
+      mainnet: { kind: "kaspa-rpc", rpcUrl: "wss://mock" }
     }
   } as any;
 
@@ -67,15 +67,19 @@ describe("Execution Guard - CLI Runners", () => {
     ).rejects.toThrow("AccountNetworkMismatchError");
   });
 
-  it("MAINNET TOTAL LOCKDOWN · tx-plan-runner refuses mainnet before any account is resolved (MAINNET_CONNECTION_DISABLED)", async () => {
+  it("Phase 1 · tx-plan-runner allows mainnet planning and validates account network compatibility (AccountNetworkMismatchError)", async () => {
+    // MAINNET-ONE-DOOR-1: a mainnet plan is made by the SDK's planner; the payer's network is checked before the SDK is
+    // opened (before anything connects), so this account (testnet-10) is refused here
     await expect(
       runTxPlan({ from: "alice", to: "bob", amount: "1", networkId: "mainnet", provider: "default", config: dummyConfig })
-    ).rejects.toMatchObject({ code: "MAINNET_CONNECTION_DISABLED" });
+    ).rejects.toThrow("AccountNetworkMismatchError");
   });
 
   it("tx-plan-runner succeeds when account network matches execution target", async () => {
     // PLAN-AUTHORSHIP-1: the runner records the plan it made (so this user's `tx sign` signs it without --foreign-plan)
     const recordAuthoredPlan = vi.fn();
+    // MB-02 (review of the mainnet branch, R-2): the runner asks the SDK's double-payment rule before it plans
+    const assertNoUnresolvedPaymentConflict = vi.fn();
     // Mock the SDK fees estimate
     vi.doMock("@hardkas/sdk", () => {
       return {
@@ -91,7 +95,8 @@ describe("Execution Guard - CLI Runners", () => {
             persist: vi.fn()
           })
         },
-        recordAuthoredPlan
+        recordAuthoredPlan,
+        assertNoUnresolvedPaymentConflict
       };
     });
 
@@ -131,7 +136,7 @@ describe("Execution Guard - CLI Runners", () => {
     });
 
     vi.doMock("@hardkas/node-runner", () => ({
-      resolveRuntimeConfig: () => ({ rpcUrl: "http://mock" })
+      resolveRuntimeConfig: () => ({ rpcUrl: "wss://mock" })
     }));
 
     vi.resetModules();
@@ -151,5 +156,16 @@ describe("Execution Guard - CLI Runners", () => {
 
     expect(assertAccountCompatible).toHaveBeenCalled();
     expect(recordAuthoredPlan).toHaveBeenCalledWith(plan);
+    // the rule is handed the payment as planned (1 KAS from alice's address to bob's, which this fixture resolves to
+    // the same address), on the planned network, with no statement that a second payment is meant
+    expect(assertNoUnresolvedPaymentConflict).toHaveBeenCalledTimes(1);
+    expect(assertNoUnresolvedPaymentConflict).toHaveBeenCalledWith(
+      expect.objectContaining({
+        networkId: "testnet-10",
+        fromAddress: fixtureAddress,
+        recipients: [{ address: fixtureAddress, amountSompi: 100000000n }],
+        allowNewPaymentAfterUnknown: false
+      })
+    );
   });
 });

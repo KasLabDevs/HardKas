@@ -36,7 +36,7 @@ export interface L2ContractDeployPlanOptions {
   nonce?: string;
   outDir?: string;
   json?: boolean;
-  /** Explicit mainnet authorization; never implied by other flags. */
+  /** `--allow-mainnet`: no effect, kept for compatibility; a mainnet chain is always refused (L2_MAINNET_WRITE_BLOCKED). */
   allowMainnet?: boolean;
   maxGasLimit?: string;
   maxFeePerGas?: string;
@@ -62,7 +62,7 @@ export async function runL2ContractDeployPlan(
     );
   }
 
-  // Chain binding, write policy, mainnet authorization and fee ceilings, before any network call.
+  // Chain binding, write policy, the mainnet refusal and fee ceilings, before any network call.
   if (profile.chainId === undefined) {
     throw new L2SafetyError("L2_CHAIN_ID_REQUIRED", `Profile '${profile.name}' has no chain ID.`);
   }

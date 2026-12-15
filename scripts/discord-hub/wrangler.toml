@@ -1,0 +1,6 @@
+name = "hardkas-discord-hub"
+main = "worker.mjs"
+compatibility_date = "2026-11-01"
+
+[ai]
+binding = "AI"

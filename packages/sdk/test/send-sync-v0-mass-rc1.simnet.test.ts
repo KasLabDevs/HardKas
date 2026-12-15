@@ -117,7 +117,7 @@ beforeAll(async () => {
     networks: { simnet: { kind: "kaspa-node", network: "simnet", rpcUrl: relay.url } }
   };
   fs.writeFileSync(path.join(ws, "hardkas.config.ts"), `export default ${JSON.stringify(config, null, 2)};\n`);
-  const imp = spawnSync(process.execPath, [cliDist, "accounts", "real", "import", "--name", "alice", "--address", ALICE, "--private-key-env", "HK_RC1_R1_KEY", "--password-env", PW_ENV, "--json"], {
+  const imp = spawnSync(process.execPath, [cliDist, "accounts", "real", "import", "--name", "alice", "--address", ALICE, "--private-key-env", "HK_RC1_R1_KEY", "--password-env", PW_ENV, "--acknowledge-key-reuse", "--json"], {
     cwd: ws,
     encoding: "utf8",
     env: { ...process.env, HK_RC1_R1_KEY: session.minerPrivateKey, [PW_ENV]: PASSWORD },

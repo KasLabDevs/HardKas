@@ -13,6 +13,10 @@ export interface RpcCompareInput {
   readonly txId?: string | undefined;
   readonly since?: string | undefined;
   readonly lagThresholdDaa?: bigint | undefined;
+  /** MB-06: opt in to plaintext ws:// on non-loopback public network endpoints. */
+  readonly allowInsecureTransport?: boolean | undefined;
+  /** MB-15: query one address per dedicated RPC connection to avoid batch address linkage. */
+  readonly isolateAddresses?: boolean | undefined;
 }
 
 export interface RpcCompareResult {
@@ -29,9 +33,17 @@ export async function runRpcCompare(input: RpcCompareInput): Promise<RpcCompareR
   if (input.endpoints.length < 2) {
     throw new HardkasCliError("MULTINODE_INSUFFICIENT_NODES", "rpc compare reads two or more endpoints (--endpoints a b …). Nothing was contacted.", { exitCode: HardkasExitCode.USAGE_ERROR });
   }
-  // MAINNET TOTAL LOCKDOWN: a comparison of mainnet nodes reads mainnet — refused before any client exists
-  const { assertMainnetConnectionsDisabled } = await import("@hardkas/core");
+  // MB-06: mainnet is refused here only while MAINNET_CONNECTIONS_ENABLED is off (on in this build: it returns); on a
+  // public network, plaintext ws:// to a remote host is refused before connecting unless allowInsecureTransport.
+  const { assertMainnetConnectionsDisabled, assertSecureEndpointTransport } = await import("@hardkas/core");
   assertMainnetConnectionsDisabled([input.network], "rpc compare");
+  for (const url of input.endpoints) {
+    assertSecureEndpointTransport(url, {
+      networkId: input.network,
+      allowInsecureTransport: input.allowInsecureTransport,
+      context: "rpc compare"
+    });
+  }
   const { JsonWrpcKaspaClient, sameRpcEndpoint } = await import("@hardkas/kaspa-rpc");
   for (let i = 0; i < input.endpoints.length; i++) {
     for (let j = i + 1; j < input.endpoints.length; j++) {
@@ -44,6 +56,17 @@ export async function runRpcCompare(input: RpcCompareInput): Promise<RpcCompareR
   }
   const { readNodeSet, compareUtxosAcrossNodes, observeTxAcrossNodes } = await import("@hardkas/sdk");
   const nodes: Array<{ label: string; client: InstanceType<typeof JsonWrpcKaspaClient> }> = [];
+  const isolatedClients: Array<InstanceType<typeof JsonWrpcKaspaClient>> = [];
+  function createIsolatedAddressClient(url: string) {
+    const client = new JsonWrpcKaspaClient({
+      rpcUrl: url,
+      timeoutMs: 15_000,
+      expectedNetworkId: input.network,
+      ...(input.allowInsecureTransport === true ? { allowInsecureTransport: true } : {})
+    });
+    isolatedClients.push(client);
+    return client;
+  };
   const errors: Array<{ section: "utxos" | "tx"; code: string; message: string }> = [];
   const section = async <T>(name: "utxos" | "tx", run: () => Promise<T>): Promise<T | undefined> => {
     try {
@@ -55,9 +78,33 @@ export async function runRpcCompare(input: RpcCompareInput): Promise<RpcCompareR
   };
   try {
     // RESOURCE-LIFECYCLE-1: every client is created here and released in this function's finally
-    for (const [i, url] of input.endpoints.entries()) nodes.push({ label: `node${i + 1}`, client: new JsonWrpcKaspaClient({ rpcUrl: url, timeoutMs: 15_000 }) });
+    const endpointByLabel = new Map<string, string>();
+    for (const [i, url] of input.endpoints.entries()) {
+      const label = `node${i + 1}`;
+      endpointByLabel.set(label, url);
+      nodes.push({
+        label,
+        client: new JsonWrpcKaspaClient({
+          rpcUrl: url,
+          timeoutMs: 15_000,
+          ...(input.allowInsecureTransport === true ? { allowInsecureTransport: true } : {})
+        })
+      });
+    }
     const set = await readNodeSet(nodes, { expectedNetwork: input.network, ...(input.lagThresholdDaa !== undefined ? { lagThresholdDaa: input.lagThresholdDaa } : {}) });
-    const utxos = input.addresses && input.addresses.length > 0 ? await section("utxos", () => compareUtxosAcrossNodes(nodes, set, input.addresses!)) : undefined;
+    const utxos =
+      input.addresses && input.addresses.length > 0
+        ? await section("utxos", () =>
+            compareUtxosAcrossNodes(nodes, set, input.addresses!, {
+              ...(input.isolateAddresses === true
+                ? {
+                    isolateAddresses: true,
+                    clientForAddress: (node) => createIsolatedAddressClient(endpointByLabel.get(node.label)!)
+                  }
+                : {})
+            })
+          )
+        : undefined;
     const looked = input.txId ? await section("tx", () => observeTxAcrossNodes(nodes, set, input.txId!, input.since ? { since: input.since } : {})) : undefined;
     const tx = looked ? (({ observations: _sealed, ...rest }) => rest)(looked) : undefined;
     const duplicateNodes = set.nodes.filter((n) => n.standing === "duplicate");
@@ -70,6 +117,7 @@ export async function runRpcCompare(input: RpcCompareInput): Promise<RpcCompareR
     }
     return { set, utxos, tx, errors, disagreements: (utxos?.disagreements.length ?? 0) + (tx?.disagreements.length ?? 0) + (duplicateNodes.length > 0 ? 1 : 0) };
   } finally {
+    for (const c of isolatedClients) await c.close().catch(() => {});
     for (const n of nodes) await n.client.close().catch(() => {});
   }
 }

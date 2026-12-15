@@ -1,5 +1,6 @@
 import {
   assertMainnetTransactionsDisabled,
+  assertNoHardkasKeyOnMainnet,
   encodeSilverEntryArgs,
   getSilContract,
   loadManagedKaspaWasmSync,
@@ -171,7 +172,7 @@ export interface CovenantTransactionResult {
  */
 export function buildCovenantGenesis(request: CovenantGenesisRequest): CovenantTransactionResult & { readonly changeSompi: bigint } {
   // CA-TX-05 / HK-12: this constructor signs; the product's mainnet policy decides first (MAINNET_SIGNING_DISABLED)
-  assertMainnetTransactionsDisabled("sign", [request?.networkId], "buildCovenantGenesis");
+  assertNoHardkasKeyOnMainnet([request?.networkId], "buildCovenantGenesis");
   const k = loadManagedKaspaWasmSync();
   const { contract } = getSilContract(request.artifact, request.contractName);
   const lock = silverP2shLock(silContractBytecodeHex(contract));
@@ -303,8 +304,8 @@ export interface CovenantTransitionRequest {
  * leader contracts (cov binding, with a delegate entry) are NOT_IMPLEMENTED.
  */
 export function buildCovenantTransition(request: CovenantTransitionRequest): CovenantTransactionResult & { readonly successorSompi: bigint } {
-  // CA-TX-05 / HK-12: the product's mainnet policy decides first (MAINNET_SIGNING_DISABLED)
-  assertMainnetTransactionsDisabled("sign", [request?.networkId], "buildCovenantTransition");
+  // CA-TX-05 / HK-12 / Option B: SilverScript & local covenant signing are disabled on mainnet (MAINNET_SIGNING_DISABLED)
+  assertNoHardkasKeyOnMainnet([request?.networkId], "buildCovenantTransition");
   const k = loadManagedKaspaWasmSync();
   const { name, contract } = getSilContract(request.current, request.contractName);
   const next = getSilContract(request.successor, name).contract;

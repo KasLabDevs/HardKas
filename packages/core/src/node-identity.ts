@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { KASPAD_REFERENCE_DIGEST, KASPAD_REFERENCE_IMAGE, KASPAD_REFERENCE_VERSION } from "./node-images.js";
+import { KASPAD_REFERENCE_DIGEST, KASPAD_REFERENCE_IMAGE, KASPAD_REFERENCE_VERSION, managedNodeImage, pinnedImageDigest } from "./node-images.js";
 import { redactUrlCredentials } from "./security.js";
 
 /**
@@ -18,6 +18,11 @@ import { redactUrlCredentials } from "./security.js";
  *   It has its own expectation ({@link SIMULATOR_NODE_EXPECTATION}) on its own port and never satisfies the canonical one.
  * - `unverified`: whatever answered did not prove the expected identity.
  * No environment variable changes any of this: {@link evaluateNodeIdentity} is pure.
+ *
+ * One variable chooses WHICH node the managed localnet is: `HARDKAS_KASPAD_IMAGE`, read by the CALLER (the node runner)
+ * and handed to {@link managedNodeExpectation}; this module itself reads no environment.
+ * Another image is a custom node: it is proven by its own digest, its version is recorded but not compared, and the
+ * expectation and every record of it carry `custom: true`, so it is never read as the official release.
  */
 export type NodeKind = "rusty-kaspad" | "kaspa-simulator";
 
@@ -53,6 +58,11 @@ export interface NodeIdentityExpectation {
   readonly verification?: NodeIdentityVerification | undefined;
   /** The endpoint itself, when it is not `ws://host:rpcPort` (a `wss://` URL with a path). */
   readonly url?: string | undefined;
+  /**
+   * A custom rusty-kaspa build (not the official release): proven by container + its own image digest + endpoint +
+   * network, with the version it reports recorded but not compared (`serverVersion` is empty). Absent for the official node.
+   */
+  readonly custom?: true | undefined;
 }
 
 export type NodeIdentityVerification = "container" | "endpoint";
@@ -82,6 +92,23 @@ export const CANONICAL_NODE_EXPECTATION: NodeIdentityExpectation = {
   host: CANONICAL_LOCALNET.host,
   rpcPort: CANONICAL_LOCALNET.ports.jsonRpc
 };
+
+/**
+ * The expectation of the managed localnet node: {@link CANONICAL_NODE_EXPECTATION} unless `HARDKAS_KASPAD_IMAGE` names
+ * another image ({@link managedNodeImage}). For a custom image, the same container, ports and network, its own digest
+ * (empty when the reference is not pinned, so it can never verify), no version to compare, and `custom: true`.
+ */
+export function managedNodeExpectation(env: Readonly<Record<string, string | undefined>>): NodeIdentityExpectation {
+  const { image, custom } = managedNodeImage(env);
+  if (!custom) return CANONICAL_NODE_EXPECTATION;
+  return {
+    ...CANONICAL_NODE_EXPECTATION,
+    image,
+    imageDigest: pinnedImageDigest(image) ?? "",
+    serverVersion: "",
+    custom: true
+  };
+}
 
 /**
  * Suffix the simulator adds to the rusty-kaspad version whose RPC it imitates (`2.1.0-kaspa-simulator`): a valid semver
@@ -203,6 +230,8 @@ export interface NodeIdentityRecord {
    * digest, else the first one seen); absent when no container was observed. The expected digest is `expected.imageDigest`.
    */
   readonly observedImageDigest?: string | undefined;
+  /** The node is a custom rusty-kaspa build, not the official release (`expected.custom`); absent for the official node. */
+  readonly custom?: true | undefined;
   /**
    * INT9-A (I-3b): what the node said about its sync state, kept apart from the identity verdict. A well-identified
    * node is not a synced node: `verified` never depends on this, and every operation that needs the current chain state
@@ -288,7 +317,10 @@ export function evaluateNodeIdentity(
     problems.push(`no node answered at ${nodeRpcUrl(expected)}`);
   } else {
     if (s.networkId !== expected.network) problems.push(`node reports network '${s.networkId}', expected '${expected.network}'`);
-    if (s.serverVersion !== expected.serverVersion) {
+    if (expected.custom === true) {
+      // a custom build reports whatever version its branch carries: recorded (observed.server), not compared
+      if (!expected.imageDigest) problems.push(`custom node image '${expected.image}' is not pinned by digest`);
+    } else if (s.serverVersion !== expected.serverVersion) {
       problems.push(`node reports version '${s.serverVersion}', expected '${expected.serverVersion}'`);
     }
     if (kind === "rusty-kaspad" && String(s.serverVersion).endsWith(KASPA_SIMULATOR_VERSION_SUFFIX)) {
@@ -308,6 +340,7 @@ export function evaluateNodeIdentity(
     expected,
     observed,
     ...(digest ? { observedImageDigest: digest } : {}),
+    ...(expected.custom === true ? { custom: true as const } : {}),
     sync: nodeSyncStateOf(observed),
     checkedAt: checkedAt.toISOString()
   };
@@ -355,6 +388,8 @@ export interface NodeIdentitySummary {
   readonly sync?: NodeSyncState | undefined;
   /** INT9-A: the endpoint that was asked (credentials redacted); absent in summaries written before it existed. */
   readonly endpoint?: string | undefined;
+  /** A custom rusty-kaspa build, not the official release; absent for the official node. */
+  readonly custom?: true | undefined;
 }
 
 export function summarizeNodeIdentity(record: NodeIdentityRecord): NodeIdentitySummary {
@@ -371,7 +406,8 @@ export function summarizeNodeIdentity(record: NodeIdentityRecord): NodeIdentityS
     ...(nodeKindOf(record.expected) === "rusty-kaspad" ? { verification: record.expected.verification ?? "container" } : {}),
     ...(record.observed.server?.networkId !== undefined ? { network: record.observed.server.networkId } : {}),
     sync: record.sync ?? nodeSyncStateOf(record.observed),
-    ...(endpoint ? { endpoint: redactUrlCredentials(endpoint) } : {})
+    ...(endpoint ? { endpoint: redactUrlCredentials(endpoint) } : {}),
+    ...(record.expected.custom === true ? { custom: true as const } : {})
   };
 }
 

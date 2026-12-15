@@ -9,6 +9,7 @@ import { Hardkas } from "../src/index.js";
 import { loadManagedKaspaWasmSync } from "@hardkas/core";
 import { calculateContentHash, CURRENT_HASH_VERSION, createLineageTransition } from "@hardkas/artifacts";
 import { officialTxIdOf } from "@hardkas/kaspa-rpc";
+import { withSignedPayload } from "./helpers/official-signed-payload.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
@@ -206,6 +207,33 @@ describe("HK-11 · a real send is bound to its plan", () => {
     const r = await opened(elsewhere, (sdk) => outcome(sdk.tx.send(p.signed, p.fake.url)));
     expect(r.error?.code).toBe("SEND_PLAN_UNRESOLVED");
     expect(p.state.submits).toEqual([]);
+  });
+
+  it("R1-1 (review of MAINNET-ONE-DOOR-1) · testnet-10: a signed payload that states two transactions (checked as one, sent as another) is refused (SIGNED_PLAN_MISMATCH) and nothing is sent; the payload as signed is sent", async () => {
+    const p = await signedPayment();
+    const first = (tx: any, f: (o: any) => any) => tx.outputs.map((o: any, i: number) => (i === 0 ? f(o) : o));
+    const less = (o: any) => String(BigInt(o.amount ?? o.value) - 1_000n);
+    const variants: Array<[string, (tx: any) => any]> = [
+      ["amount and value", (tx) => ({ ...tx, outputs: first(tx, (o) => ({ ...o, value: less(o) })) })],
+      ["fields around a tx envelope", (tx) => ({ ...tx, tx: { ...tx, outputs: first(tx, (o) => ({ ...o, amount: less(o) })) } })],
+      [
+        "txId and transaction_id",
+        (tx) => ({
+          ...tx,
+          inputs: tx.inputs.map((i: any, n: number) =>
+            n === 0 ? { ...i, previousOutpoint: { txId: i.previousOutpoint.transactionId, transaction_id: "ab".repeat(32), index: i.previousOutpoint.index } } : i
+          )
+        })
+      ]
+    ];
+    for (const [what, edit] of variants) {
+      const r = await opened(p.ws, (sdk) => outcome(sdk.tx.send(withSignedPayload(p.signed, edit), p.fake.url)));
+      expect({ what, code: r.error?.code }, String(r.error?.message)).toEqual({ what, code: "SIGNED_PLAN_MISMATCH" });
+    }
+    expect(p.state.submits).toEqual([]);
+    const sent = await opened(p.ws, (sdk) => outcome(sdk.tx.send(p.signed, p.fake.url)));
+    expect(sent.error, String(sent.error?.message)).toBeUndefined();
+    expect(p.state.submits).toEqual([p.signed.txId]);
   });
 
   it("sdk.artifacts.verify({ strict: true }) passes `strict` to the integrity check: a hashVersion-3 artifact is MIGRATION_REQUIRED", async () => {

@@ -63,7 +63,7 @@ function handBuiltBoundLock(outputs: Array<{ address: string; amountSompi: bigin
   sb.addOp(k.Opcodes.OpVerify);
   sb.addOp(k.Opcodes.OpTrue);
   const redeemScript = String(sb.drain()).toLowerCase();
-  const proof = buildR0Groth16Scripts({ ...official }).preparedProof;
+  const proof = buildR0Groth16Scripts({ ...official, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true }).preparedProof;
   const sig = new k.ScriptBuilder();
   sig.addData(Buffer.from(official.journalHash, "hex"));
   sig.addData(Buffer.from(proof, "hex"));
@@ -129,7 +129,7 @@ describe("C-7 · consensusEnforced of a spend is read from the redeem script, no
   });
 
   it("C7-2 a proof-only redeem script labelled proof-and-output-bound: rejected with ZK_BINDING_LABEL_NOT_ENFORCED and consensusEnforced false", () => {
-    const proofOnly = buildR0Groth16Scripts({ ...official });
+    const proofOnly = buildR0Groth16Scripts({ ...official, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     const relabelled = { ...proofOnly, bindingMode: "proof-and-output-bound" as const, bindingPolicy: policy, consensusEnforced: true };
     const tx = spend(relabelled);
     expect(tx.ok).toBe(false);
@@ -183,7 +183,7 @@ describe("C-8 · a receipt whose claim was not cross-checked gets no public-netw
 
   it("C8-1 the receipt carries its claim unpruned: parseR0Groth16Receipt fails closed and simnet warns NOT_CHECKED", () => {
     expect(parseR0Groth16Receipt(receiptHex)).toMatchObject({ ok: false, claimEncoding: "UNPRUNED_VALUE" });
-    const sim = buildR0Groth16Scripts({ ...official, receiptHex });
+    const sim = buildR0Groth16Scripts({ ...official, receiptHex, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     expect(sim.ok, JSON.stringify(sim.issues)).toBe(true);
     expect(sim.receiptClaimCrossCheck).toBe("NOT_CHECKED");
     expect(sim.warnings.map((w) => w.code)).toContain("ZK_RECEIPT_CLAIM_NOT_CROSSCHECKED");
@@ -194,7 +194,7 @@ describe("C-8 · a receipt whose claim was not cross-checked gets no public-netw
     for (const [label, params] of [
       ["output-bound", { ...official, receiptHex, bindingPolicy: bound, addressNetworks: ["testnet-10" as const] }],
       ["a mistyped image id, output-bound", { ...official, imageId: "cd".repeat(32), receiptHex, bindingPolicy: bound, addressNetworks: ["testnet-10" as const] }],
-      ["a mistyped image id, proof-only acknowledged", { ...official, imageId: "cd".repeat(32), receiptHex, addressNetworks: ["testnet-10" as const], acknowledgeImageIdOnlyLock: true }]
+      ["a mistyped image id, proof-only acknowledged", { ...official, imageId: "cd".repeat(32), receiptHex, bindingPolicy: { mode: "proof-only" as const }, addressNetworks: ["testnet-10" as const], acknowledgeImageIdOnlyLock: true }]
     ] as const) {
       const r = buildR0Groth16Scripts(params as any);
       expect(r.ok, label).toBe(false);

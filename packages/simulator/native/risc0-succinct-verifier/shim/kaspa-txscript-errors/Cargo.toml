@@ -1,0 +1,10 @@
+[package]
+name = "kaspa-txscript-errors"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "ISC"
+description = "Stand-in for rusty-kaspa's kaspa-txscript-errors: the verifier only names TxScriptError (R0Error::TxScript); stack errors are raised by the simulator"
+
+[dependencies]
+thiserror = { version = "2.0.18", default-features = false }

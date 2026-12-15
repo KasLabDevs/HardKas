@@ -110,7 +110,9 @@ Coverage:
 
 Covenant topologies other than 1:1 (1:N, N:M, termination): built by the SDK's v1 engine, reached from the CLI with
 `hardkas silver covenant start` and `hardkas silver covenant advance`, and judged by a real rusty-kaspad on simnet (`covenant-topologies-node.simnet`,
-`silver-covenant-topologies-cli.simnet`); not a corpus capability, not proven on testnet-10.
+`silver-covenant-topologies-cli.simnet`). They were also exercised on Testnet-10 with test funds: through the SDK's engine on 2026-11-11 (0.13.0-rc.1) and
+from the CLI on 2026-11-22 (the tree after 0.13.0-rc.3), rows 12, 39 and 40 of the [evidence index](../community/rc-0.13.0-rc.1/EVIDENCE_INDEX.md).
+Not a corpus capability, and not part of this gate: a Testnet-10 run is a dated maintainer run, not a release check.
 
 Claims:
 
@@ -122,5 +124,8 @@ Claims:
 ## Mainnet
 
 Status: out of scope for the 1.0.0 happy path
+
+Mainnet reads are experimental: HardKAS 1.0.2 reads mainnet and signs and sends nothing there. HardKAS's tests reach
+mainnet only through local stand-in nodes ([security model](../concepts/security-model.md#mainnet)).
 
 Any future mainnet certification must be separate from local simulation and simnet tests. It needs stronger UX guards, signing policy, documentation, and operational review.

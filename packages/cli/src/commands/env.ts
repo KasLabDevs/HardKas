@@ -50,6 +50,7 @@ export const HARDKAS_ENV_VARIABLES: ReadonlyArray<{ name: string; meaning: strin
   { name: "HARDKAS_HERMETIC_LOG", meaning: "hermetic gate: where attempted non-loopback connections are logged" },
   { name: "HARDKAS_HERMETIC_DENY_PORTS", meaning: "hermetic gate: loopback ports refused on purpose" },
   { name: "HARDKAS_HERMETIC_TRACE", meaning: "hermetic gate: trace every connection attempt" },
+  { name: "HARDKAS_HERMETIC_SPAWN_LOG", meaning: "hermetic gate: where the child processes the tests start are recorded (to name the test behind a connection attempt)" },
   { name: "IGRA_RPC_URL", meaning: "capabilities: the Igra L2 JSON-RPC endpoint probed when neither the call nor hardkas.config names one (never probed on mainnet)" },
   { name: "HARDKAS_EXPERIMENTAL_L2", meaning: "obsolete: it no longer registers the l2 commands; install the l2 extension instead (only the refusal of an l2 command mentions it)", obsolete: true }
 ];

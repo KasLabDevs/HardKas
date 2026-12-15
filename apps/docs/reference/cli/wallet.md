@@ -10,7 +10,7 @@ description: "Reference for the hardkas wallet commands (hd create, hd import, h
 
 ### Synopsis (Generated)
 
-**Purpose:** Create a wallet with a new random recovery phrase, encrypted under its password (the phrase is not printed: back it up with 'wallet hd reveal') experimental
+**Purpose:** Create a wallet with a new random recovery phrase, encrypted under its password (the phrase is not printed: back it up with 'wallet hd reveal') preview
 
 #### Options
 
@@ -28,7 +28,7 @@ description: "Reference for the hardkas wallet commands (hd create, hd import, h
 
 ### Synopsis (Generated)
 
-**Purpose:** Recover a wallet from its BIP39 recovery phrase (12 or 24 English words) and, if it had one, its passphrase experimental
+**Purpose:** Recover a wallet from its BIP39 recovery phrase (12 or 24 English words) and, if it had one, its passphrase preview
 
 #### Options
 
@@ -39,6 +39,7 @@ description: "Reference for the hardkas wallet commands (hd create, hd import, h
 - `--password-env &lt;env&gt;`: Read the wallet password from this environment variable
 - `--password-stdin` (Default: `false`): Read the wallet password from stdin
 - `--passphrase-env &lt;env&gt;`: Read the wallet's BIP39 passphrase (the optional "25th word") from this environment variable; never stored
+- `--acknowledge-key-reuse` (Default: `false`): Confirm that what you import holds no mainnet funds: the same key controls its mainnet address, and a Kaspa signature does not name its network (required; nothing is read without it)
 - `--json` (Default: `false`): Output as JSON
 
 ---
@@ -47,13 +48,13 @@ description: "Reference for the hardkas wallet commands (hd create, hd import, h
 
 ### Synopsis (Generated)
 
-**Purpose:** Add a watch-only wallet from an account's extended public key (kpub/ktub of m/44'/111111'/&lt;account&gt;'): addresses and balance, no keys, nothing to sign with experimental
+**Purpose:** Add a watch-only wallet from an account's extended public key (kpub/ktub of m/44'/111111'/&lt;account&gt;'): addresses and balance, no keys, nothing to sign with preview
 
 #### Options
 
 - `--name &lt;name&gt;`: Wallet name: 1 to 64 letters, digits, _ and -
 - `--xpub &lt;kpub&gt;`: The account-level extended public key (a master key is refused: HD_WALLET_XPUB_INVALID)
-- `--network &lt;network&gt;`: Network the wallet is declared on (as for create). Mainnet is refused: MAINNET_CONNECTION_DISABLED
+- `--network &lt;network&gt;`: Network the wallet is declared on (simnet, devnet, testnet-&lt;n&gt;, mainnet, or a workspace alias)
 - `--json` (Default: `false`): Output as JSON
 
 ---
@@ -62,7 +63,7 @@ description: "Reference for the hardkas wallet commands (hd create, hd import, h
 
 ### Synopsis (Generated)
 
-**Purpose:** List the workspace's HD wallets (public header only; nothing is decrypted) experimental
+**Purpose:** List the workspace's HD wallets (public header only; nothing is decrypted) preview
 
 #### Options
 
@@ -74,7 +75,7 @@ description: "Reference for the hardkas wallet commands (hd create, hd import, h
 
 ### Synopsis (Generated)
 
-**Purpose:** Show a receive (or --change) address. Without --index: the next unused one, and the wallet's index advances. An HD wallet is opened with its password first, so the address comes from its authenticated keys experimental
+**Purpose:** Show a receive (or --change) address. Without --index: the next unused one, and the wallet's index advances. An HD wallet is opened with its password first, so the address comes from its authenticated keys preview
 
 #### Arguments
 
@@ -96,7 +97,7 @@ description: "Reference for the hardkas wallet commands (hd create, hd import, h
 
 ### Synopsis (Generated)
 
-**Purpose:** Scan the wallet's receive and change addresses on the node (gap limit) and show what they hold: every address the wallet's index handed out (zero where emptied) and any funded one past it. Mainnet is refused: MAINNET_CONNECTION_DISABLED experimental
+**Purpose:** Scan the wallet's receive and change addresses on the node (gap limit) and show what they hold: every address the wallet's index handed out (zero where emptied) and any funded one past it. On mainnet (watch-only wallets only) it needs experimental + network.allowPublic and a node endpoint declared in the config (wss:// for a remote node unless --insecure-transport) preview
 
 #### Arguments
 
@@ -110,6 +111,7 @@ description: "Reference for the hardkas wallet commands (hd create, hd import, h
 - `--password-env &lt;env&gt;`: Read the wallet password from this environment variable (optional: the scan then uses the authenticated keys; without it the result says verified: false)
 - `--password-stdin` (Default: `false`): Read the wallet password from stdin
 - `--passphrase-env &lt;env&gt;`: Read the wallet's BIP39 passphrase (the optional "25th word") from this environment variable; never stored
+- `--insecure-transport` (Default: `false`): Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE)
 - `--json` (Default: `false`): Output as JSON
 
 ---
@@ -118,7 +120,7 @@ description: "Reference for the hardkas wallet commands (hd create, hd import, h
 
 ### Synopsis (Generated)
 
-**Purpose:** Pay from the wallet: one plan over the UTXOs of all its addresses (the payment planner), change to its next unused change address, each input signed with its own address's key, sent through the same send path as 'tx send' (synced node, one submission per txId, records). Mainnet is refused: MAINNET_BROADCAST_DISABLED, before the password is read; off simnet it needs --yes, as 'tx send' experimental
+**Purpose:** Pay from the wallet: one plan over the UTXOs of all its addresses (the payment planner), change to its next unused change address, each input signed with its own address's key, sent through the same send path as 'tx send' (synced node, one submission per txId, records). Mainnet is refused: MAINNET_SIGNING_DISABLED (HardKAS keys never sign on mainnet), before the password is read; off simnet it needs --yes, as 'tx send' preview
 
 #### Arguments
 
@@ -146,7 +148,7 @@ description: "Reference for the hardkas wallet commands (hd create, hd import, h
 
 ### Synopsis (Generated)
 
-**Purpose:** Print the wallet's recovery phrase (SECRET: anyone who reads it owns the funds). Needs the password and --yes experimental
+**Purpose:** Print the wallet's recovery phrase (SECRET: anyone who reads it owns the funds). Needs the password and --yes preview
 
 #### Arguments
 
@@ -165,7 +167,7 @@ description: "Reference for the hardkas wallet commands (hd create, hd import, h
 
 ### Synopsis (Generated)
 
-**Purpose:** Re-encrypt the wallet under a new password (the recovery phrase and the addresses do not change) experimental
+**Purpose:** Re-encrypt the wallet under a new password (the recovery phrase and the addresses do not change) preview
 
 #### Arguments
 

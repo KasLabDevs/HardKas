@@ -1,8 +1,8 @@
 import {
   HardkasError,
   KCC20_DEFAULT_CONFIG,
-  assertMainnetConnectionsDisabled,
-  assertMainnetTransactionsDisabled,
+  assertMainnetFeatureDisabled,
+  assertNoHardkasKeyOnMainnet,
   declaredNetworkIdOf,
   ecdsaCompressedPublicKey,
   getSilContract,
@@ -369,7 +369,7 @@ export class HardkasKcc20 {
 
   /** Plans a token genesis: one output per holder (the program holding its KCC20State), all one covenant id. */
   async planDeploy(options: Kcc20DeployOptions, sign: Kcc20SignOptions = {}): Promise<{ plan: any; states: readonly Kcc20State[]; program: Kcc20Program }> {
-    assertMainnetTransactionsDisabled("sign", this.networkIds(), "sdk.kcc20.deploy");
+    assertMainnetFeatureDisabled("sign", this.networkIds(), "sdk.kcc20.deploy");
     const config = kcc20CheckConfig(options.program.config ?? sign.config ?? KCC20_DEFAULT_CONFIG);
     if (options.holders.length === 0) throw kcc20Error("KCC20_HOLDER_INVALID", "a token starts with at least one holder");
     const program = this.programRef(options.program, config);
@@ -408,7 +408,7 @@ export class HardkasKcc20 {
    * pays, are signed by `sign`.
    */
   async planTransfer(options: Kcc20TransferOptions, sign: Kcc20SignOptions = {}): Promise<Kcc20PlannedTransfer> {
-    assertMainnetTransactionsDisabled("sign", this.networkIds(), "sdk.kcc20.transfer");
+    assertMainnetFeatureDisabled("sign", this.networkIds(), "sdk.kcc20.transfer");
     const config = kcc20CheckConfig(options.config ?? sign.config ?? KCC20_DEFAULT_CONFIG);
     if (options.to.length === 0) throw kcc20Error("KCC20_TRANSFER_INVALID", "a transfer pays at least one recipient");
     const keys = sign.keys ?? this.sdk.covenants.defaultKeys(sign.keystorePassword);
@@ -470,7 +470,7 @@ export class HardkasKcc20 {
    * borrow scheme 0x01 (amount-threshold), 0x02 (schnorr-signature), or 0x03 (hash-chain).
    */
   async planBorrowReceive(options: Kcc20BorrowReceiveOptions, sign: Kcc20SignOptions = {}): Promise<Kcc20PlannedTransfer> {
-    assertMainnetTransactionsDisabled("sign", this.networkIds(), "sdk.kcc20.borrowReceive");
+    assertMainnetFeatureDisabled("sign", this.networkIds(), "sdk.kcc20.borrowReceive");
     const config = kcc20CheckConfig(options.config ?? sign.config ?? KCC20_DEFAULT_CONFIG);
     if (typeof options.receiveAmount !== "bigint" || options.receiveAmount <= 0n || options.receiveAmount > INT_MAX) {
       throw kcc20Error("KCC20_TRANSFER_INVALID", "receiveAmount must be a positive integer within 1..2^63-1");
@@ -611,7 +611,7 @@ export class HardkasKcc20 {
 
   /** The engine signs a KCC-20 plan (F1.4 with the KCC-20 facts first; the token inputs carry their owners' signatures already). */
   async sign(plan: any, sign: Kcc20SignOptions = {}): Promise<{ signed: any; txId: string; warnings: readonly string[]; feeSompi: bigint; mass: any }> {
-    assertMainnetTransactionsDisabled("sign", [...this.networkIds(), plan?.networkId], "sdk.kcc20.sign");
+    assertMainnetFeatureDisabled("sign", [...this.networkIds(), plan?.networkId], "sdk.kcc20.sign");
     return this.sdk.covenants.sign(plan, { ...sign, facts: this.facts(sign.config ?? KCC20_DEFAULT_CONFIG, sign) });
   }
 
@@ -853,6 +853,7 @@ export class HardkasKcc20 {
     const signatures: string[] = [];
 
     const signInput = async (i: number, signer: string, expectedPk: string, ecdsa: boolean): Promise<string> => {
+      assertNoHardkasKeyOnMainnet(this.networkIds(), "sdk.kcc20.signInput");
       if (!privateKeys.has(signer)) privateKeys.set(signer, await keys.privateKeyOf(signer));
       const priv = privateKeys.get(signer)!;
       if (ecdsa) {
@@ -907,7 +908,7 @@ export class HardkasKcc20 {
   }
 
   private async live(covenantId: string, options: Pick<CovenantSignOptions, "facts" | "compileRecords">): Promise<{ covenantId: string; holdings: LiveHolding[]; findings: string[] }> {
-    assertMainnetConnectionsDisabled(this.networkIds(), "sdk.kcc20");
+    assertMainnetFeatureDisabled("connect", this.networkIds(), "sdk.kcc20");
     // one facts instance for the whole lineage (silverc reproduces each record once)
     const facts = options.facts ?? createWorkspaceV1Facts({ workspaceRoot: this.sdk.workspace.root, records: options.compileRecords });
     const l = await this.sdk.covenants.lineage(covenantId, { node: true, states: true, facts, ...(options.compileRecords ? { compileRecords: options.compileRecords } : {}) });

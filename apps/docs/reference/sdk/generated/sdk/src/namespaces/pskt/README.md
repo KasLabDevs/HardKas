@@ -8,6 +8,8 @@
 
 ## Interfaces
 
+- [PortableFallbackOptions](interfaces/PortableFallbackOptions.md)
+- [PortableTxPlanInput](interfaces/PortableTxPlanInput.md)
 - [PsktSignContext](interfaces/PsktSignContext.md)
 - [PsktUtxoSource](interfaces/PsktUtxoSource.md)
 
@@ -34,4 +36,5 @@
 - [registerNativeAdapter](functions/registerNativeAdapter.md)
 - [serializeSession](functions/serializeSession.md)
 - [signSession](functions/signSession.md)
+- [unsignedTransactionJsonOf](functions/unsignedTransactionJsonOf.md)
 - [verifySessionIntegrity](functions/verifySessionIntegrity.md)

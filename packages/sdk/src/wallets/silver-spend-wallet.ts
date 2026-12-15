@@ -1,7 +1,7 @@
-import { HardkasError, assertMainnetTransactionsDisabled, kaspaSighashInputsFromWasm } from "@hardkas/core";
+import { HardkasError, assertMainnetFeatureDisabled, kaspaSighashInputsFromWasm } from "@hardkas/core";
 import { CURRENT_HASH_VERSION, calculateContentHash } from "@hardkas/artifacts";
 import { silverSpendUnsignedTransaction, type SilverSpendDraft } from "@hardkas/accounts";
-import { WALLET_SIGN_REQUEST_SCHEMA, type WalletSignRequest } from "./browser-signer.js";
+import { WALLET_SIGN_REQUEST_SCHEMA, validateWalletSignSummary, type WalletSignRequest } from "./browser-signer.js";
 import { addressNetworkFamily, networkFamilyOf } from "./networks.js";
 import { verifyWalletSignedTransaction, walletPublicKeyOf } from "./wallet-payments.js";
 
@@ -24,7 +24,7 @@ function draftIdOf(draft: SilverSpendDraft): string {
 }
 
 function requestOf(draft: SilverSpendDraft, address: string): { request: WalletSignRequest; sighash: ReturnType<typeof kaspaSighashInputsFromWasm> } {
-  assertMainnetTransactionsDisabled("sign", [draft?.networkId, ...(addressNetworkFamily(address) === "mainnet" ? ["mainnet"] : [])], "silverSpendWalletRequest");
+  assertMainnetFeatureDisabled("sign", [draft?.networkId, ...(addressNetworkFamily(address) === "mainnet" ? ["mainnet"] : [])], "silverSpendWalletRequest");
   const family = addressNetworkFamily(address);
   if (family === undefined || family !== networkFamilyOf(String(draft?.networkId))) {
     throw refuse("WALLET_NETWORK_MISMATCH", `${String(address)} is not an address of ${String(draft?.networkId)}, the draft's network. Nothing was signed.`, { address });
@@ -32,6 +32,7 @@ function requestOf(draft: SilverSpendDraft, address: string): { request: WalletS
   const publicKey = walletPublicKeyOf(address);
   const unsigned = silverSpendUnsignedTransaction(draft);
   const id = draftIdOf(draft);
+  const sighash = kaspaSighashInputsFromWasm(unsigned.serializeToObject());
   const request: WalletSignRequest = {
     schema: WALLET_SIGN_REQUEST_SCHEMA,
     purpose: "contract",
@@ -43,9 +44,15 @@ function requestOf(draft: SilverSpendDraft, address: string): { request: WalletS
     signInputs: [{ index: 0, sighashType: 1 }],
     autoFinalized: false,
     planArtifactId: id,
-    draftContentHash: id
+    draftContentHash: id,
+    summary: {
+      networkId: String(draft.networkId),
+      from: address,
+      inputCount: sighash.utxos.length,
+      txId: draft.unsignedTxId
+    }
   };
-  return { request, sighash: kaspaSighashInputsFromWasm(unsigned.serializeToObject()) };
+  return { request, sighash };
 }
 
 /**
@@ -63,7 +70,7 @@ export function silverSpendWalletRequest(draft: SilverSpendDraft, address: strin
  * address's key over HardKAS's signature hash (WALLET_SIGNATURE_INVALID). Give it to `finalizeSilverSpend`.
  */
 export function silverSpendSignatureFromWallet(draft: SilverSpendDraft, request: WalletSignRequest, returned: unknown): string {
-  assertMainnetTransactionsDisabled("sign", [draft?.networkId, request?.networkId], "silverSpendSignatureFromWallet");
+  assertMainnetFeatureDisabled("sign", [draft?.networkId, request?.networkId], "silverSpendSignatureFromWallet");
   if (request?.schema !== WALLET_SIGN_REQUEST_SCHEMA || request.purpose !== "contract") {
     throw refuse("WALLET_SIGN_REQUEST_INVALID", "not a HardKAS wallet request for a SilverScript spend. Nothing was signed.");
   }
@@ -71,6 +78,15 @@ export function silverSpendSignatureFromWallet(draft: SilverSpendDraft, request:
   const same = (r: WalletSignRequest) => JSON.stringify([r.networkId, r.publicKey, r.txJsonString, r.txId, r.signInputs.map((i) => [i.index, i.sighashType]), r.autoFinalized, r.planArtifactId, r.draftContentHash]);
   if (same(rebuilt) !== same(request)) {
     throw refuse("WALLET_REQUEST_MISMATCH", "the request is not the one this draft gives for this address (another transaction, input or draft). Nothing was signed.");
+  }
+  if (networkFamilyOf(rebuilt.networkId) === "mainnet" || request.summary !== undefined) {
+    if (!request.summary) {
+      throw refuse("MAINNET_SUMMARY_REQUIRED", "Mainnet wallet completion requires a verified request summary (`request.summary`). Nothing was signed.");
+    }
+    const issue = validateWalletSignSummary(request);
+    if (issue) {
+      throw refuse("WALLET_REQUEST_MISMATCH", `the request summary does not match the SilverScript spend (${issue}). Nothing was signed.`);
+    }
   }
   return verifyWalletSignedTransaction({ request: rebuilt, returned, sighash }).signatures[0]!;
 }

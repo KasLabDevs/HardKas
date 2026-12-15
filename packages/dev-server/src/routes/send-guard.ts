@@ -23,7 +23,15 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-export type SendOutcome = "accepted" | "rejected" | "unknown" | "executed";
+/**
+ * What a send's record says of it. TX-SEND-STAGE-1: `already-submitted` — this call sent nothing, and the node already
+ * holds this very transaction (as `accepted`, it does not block the payment). Only these four outcomes leave a payment
+ * free; any other value blocks it, as `unknown` does (OUTCOMES_THAT_FREE_A_PAYMENT).
+ */
+export type SendOutcome = "accepted" | "rejected" | "unknown" | "executed" | "already-submitted";
+
+/** TX-SEND-STAGE-1: the outcomes after which another payment with the same terms is not refused; anything else blocks. */
+const OUTCOMES_THAT_FREE_A_PAYMENT: ReadonlySet<string> = new Set(["accepted", "rejected", "executed", "already-submitted"]);
 
 export interface RecordedAnswer {
   status: number;
@@ -48,19 +56,91 @@ const GENESIS = "0".repeat(64);
 export const MAX_IDEMPOTENCY_KEYS = 10_000;
 const KEY_PATTERN = /^[A-Za-z0-9._:-]{1,200}$/;
 
-/** Refusals raised before anything left the process (nothing was broadcast). Any other failure after signing is unknown. */
+/**
+ * Refusals raised before anything left the process (nothing was broadcast). Any other failure after signing is unknown.
+ * TX-SEND-STAGE-1: a code here says "not sent" only for an error `sdk.tx.send` threw BEFORE its submit call started
+ * (classifySendFailure): an error with any of these codes can also come out after the submit (a plugin's hook, the
+ * ledger), and then it is unknown.
+ */
 export const NOT_SENT_CODES: ReadonlySet<string> = new Set([
   "SUBMIT_NOT_SENT",
   "NODE_NETWORK_MISMATCH",
   "NODE_NETWORK_UNKNOWN",
   "MAINNET_BROADCAST_DISABLED",
   "MAINNET_SIGNING_DISABLED",
+  // MAINNET-ONE-DOOR-1: sdk.tx.send's mainnet refusals, every one before the door's submit (nothing left the process):
+  // the person at the console did not confirm that transaction (not asked, no console, another answer, no answer in
+  // time), the options, the plan, its authorship, the inputs' keys, the review, a route that is not the door, and what
+  // the node said right before the submit
+  "MAINNET_CONFIRMATION_REQUIRED",
+  "MAINNET_PREFLIGHT_REQUIRED",
+  "MAINNET_RUN_READ_ONLY",
+  "MAINNET_SEND_ARTIFACT_UNREADABLE",
+  "MAINNET_V1_SEND_REFUSED",
+  "MAINNET_FOREIGN_PLAN_REFUSED",
+  "MAINNET_HARDKAS_KEY_REFUSED",
+  "MAINNET_REVIEW_UNREADABLE",
+  "MAINNET_INPUTS_CHANGED",
+  "MAINNET_SEND_ENDPOINT_UNKNOWN",
+  "MAINNET_DIRECT_SUBMIT_REFUSED",
+  "NODE_NOT_SYNCED",
+  "SEND_OPTION_INVALID",
+  "SEND_PLAN_UNRESOLVED",
+  "SIGNED_TXID_MISMATCH",
+  // MB-02 at the send (every network): another transaction of this same payment has no known outcome; this one was
+  // refused under its lock, before any broadcast (its own code, not an unknown outcome of a transaction never sent)
+  "PAYMENT_OUTCOME_UNRESOLVED",
+  // PAYMENT-PREFLIGHT-1 (forced on mainnet): the read-only check of the inputs refused before the broadcast
+  "PREFLIGHT_PLAN_INCOMPLETE",
+  "PREFLIGHT_NODE_UNAVAILABLE",
+  "PENDING_SPEND_EVIDENCE_UNAVAILABLE",
+  "COVENANT_UTXO_NOT_PAYMENT_INPUT",
+  "INPUT_DIFFERS_FROM_NODE",
+  "INPUT_PENDING_SPEND",
+  "PREFLIGHT_SIGNATURE_UNVERIFIABLE",
+  "INPUT_SIG_OP_COUNT_INVALID",
+  "INPUT_SIGNATURE_INVALID",
   "SEND_NETWORK_MISMATCH",
   "SEND_ENDPOINT_ON_SIMULATOR",
   "SIGNED_PLAN_MISMATCH",
   "SUBMISSION_UNIDENTIFIED_SIGNED",
-  "NETWORK_ENDPOINT_REQUIRED"
+  "NETWORK_ENDPOINT_REQUIRED",
+  // TX-SEND-STAGE-1 (before the submit call only): the node could not be read at the send's sync check (down, slow), the
+  // fee over the network's limit, a lock time the node has not passed (or did not say) — all refused before any broadcast
+  "RPC_CONNECTION_FAILED",
+  "RPC_TIMEOUT",
+  "FEE_EXCEEDS_MAX",
+  "LOCK_TIME_NOT_REACHED",
+  "LOCK_TIME_UNVERIFIABLE"
 ]);
+
+/** TX-SEND-STAGE-1: where `sdk.tx.send` says a failed send stood (the SDK's TxSendFailureStage; send-stage.ts reads it). */
+export type SendFailureStage = "before-submit" | "node-rejected" | "may-have-reached-node";
+
+/**
+ * TX-SEND-STAGE-1: what a failed send of a signed transaction was, for the guard and the answer:
+ *  - `not-sent`: refused before the submit call started, by a code only such a refusal carries: nothing reached the node;
+ *  - `rejected`: the node's own refusal of this transaction, as `sdk.tx.send` threw it (stage `node-rejected`);
+ *  - `already-submitted`: refused before the submit call because the node already holds this very transaction;
+ *  - `unknown`: anything else — the node may hold the transaction. The payment stays blocked.
+ */
+export type SendFailureClass = "not-sent" | "rejected" | "already-submitted" | "unknown";
+
+/**
+ * TX-SEND-STAGE-1: the one decision. The stage comes first: after the submit call started, only the node's own refusal is
+ * `rejected` and everything else is `unknown`, whatever the code says; a failure after `sdk.tx.send` returned is
+ * `unknown` too. Before the submit call: ALREADY_SUBMITTED is `already-submitted`; TX_ALREADY_SUBMITTED (an earlier
+ * submission of it is recorded and the node does not hold it now, or could not be asked) stays `unknown`, since another
+ * transaction for the same payment could spend other inputs; a code in NOT_SENT_CODES is `not-sent`; any other is `unknown`.
+ */
+export function classifySendFailure(input: { code: string | undefined; stage: SendFailureStage; sendReturned: boolean }): SendFailureClass {
+  if (input.sendReturned) return "unknown";
+  if (input.stage === "node-rejected") return input.code === "TX_SUBMISSION_REJECTED" ? "rejected" : "unknown";
+  if (input.stage !== "before-submit") return "unknown";
+  if (input.code === "ALREADY_SUBMITTED") return "already-submitted";
+  if (input.code !== undefined && NOT_SENT_CODES.has(input.code)) return "not-sent";
+  return "unknown";
+}
 
 function canonical(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value ?? null);
@@ -267,7 +347,8 @@ class SendGuard {
         pending.delete(ev.seq);
         if (!p) continue;
         if (p.key !== undefined) this.byKey.set(p.key, { fingerprint: p.fingerprint, state: "done", answer: ev.answer });
-        if (ev.outcome === "unknown" && p.payment !== undefined) this.addUnknown(p.payment, ev.txId ?? p.txId, p.seq);
+        // TX-SEND-STAGE-1: an outcome that does not free a payment (unknown, or any value this version does not know) blocks it
+        if (!OUTCOMES_THAT_FREE_A_PAYMENT.has(String(ev.outcome)) && p.payment !== undefined) this.addUnknown(p.payment, ev.txId ?? p.txId, p.seq);
       } else if (ev.op === "abandon") {
         const p = pending.get(ev.seq);
         pending.delete(ev.seq);
@@ -431,8 +512,9 @@ class SendGuard {
     // the memory follows even if the record fails: the guard is then unavailable and refuses later sends anyway
     this.tryAppend({ op: "finish", seq: p.seq, outcome, ...(txId ? { txId } : {}), answer, at: new Date().toISOString() });
     if (p.key !== undefined) this.byKey.set(p.key, { fingerprint: p.fingerprint, state: "done", answer });
-    // an unknown outcome is added, never cleared by another payment's result
-    if (outcome === "unknown" && p.payment !== undefined) this.addUnknown(p.payment, txId ?? p.txId, p.seq);
+    // an unknown outcome is added, never cleared by another payment's result. TX-SEND-STAGE-1: so is any outcome that
+    // does not free a payment (a value outside SendOutcome included)
+    if (!OUTCOMES_THAT_FREE_A_PAYMENT.has(String(outcome)) && p.payment !== undefined) this.addUnknown(p.payment, txId ?? p.txId, p.seq);
   }
 
   /** Nothing was sent (refused before the broadcast): the key and payment are free again. */

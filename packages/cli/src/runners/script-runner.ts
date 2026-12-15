@@ -214,9 +214,12 @@ export async function runScript(script: string, opts: RunScriptOptions): Promise
     const { HardkasCliError } = await import("../cli-errors.js");
     throw new HardkasCliError(typeof err?.code === "string" ? err.code : "CONFIG_INVALID", String(err?.message ?? e), { exitCode: 1, cause: e });
   }
-  // MAINNET TOTAL LOCKDOWN (lockdown oracle D2b): mainnet first — every spelling, an alias that declares one, or the
+  // MAINNET POLICY (lockdown oracle D2b): mainnet first — every spelling, an alias that declares one, or the
   // workspace's own network when none is named — before the name is resolved (RUN_NETWORK_UNKNOWN) and before the script
-  // runs at all (its `hardkas` would be an RPC client to mainnet)
+  // runs at all (its `hardkas` would be an RPC client to mainnet), refused only while MAINNET_CONNECTIONS_ENABLED is off.
+  // It is on in this build: a mainnet network the workspace declares runs the script, for reading only
+  // (MAINNET-ONE-DOOR-1, decision 3: HardKAS's RPC clients never submit to mainnet, and sdk.tx.send refuses a mainnet send
+  // made from a script this command runs, MAINNET_RUN_READ_ONLY)
   const { refuseMainnetConnection } = await import("../mainnet-guard.js");
   refuseMainnetConnection(config, [opts.network], "run", true);
   let network: string;
@@ -247,7 +250,17 @@ export async function runScript(script: string, opts: RunScriptOptions): Promise
     throw new HardkasCliError(typeof err?.code === "string" ? err.code : "RUN_SETUP_FAILED", String(err?.message ?? e), { exitCode: 1, cause: e });
   }
   const scriptFileUrl = pathToFileURL(scriptPath).href;
+  // MAINNET-ONE-DOOR-1 (decision 3, and P3b confirmed by the owner on 2026-12-07): the script's process is under the
+  // read-only rule from the wrapper's first statement, before the script is imported. The variable (below) is set by this
+  // command; the mark of @hardkas/core (MAINNET_RUN_READ_ONLY_MARK_KEY) is set here, with no import, so a script that
+  // changes or removes the variable does not lift the rule. A mark already there that says otherwise makes the wrapper
+  // throw: the script does not run.
+  const { MAINNET_RUN_READ_ONLY_MARK_KEY } = await import("@hardkas/core");
+  const readOnlyMark =
+    `Object.defineProperty(globalThis, Symbol.for(${JSON.stringify(MAINNET_RUN_READ_ONLY_MARK_KEY)}), ` +
+    "{ value: true, enumerable: false, writable: false, configurable: false });";
   const wrapperCode = `
+${readOnlyMark}
 ${injectionCode}
 (async () => {
   try {
@@ -268,7 +281,19 @@ ${injectionCode}
 
   const tempWrapper = resolve(dotHardkas, `run-${Date.now()}-${Math.random().toString(36).slice(2)}.mts`);
 
-  const { writeFileAtomicSync } = await import("@hardkas/core");
+  const { writeFileAtomicSync, declaredNetworkIdOf, isMainnetNetworkId, MAINNET_RUN_READ_ONLY_ENV, mainnetSendRouteText } = await import("@hardkas/core");
+  // MAINNET-ONE-DOOR-1 (decision 3): a script `hardkas run` runs never signs or sends a mainnet transaction through HardKAS,
+  // whatever network it runs on (a script on testnet that opens a mainnet SDK instance included): in its process HardKAS
+  // signs none, asks no wallet to and broadcasts none (MAINNET_RUN_READ_ONLY), and HardKAS's RPC clients never submit to
+  // mainnet. On mainnet the person is told so. A rule of HardKAS's routes, not a sandbox: the script runs as the user.
+  const runsOnMainnet = [opts.network, declaredNetworkIdOf(config, opts.network)].some(isMainnetNetworkId);
+  if (runsOnMainnet) {
+    process.stderr.write(
+      `hardkas run on ${opts.network}: read-only. The script can read the node through HardKAS; in its process HardKAS signs no mainnet ` +
+        "transaction, asks no wallet to and sends none (MAINNET_RUN_READ_ONLY; the RPC clients never submit to mainnet). " +
+        `${mainnetSendRouteText()} This is a rule of HardKAS's own routes, not a sandbox: the script runs as you.\n`
+    );
+  }
   writeFileAtomicSync(tempWrapper, wrapperCode);
 
   try {
@@ -285,7 +310,8 @@ ${injectionCode}
         ...process.env,
         HARDKAS_NETWORK: opts.network,
         HARDKAS_ACCOUNTS: opts.accounts,
-        HARDKAS_BALANCE: opts.balance
+        HARDKAS_BALANCE: opts.balance,
+        [MAINNET_RUN_READ_ONLY_ENV]: "1"
       }
     });
 

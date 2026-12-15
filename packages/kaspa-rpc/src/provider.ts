@@ -18,8 +18,20 @@ export interface LoadBalancerOptions {
   strategy: "round-robin" | "failover";
 }
 
+/**
+ * P1 (review of MAINNET-ONE-DOOR-1, 2026-12-06) · a refusal by policy: a mainnet rule (`MAINNET_DIRECT_SUBMIT_REFUSED`,
+ * `MAINNET_BROADCAST_DISABLED`, any `MAINNET_*` code) or the read-only official client. It is raised before the
+ * transport, so it is marked as not sent, but it is no transport failure: another node is never asked instead.
+ */
+function isPolicyRefusal(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && (/^MAINNET_[A-Z0-9_]+$/.test(code) || code === "OFFICIAL_RPC_FACTORY_READ_ONLY");
+}
+
 export class LoadBalancedRpcProvider implements KaspaRpcClient {
   private currentIndex = 0;
+  /** MB-12: index of the most recent node that answered a check/read, pinned so a follow-up submit targets the SAME node even under round-robin. */
+  private lastCheckedIndex: number | undefined;
   private checkHealthInterval?: NodeJS.Timeout;
 
   public readonly capabilities = {
@@ -161,20 +173,33 @@ export class LoadBalancedRpcProvider implements KaspaRpcClient {
   }
 
   /**
-   * RPC-SUBMIT-SAFETY-1: a broadcast goes to the next node ONLY when the previous one certainly never received it (a
-   * typed not-sent refusal: no connection, open circuit, refused before the transport). Any other failure — a rejection,
-   * an unknown outcome — is final: another node is never asked to take a transaction the first one may hold.
+   * MB-12: returns the currently pinned healthy client (the last one that successfully answered a read/check, else `currentIndex`),
+   * and executes `fn` pinned to that single client so check + submit stay on one node.
+   */
+  async withPinnedClient<T>(fn: (client: KaspaRpcClient) => Promise<T>): Promise<T> {
+    const pinnedIdx = this.lastCheckedIndex ?? this.currentIndex;
+    const client = this.clients[pinnedIdx]!;
+    return fn(client);
+  }
+
+  /**
+   * RPC-SUBMIT-SAFETY-1 / MB-12: broadcast uses the pinned/last-checked node first (never stepping away from the node
+   * that passed readiness/identity checks, even under round-robin) and fails over ONLY when the transport refuses BEFORE
+   * sending (`isRpcRequestNotSentError`: no connection, open circuit, refused before transport). Any other failure —
+   * a rejection, an unknown outcome — is final: another node is never asked to take a transaction the first one may hold.
+   * P1: so is a refusal by policy (a mainnet rule, the read-only official client), with its own code.
    */
   private async broadcastWithoutFailover<T>(fn: (client: KaspaRpcClient) => Promise<T>): Promise<T> {
+    const startIdx = this.lastCheckedIndex ?? this.currentIndex;
     let lastError: unknown;
     for (let i = 0; i < this.clients.length; i++) {
-      const index = (this.currentIndex + i) % this.clients.length;
+      const index = (startIdx + i) % this.clients.length;
       try {
         const result = await fn(this.clients[index]!);
-        this.currentIndex = this.options.strategy === "round-robin" ? (index + 1) % this.clients.length : index;
+        this.lastCheckedIndex = index;
         return result;
       } catch (error: unknown) {
-        if (!isRpcRequestNotSentError(error)) throw error;
+        if (isPolicyRefusal(error) || !isRpcRequestNotSentError(error)) throw error;
         lastError = error;
       }
     }
@@ -192,7 +217,8 @@ export class LoadBalancedRpcProvider implements KaspaRpcClient {
       try {
         const result = await fn(client);
 
-        // If successful and strategy is round-robin, move to next for next call
+        this.lastCheckedIndex = index;
+        // If successful and strategy is round-robin, move to next for next read call
         if (this.options.strategy === "round-robin") {
           this.currentIndex = (index + 1) % this.clients.length;
         } else {

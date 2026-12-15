@@ -1,11 +1,16 @@
 import {
   systemRuntimeContext,
+  canonicalSompiOf,
   deterministicCompare,
   getCoinbaseMaturity,
   HardkasError,
+  MAINNET_WALLET_SIGNING_ENABLED,
+  assertMainnetFeatureDisabled,
   assertMainnetTransactionsDisabled,
+  assertNoHardkasKeyOnMainnet,
   assertUnplannedSendNotOnMainnet,
   declaredNetworkIdOf,
+  isMainnetNetworkId,
   networkTypeOf,
   isSimnetNetworkId,
   stripBom,
@@ -17,16 +22,33 @@ import { pollCondition, WaitError } from "./waiters.js";
 import { Hardkas } from "./index.js";
 import {
   assertBroadcastNodeIdentity,
+  canonicalNetworkId,
   isNodeNetworkIdentityError,
   isRpcRequestNotSentError,
   markRequestNotSent,
   officialTxIdOf,
   rpcEndpointOf,
   RpcSubmitOutcomeUnknownError,
-  sameRpcEndpoint
+  sameRpcEndpoint,
+  toPlainOfficialTransaction
 } from "@hardkas/kaspa-rpc";
 import { networkEndpointRequiredError } from "@hardkas/config";
 import { assertSdkMayConnect } from "./mainnet-lockdown.js";
+// MAINNET-ONE-DOOR-1: the SDK's one route to mainnet (internal modules, not exported from the package)
+import { askMainnetSendAtConsole, payloadDigestOf, type MainnetSendApproval } from "./mainnet-door/question.js";
+import { doorEndpointOf, submitThroughMainnetDoor } from "./mainnet-door/submit.js";
+import {
+  asMainnetRefusal,
+  assertMainnetConsoleReachable,
+  assertMainnetSendOptions,
+  frozen,
+  frozenSignedArtifactCopy,
+  mainnetRouteWords,
+  reviewOutputsOf,
+  type MainnetPlanRoute
+} from "./mainnet-door/send-checks.js";
+import { planInputsForKeyCheck, refuseHardkasKeysOnMainnet } from "./mainnet-door/keys.js";
+import { exportPlanToPskbBundle } from "./pskt/pskb.js";
 
 /**
  * EXPECTED-TXID-1: the TXID a real send is made under — the signed artifact's, provided it is the id the official
@@ -163,19 +185,6 @@ function endpointAuthority(rpc: unknown, explicit: string | undefined, operation
   return own;
 }
 
-/** A whole number of sompi written the one way every reader of a plan reads alike: decimal digits, no sign, no leading zero. */
-const CANONICAL_SOMPI = /^(?:0|[1-9][0-9]{0,19})$/;
-const U64_MAX = (1n << 64n) - 1n;
-
-/** The amount when it is canonical and within u64; undefined for any other spelling (hex, binary, octal, spaces, sign, fraction, exponent, empty). */
-function canonicalSompiOf(value: unknown): bigint | undefined {
-  if (typeof value !== "string" && typeof value !== "bigint" && typeof value !== "number") return undefined;
-  const text = String(value);
-  if (!CANONICAL_SOMPI.test(text)) return undefined;
-  const amount = BigInt(text);
-  return amount <= U64_MAX ? amount : undefined;
-}
-
 /**
  * FORENSIC 2026-11-27 · TX-02 / SEC-01: every amount a plan signs is canonical, or nothing is signed. A field that a v0
  * plan must carry (the header's, each input's and output's) and any other amount present (the fee, the change, a v1
@@ -240,7 +249,16 @@ async function addressScriptKey(address: string): Promise<string | undefined> {
  * the signatures commit to: an input edited in the plan does not verify on a node). The simulator has no scripts; there
  * the plan's `from` is the payer, because it authorizes a plan only by the account that owns it.
  */
-export async function refusePlanForeignChange(plan: any, signerAddress: string | undefined, expected: string | undefined): Promise<void> {
+export async function refusePlanForeignChange(
+  plan: any,
+  signerAddress: string | undefined,
+  expected: string | undefined,
+  /**
+   * FINDINGS-CHECK 2026-12-02 (P0): whether the SIGNING INSTANCE is the simulator (`sdk.execution.mode`), never the
+   * plan's own `mode`: a plan is data anyone can edit, and "simulator" there skipped the node-network rule below.
+   */
+  simulated = false
+): Promise<void> {
   const schema = plan?.schema;
   if (schema !== HardkasSchemas.TxPlan && schema !== HardkasSchemas.TxPlanV1) return;
   const change = plan.change;
@@ -251,8 +269,8 @@ export async function refusePlanForeignChange(plan: any, signerAddress: string |
   // The simulator authorizes a plan only by the account that owns its `from` (IC-6′.2, SIGNER_MISMATCH otherwise), so
   // there its from IS the payer (a multisig's first signer may be another of its signers). A node network binds no
   // signer to `from`: there it names nothing.
-  if (address !== "" && plan.mode === "simulator" && address === plan.from?.address) return;
-  if (address !== "" && plan.mode !== "simulator") {
+  if (address !== "" && simulated && address === plan.from?.address) return;
+  if (address !== "" && !simulated) {
     // EVERY input: a plan that also spends an input of someone else's (signed by them afterwards) must not pay them the change
     const inputs: any[] = Array.isArray(plan.inputs) ? plan.inputs : [];
     const own = inputs.length > 0 ? await addressScriptKey(address) : undefined;
@@ -274,10 +292,23 @@ export async function refusePlanForeignChange(plan: any, signerAddress: string |
  * the checks above cannot see: an output ADDED to a re-sealed plan (its header still names the first payment, its change
  * still goes back to the payer).
  */
-export function refuseForeignPlan(plan: any, allowForeignPlan: boolean | undefined): void {
+export function refuseForeignPlan(
+  plan: any,
+  allowForeignPlan: boolean | undefined,
+  /** FINDINGS-CHECK 2026-12-02 (P0): the signing instance's mode (`sdk.execution.mode === "simulator"`), never the plan's. */
+  simulated = false,
+  /**
+   * MAINNET-ONE-DOOR-1 (decision 5): the plan or the signing instance is on mainnet. There a plan this user did not make
+   * here is refused whatever `allowForeignPlan` says (MAINNET_FOREIGN_PLAN_REFUSED).
+   */
+  mainnet = false
+): void {
   const schema = plan?.schema;
   if (schema !== HardkasSchemas.TxPlan && schema !== HardkasSchemas.TxPlanV1) return;
-  if (plan.mode === "simulator" || allowForeignPlan === true || isAuthoredPlan(plan)) return;
+  if (simulated) return;
+  // R1-4: on mainnet only a record HardKAS's own planner wrote counts (not one a caller wrote with recordAuthoredPlan)
+  if (mainnet ? isPlannerAuthoredPlan(plan) : isAuthoredPlan(plan)) return;
+  if (allowForeignPlan === true && !mainnet) return;
   const outputs: any[] = Array.isArray(plan.outputs) ? plan.outputs : [];
   const inputs: any[] = Array.isArray(plan.inputs) ? plan.inputs : [];
   const sompi = (v: unknown): bigint => canonicalSompiOf(v) ?? 0n;
@@ -285,6 +316,17 @@ export function refuseForeignPlan(plan: any, allowForeignPlan: boolean | undefin
   const changeSompi: bigint = plan.change ? sompi(plan.change.amountSompi) : 0n;
   const fee = total(inputs) - total(outputs) - changeSompi;
   const pays = outputs.map((o, i) => `${i + 1}. ${String(o?.address)} ${String(o?.amountSompi)} sompi`).join("; ") || "no payment output";
+  if (mainnet) {
+    throw new HardkasError(
+      "MAINNET_FOREIGN_PLAN_REFUSED",
+      `Refusing to sign on mainnet: this plan was not planned by this user on this computer (no authorship record of its contentHash ` +
+        `${String(plan.contentHash ?? "(none)")}, or an expired one): it was planned on another machine or by someone else, or changed and ` +
+        `sealed again after it was planned. It pays ${pays}${changeSompi > 0n ? `; change ${String(plan.change.address)} ${changeSompi} sompi` : ""}; ` +
+        `fee ${fee} sompi. On mainnet such a plan is refused, whatever allowForeignPlan (CLI: --foreign-plan) says; plan the payment again ` +
+        `here. Nothing was signed.`,
+      { metadata: { planContentHash: plan.contentHash ?? null, outputs: outputs.length } }
+    );
+  }
   throw new HardkasError(
     "TX_PLAN_NOT_AUTHORED",
     `Refusing to sign: this plan was not made by this user here (no record of its contentHash ${String(plan.contentHash ?? "(none)")}): ` +
@@ -331,6 +373,62 @@ export function refusePlanHeaderMismatch(plan: any): void {
   );
 }
 
+/**
+ * MAINNET-ONE-DOOR-1 (decisions 2, 5; R-14) · one function for the two routes that put a mainnet plan in front of a
+ * person: before a wallet is handed it (`tx.checkMainnetWalletPlan`: `hardkas pskt export`, `pskt sign
+ * --external-signed`) and before its transaction is sent (`tx.send`). The plan is one read from the store with a verified
+ * FULL identity. Its network is this instance's and declares mainnet; its header matches its outputs, with canonical
+ * amounts; its change goes back to the address its inputs are spent from; and, last (so every check above keeps its
+ * code), this user planned it on this computer. A plan made elsewhere, or changed and sealed again after it was planned,
+ * is refused on mainnet (MAINNET_FOREIGN_PLAN_REFUSED), and no option lifts it there.
+ */
+async function assertMainnetPlanChecks(
+  plan: any,
+  args: { readonly config: any; readonly activeNetwork: string; readonly route: MainnetPlanRoute }
+): Promise<void> {
+  const words = mainnetRouteWords(args.route);
+  const subject = args.route === "send" ? "the transaction's plan" : "the plan";
+  const planNetwork = typeof plan?.networkId === "string" ? plan.networkId : "";
+  if (planNetwork !== args.activeNetwork || !isMainnetNetworkId(declaredNetworkIdOf(args.config, planNetwork) ?? planNetwork)) {
+    throw new HardkasError(
+      args.route === "send" ? "SEND_NETWORK_MISMATCH" : "PSKT_NETWORK_MISMATCH",
+      `${words.refusing}: ${subject} is for network ${JSON.stringify(plan?.networkId)}, this instance runs on ${args.activeNetwork}. ${words.nothing}`
+    );
+  }
+  // R1-4: every address a mainnet plan names is a mainnet address (a network the workspace calls by another name, with
+  // addresses of a test network, is not a mainnet plan the review can name by its addresses)
+  const named: unknown[] = [
+    plan?.from?.address,
+    plan?.to?.address,
+    plan?.change?.address,
+    ...(Array.isArray(plan?.outputs) ? plan.outputs.map((o: any) => o?.address) : []),
+    ...(Array.isArray(plan?.inputs) ? plan.inputs.map((i: any) => i?.address) : [])
+  ];
+  const notMainnet = named.find((a) => a !== undefined && a !== null && !(typeof a === "string" && /^kaspa:[0-9a-z]+$/.test(a)));
+  if (notMainnet !== undefined) {
+    throw new HardkasError(
+      args.route === "send" ? "SEND_NETWORK_MISMATCH" : "PSKT_NETWORK_MISMATCH",
+      `${words.refusing}: ${subject} names ${JSON.stringify(notMainnet)}, which is not a mainnet address; every address a mainnet plan names is one. ${words.nothing}`
+    );
+  }
+  try {
+    refusePlanHeaderMismatch(plan);
+    await refusePlanForeignChange(plan, undefined, undefined, false);
+  } catch (e) {
+    throw asMainnetRefusal(e, args.route);
+  }
+  // R1-4: a record HardKAS's own planner wrote here (a caller's recordAuthoredPlan record does not count on mainnet)
+  if (!isPlannerAuthoredPlan(plan)) {
+    throw new HardkasError(
+      "MAINNET_FOREIGN_PLAN_REFUSED",
+      `${words.refusing}: ${subject} ${String(plan.contentHash)} was not planned by this user on this computer (no ` +
+        "authorship record of its contentHash, or an expired one): it was made elsewhere, or changed and sealed again after it was planned. On " +
+        `mainnet such a plan is refused; plan the payment again here. ${words.nothing}`,
+      { metadata: { planContentHash: plan.contentHash ?? null } }
+    );
+  }
+}
+
 /** Options of `tx.send` given as an object (the string form is the endpoint alone). */
 export interface SendTxOptions {
   /** The endpoint to send to: it must be this instance's client's (ENDPOINT-AUTHORITY-1). */
@@ -356,6 +454,8 @@ export interface SendTxOptions {
    * not pending in its mempool) and each input's Schnorr signature (SIGHASH_ALL) is verified for the transaction sent
    * against the node's UTXO entry. Anything it cannot verify refuses the send; nothing is sent or recorded then. The
    * submission records the check (`preflight`). One node's view, not a consensus validation. Default false: unchanged.
+   * MAINNET-ONE-DOOR-1 (decision 4): always run on mainnet, before the question and again after it; `false` is refused
+   * there (MAINNET_PREFLIGHT_REQUIRED), and a node that cannot answer it refuses the send (fail closed).
    */
   preflight?: boolean;
   /**
@@ -365,17 +465,40 @@ export interface SendTxOptions {
    * cannot compare the signed transaction with any plan (no SIGNED_PLAN_MISMATCH) nor derive its fee, so no fee limit
    * can be checked: you take both on yourself; the submission records `fee: insufficient-evidence`. It never covers a
    * parent that is named but is not a plan (SEND_PARENT_NOT_PLAN), a v1 transaction (V1_SEND_PLAN_UNRESOLVED), or the
-   * preflight (which needs the plan). Never on mainnet (MAINNET_UNPLANNED_SEND_REFUSED, a permanent rule that lifting the
-   * mainnet lockdown does not lift). Default false.
+   * preflight (which needs the plan). Never on mainnet (MAINNET_UNPLANNED_SEND_REFUSED, a permanent rule that no mainnet
+   * switch lifts). Default false.
    */
   allowUnplannedSignedTransaction?: boolean;
   /**
    * RC1 · D3 · explicit, documented escape for a controlled local network only: send to a node that does not say it is
    * synced. By default a real send asks the node (getServerInfo) before anything else and refuses one that does not
    * say `isSynced: true` (NODE_NOT_SYNCED; nothing is sent or recorded), as the CLI does. Allowed on simnet and devnet
-   * only (SEND_UNSYNCED_NODE_NOT_ALLOWED elsewhere); never implied by another option; mainnet stays disabled. Default false.
+   * only (SEND_UNSYNCED_NODE_NOT_ALLOWED elsewhere); never implied by another option; it never applies to mainnet.
+   * Default false.
    */
   allowUnsyncedNode?: boolean;
+  /**
+   * MAINNET-ONE-DOOR-1 (decisions 1, 4, 6) · a mainnet send is made only with `confirm: "terminal"`: after every check
+   * (the plan from the store, authored by this user on this computer; the preflight, which cannot be turned off) `send`
+   * shows the transaction at this computer's console device — every output with its amount and destination, the change,
+   * the inputs and fee as the node lists them, the network and the node — and sends it only when the person types the
+   * code shown, then checks the node once more and sends through its own connection. Without it a mainnet send is
+   * refused (MAINNET_CONFIRMATION_REQUIRED): `send` never asks by itself, so code written for a testnet does not pay on
+   * mainnet because a person happens to be at the console. Only "terminal" is accepted; it is not read off mainnet.
+   * The console proves that someone with access to it typed the code, not that a person did, and it is no boundary
+   * against code running in this process (docs/concepts/security-model.md).
+   */
+  confirm?: "terminal";
+  /**
+   * @deprecated MAINNET-ONE-DOOR-1: removed. A mainnet send asks at the console itself (`confirm: "terminal"`); passing
+   * this is refused (SEND_OPTION_INVALID) on every network.
+   */
+  mainnetConfirmation?: never;
+  /**
+   * MB-13 · Opt out of throwing `TX_SUBMISSION_REJECTED` / `TX_SUBMISSION_OUTCOME_UNKNOWN` when a broadcast returns
+   * `accepted: false` (or fails without an answer). Defaults to `false` (throws after recording the submission).
+   */
+  resolveOnFailure?: boolean;
 }
 
 let amountNumberWarned = false;
@@ -523,6 +646,15 @@ import {
 } from "@hardkas/artifacts";
 import { observeTxOnce, rpcObserverFor } from "./tx-observer.js";
 import { preflightPaymentSend } from "./payment-preflight.js";
+import {
+  assertNoUnresolvedPaymentConflict,
+  clearBroadcastAttempt,
+  clearSettledBroadcastAttempts,
+  noteBroadcastAttempt,
+  paymentOfPlanAndSigned,
+  type BroadcastAttemptNote,
+  type PaymentIdentity
+} from "./payment-guard.js";
 import { assertAllowUnsyncedOption, checkSendNodeSynced } from "./send-node-sync.js";
 import { checkWhatTheNodeHolds, nodeHoldsSentence, sendOutputsOf, SEND_NODE_CHECK_HOLDS, type SendNodeCheck, type SendOutput } from "./send-node-check.js";
 import {
@@ -578,7 +710,8 @@ import {
   type UtxoProvider
 } from "@hardkas/tx-builder";
 import { HardkasSchemas } from "@hardkas/artifacts";
-import { isAuthoredPlan, recordAuthoredPlan } from "./plan-authorship.js";
+import { isAuthoredPlan, isPlannerAuthoredPlan, plannerRecordedAt, recordPlanAuthoredHere } from "./plan-authorship.js";
+import { sentTransactionMismatch } from "./sent-reading.js";
 
 /**
  * CLTV · where a lock time is still not supported, refused before anything is read (LOCK_TIME_NOT_SUPPORTED): the
@@ -687,17 +820,30 @@ export interface LegacySignTxOptions {
   allowForeignPlan?: boolean;
 }
 
+/** Every key of SignTxOptions: an object with any of them is the options form of `sign(plan, options)`. */
+const SIGN_TX_OPTION_KEYS: ReadonlyArray<keyof SignTxOptions> = [
+  "account",
+  "authorizers",
+  "append",
+  "threshold",
+  "requiredSigners",
+  "plan",
+  "keystorePassword",
+  "expectedChangeAddress",
+  "allowForeignPlan"
+];
+
+/**
+ * FINDINGS-CHECK 2026-12-02 (P0): `{ threshold }`, `{ append, plan }` (no account) and `{}` were not recognised as
+ * options, so the object itself was taken as the signing account. The options form is any plain object that is not a
+ * direct authorizer (an `authorize` function) and either has no key at all or has an option key; an account object
+ * (name, address, …) carries none of them.
+ */
 function isSignTxOptions(value: unknown): value is SignTxOptions {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    ("authorizers" in value ||
-      "account" in value ||
-      "requiredSigners" in value ||
-      "keystorePassword" in value ||
-      "expectedChangeAddress" in value ||
-      "allowForeignPlan" in value)
-  );
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  if (typeof (value as { authorize?: unknown }).authorize === "function") return false;
+  const keys = Object.keys(value);
+  return keys.length === 0 || SIGN_TX_OPTION_KEYS.some((k) => k in value);
 }
 
 /**
@@ -768,6 +914,91 @@ function verifiedCursor(history: readonly any[]): string | undefined {
 }
 
 /**
+ * TX-SEND-STAGE-1 · where a failed `send()` stood when it failed. An error's code alone does not say that nothing was
+ * sent: an error with ANY code can leave `send()` after its submit call started (a plugin's hook on the record's write,
+ * the event ledger, the lock's release). So `send()` marks every error that leaves it once its submit call started:
+ *  - `"node-rejected"`: the error is the node's own refusal of this transaction, as `send()` threw it
+ *    (TX_SUBMISSION_REJECTED, recorded): the node answered that it does not take it;
+ *  - `"may-have-reached-node"`: any other error once the submit call started: the node may hold the transaction, whatever
+ *    the error's code says.
+ * An error without the mark left `send()` before its submit call started (`"before-submit"`): only such an error's code
+ * can say that nothing was sent.
+ *
+ * The mark is an own, non-writable, non-configurable property under a registered symbol, so another copy of this module
+ * reads it too, and nothing can change or remove it once it is there (a proxy cannot report it otherwise either). An
+ * error that cannot take it (a primitive, a frozen object, one that already carries another value) leaves `send()`
+ * wrapped in TX_SUBMISSION_OUTCOME_UNKNOWN, which carries it; its `cause` is the original. What runs in the same process
+ * (a plugin, the caller's own code) can still send a transaction by itself or forge an error: the mark is not a boundary
+ * against such code.
+ */
+export type TxSendFailureStage = "before-submit" | "node-rejected" | "may-have-reached-node";
+/** TX-SEND-STAGE-1 · the key of the mark (Symbol.for, so every copy of the SDK and any reader agree on it). */
+export const TX_SEND_STAGE_KEY: symbol = Symbol.for("@hardkas/sdk:tx-send-stage");
+
+/**
+ * TX-SEND-STAGE-1 · the stage an error thrown by `send()` carries. Without the mark: `"before-submit"`. A mark that cannot
+ * be read, or that holds anything but `"node-rejected"` or `"may-have-reached-node"`: `"may-have-reached-node"`.
+ */
+export function txSendFailureStage(error: unknown): TxSendFailureStage {
+  if ((typeof error !== "object" || error === null) && typeof error !== "function") return "before-submit";
+  let mark: PropertyDescriptor | undefined;
+  try {
+    mark = Object.getOwnPropertyDescriptor(error, TX_SEND_STAGE_KEY);
+  } catch {
+    return "may-have-reached-node";
+  }
+  if (mark === undefined) return "before-submit";
+  return "value" in mark && mark.value === "node-rejected" ? "node-rejected" : "may-have-reached-node";
+}
+
+/** TX-SEND-STAGE-1 · how far one send() got: whether its submit call started, and the node's refusal broadcastOnce threw. */
+type TxSendFlight = { submitStarted: boolean; nodeRejection: unknown };
+
+/** TX-SEND-STAGE-1 · puts the mark on `error` and reads it back; false when the error does not carry exactly this mark. */
+function markSendStage(error: unknown, stage: Exclude<TxSendFailureStage, "before-submit">): boolean {
+  if ((typeof error !== "object" || error === null) && typeof error !== "function") return false;
+  try {
+    Object.defineProperty(error, TX_SEND_STAGE_KEY, { value: stage, writable: false, enumerable: false, configurable: false });
+  } catch {
+    // another value already there, or an object that takes no property: the read below says so
+  }
+  try {
+    const mark = Object.getOwnPropertyDescriptor(error, TX_SEND_STAGE_KEY);
+    return mark !== undefined && "value" in mark && mark.value === stage && mark.writable === false && mark.configurable === false;
+  } catch {
+    return false;
+  }
+}
+
+/** TX-SEND-STAGE-1 · an error's text for the wrapper, whatever the error is (its text cannot be read: said so). */
+function sendFailureText(error: unknown): string {
+  try {
+    return redactUrlCredentialsInText(error instanceof Error ? error.message : String(error));
+  } catch {
+    return "an error whose text could not be read";
+  }
+}
+
+/**
+ * TX-SEND-STAGE-1 · what send() throws for `error`: unchanged before its submit call started; after it, marked
+ * `"node-rejected"` (only the very error broadcastOnce threw for the node's refusal) or `"may-have-reached-node"`, or, when
+ * the error cannot carry that mark, wrapped in TX_SUBMISSION_OUTCOME_UNKNOWN that carries `"may-have-reached-node"`.
+ */
+function stagedSendFailure(error: unknown, flight: TxSendFlight): unknown {
+  if (!flight.submitStarted) return error;
+  const stage = flight.nodeRejection !== undefined && error === flight.nodeRejection ? "node-rejected" : "may-have-reached-node";
+  if (markSendStage(error, stage)) return error;
+  const wrapped = new HardkasError(
+    "TX_SUBMISSION_OUTCOME_UNKNOWN",
+    `The send failed after its submit call started (${sendFailureText(error)}): the node may hold the transaction. ` +
+      "Do not pay again; observe it (hardkas tx wait <txId>).",
+    { cause: error }
+  );
+  markSendStage(wrapped, "may-have-reached-node");
+  return wrapped;
+}
+
+/**
  * TX-SEND-IDEMPOTENT-1: how long a send waits for another send of the same transaction to finish (its broadcast and its
  * record) before giving up, nothing sent.
  */
@@ -812,7 +1043,8 @@ export class HardkasTx {
     const endpoint = endpointAuthority(this.sdk.rpc, options.rpcUrl, "OBSERVE");
     const store = new ProjectArtifactStore(this.sdk.workspace.root);
     const submission = await this.findSubmissionForTxId(txId);
-    // MAINNET TOTAL LOCKDOWN: observing on a mainnet instance, or a transaction recorded on mainnet, is a mainnet read
+    // MAINNET POLICY: observing on a mainnet instance, or a transaction recorded on mainnet, is a mainnet read, refused
+    // here only while MAINNET_CONNECTIONS_ENABLED is off (on in this build)
     assertSdkMayConnect(this.sdk, "sdk.tx.observe", (submission as { networkId?: unknown } | undefined)?.networkId);
     const previous = store.listObservationsByTxId(txId).observations as any[];
     // The same order deriveTxStatus reads a history in: point, then time, then id (two looks at one
@@ -1032,10 +1264,20 @@ export class HardkasTx {
     maxFeeSompi?: bigint | number | string;
     workflowId?: string;
     policy?: string;
+    /**
+     * A reference to a `hardkas.networkProfile.v1` artifact (a contained path or its 64-hex artifactId), recorded as the
+     * plan's `networkProfileRef`. Not a network: a plan is always for this instance's network.
+     */
     networkProfile?: string;
     assumption?: string;
     /** AUD-28: explicit change destination; default = the sender's address. Validated, then forwarded to the planner. */
     changeAddress?: string;
+    /**
+     * MB-02 · Explicitly acknowledge creating a new payment after an earlier payment with the same `(network, from, to,
+     * amount)` ended in an unresolved `unknown` submit outcome. Without `true`, planning the duplicate fails closed
+     * (`PAYMENT_OUTCOME_UNRESOLVED`).
+     */
+    allowNewPaymentAfterUnknown?: boolean;
     /**
      * CLTV · an absolute lock time, typed: `{ daaScore: bigint }` (a DAA score below 500,000,000,000) or
      * `{ timestampMs: bigint }` (milliseconds since the epoch, at or above it); never a bare number (LOCK_TIME_INVALID).
@@ -1060,8 +1302,9 @@ export class HardkasTx {
       const { outputs: _single, ...rest } = options;
       return this.plan({ ...rest, to: recipients[0]!.to, amount: recipients[0]!.amount });
     }
-    // MAINNET TOTAL LOCKDOWN: a plan on mainnet needs mainnet chain state (UTXOs, DAA score, fee estimate) — a mainnet
-    // read: refused before anything is resolved or read (the instance's network and a `networkProfile` alike)
+    // MAINNET POLICY: a plan on mainnet needs mainnet chain state (UTXOs, DAA score, fee estimate) — a mainnet
+    // read: refused before anything is resolved or read (the instance's network and a `networkProfile` alike) while
+    // MAINNET_CONNECTIONS_ENABLED is off; it is on in this build, so a mainnet plan reads the node
     assertSdkMayConnect(this.sdk, "sdk.tx.plan", options.networkProfile);
     // WORKSPACE-AUTHORITY-2 (WA2-I2): the identities and the world of a plan come from the ONE resolved execution target
     // of this instance, and their compatibility is decided before any plan exists — the CLI's rule, shared from
@@ -1092,7 +1335,11 @@ export class HardkasTx {
     }
     // the (first) recipient's address, checked just above
     const toAddress = toAccount.address as string;
-    const activeNetwork = options.networkProfile || (this.sdk.network as string);
+    // FINDINGS-CHECK 2026-12-02 (P0): the plan is for THIS instance's network. `networkProfile` is a reference to a
+    // hardkas.networkProfile.v1 artifact (a contained path or its 64-hex artifactId, recorded below as
+    // networkProfileRef), never a network: it was also taken as the plan's network, so a reference planned for a network
+    // named after it and a network name failed the reference lookup after the plan was built.
+    const activeNetwork = this.sdk.network as string;
     // the world of this plan: the resolved execution target's mode when planning on this instance's network (the
     // authority; a `{ mode: "simulator", network: "simnet" }` target is the simulator whatever the label says), else
     // what the explicit network's declaration implies
@@ -1146,6 +1393,23 @@ export class HardkasTx {
       throw new Error(
         "Kaspa value-transfer outputs require amount > 0.\nFor metadata/notary/DID marker transactions use --amount 1."
       );
+    }
+
+    if (!simulatedWorld) {
+      // MB-02 (review of the mainnet branch, R-2): the observations come from the workspace's own store (the rule reads
+      // it; `sdk.artifacts` has no `store` to hand over, so none were ever read), and the config lets the rule see a
+      // submission recorded under another name of this network
+      assertNoUnresolvedPaymentConflict({
+        workspaceRoot: this.sdk.workspace.root,
+        config: this.sdk.config.config,
+        networkId: activeNetwork,
+        fromAddress: fromAccount.address,
+        recipients: toAccounts.map((acc, i) => ({
+          address: String(acc.address),
+          amountSompi: recipientAmounts ? recipientAmounts[i]! : amountSompi
+        })),
+        allowNewPaymentAfterUnknown: options.allowNewPaymentAfterUnknown
+      });
     }
 
 
@@ -1416,8 +1680,9 @@ export class HardkasTx {
       });
     }
 
-    // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: this user made this plan (tx.sign reads the record)
-    recordAuthoredPlan(basePlan);
+    // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: this user made this plan (tx.sign reads the record). MAINNET-ONE-DOOR-1:
+    // the SDK's own record (the public recordAuthoredPlan refuses mainnet plans)
+    recordPlanAuthoredHere(basePlan);
     return basePlan;
   }
 
@@ -1469,6 +1734,15 @@ export class HardkasTx {
     assertAccountCompatible(resolvedAccount, world);
     const destinationAccount = await this.sdk.accounts.resolve(options.destination, world);
     assertAccountCompatible(destinationAccount, world);
+    // FOLLOWUP-CHECK 2026-12-02 (4c): the destination is the resolved account's address (as tx.plan's), never the
+    // input as given: an account name went to the planner and into the plan's `to.address` unresolved
+    const destinationAddress = destinationAccount?.address;
+    if (typeof destinationAddress !== "string" || destinationAddress === "") {
+      throw new HardkasError(
+        "DESTINATION_ADDRESS_UNRESOLVED",
+        `Destination '${options.destination}' resolves to no address. Nothing was planned.`
+      );
+    }
     const selected = Array.isArray(options.selectedUtxos) ? options.selectedUtxos : [];
     const foreign = selected.filter((u: any) => u?.address !== resolvedAccount.address);
     if (foreign.length > 0) {
@@ -1502,7 +1776,7 @@ export class HardkasTx {
     const result = await planService.planConsolidation({
       fromAddress: resolvedAccount?.address as string,
       selectedUtxos: options.selectedUtxos,
-      toAddress: options.destination,
+      toAddress: destinationAddress,
       networkId: activeNetwork,
       simulated: isSimulated,
       ...(options.feeRate !== undefined ? { feeRate: options.feeRate } : {})
@@ -1534,7 +1808,7 @@ export class HardkasTx {
       },
       to: {
         input: options.destination,
-        address: options.destination
+        address: destinationAddress
       },
       amountSompi: outputAmount,
       plan: builderPlan,
@@ -1554,13 +1828,130 @@ export class HardkasTx {
     // createTxPlanArtifact already sealed the identity in root form (D-Q1.d); nothing
     // was added since, so no second pass is needed or allowed (IC-1′.4). Not memoised:
     // the plan is not on disk yet (IC-5′.8).
-    // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: this user made this plan (tx.sign reads the record)
-    recordAuthoredPlan(basePlan);
+    // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: this user made this plan (tx.sign reads the record); the SDK's own record
+    recordPlanAuthoredHere(basePlan);
     return basePlan;
   }
 
+  /**
+   * MAINNET-ONE-DOOR-1 (R-14) · the plan a wallet is handed on mainnet (`hardkas pskt export`, `hardkas pskt sign
+   * --external-signed`). It is read from this workspace's store by its contentHash, with a current, fully authenticated
+   * identity, and verified strictly. Then, before anything is exported or imported, it is checked as a mainnet send
+   * checks it:
+   *  - a payment of version 0, with no covenant binding or covenant UTXO it declares (MAINNET_V1_SEND_REFUSED,
+   *    COVENANT_UTXO_NOT_PAYMENT_INPUT);
+   *  - the fee limit in force, and freshness;
+   *  - its network (this instance's, declared mainnet), its header against its outputs with canonical amounts, its
+   *    change back to the address its inputs are spent from, and that this user planned it on this computer
+   *    (MAINNET_FOREIGN_PLAN_REFUSED; no option lifts it): the send's own function, assertMainnetPlanChecks;
+   *  - no input spends from a key HardKAS manages (MAINNET_HARDKAS_KEY_REFUSED).
+   * Returns a deep-frozen copy of the stored plan: what was checked is what the caller exports. Reads no key and asks no
+   * node; the send checks it all again, with the node (the preflight). Mainnet only (PSKT_NETWORK_MISMATCH elsewhere).
+   * Nothing is exported, imported or written.
+   */
+  async checkMainnetWalletPlan(contentHash: string): Promise<TxPlanArtifact> {
+    const route: MainnetPlanRoute = "wallet";
+    const words = mainnetRouteWords(route);
+    const config = this.sdk.config.config;
+    const activeNetwork = String(this.sdk.network);
+    if (!isMainnetNetworkId(declaredNetworkIdOf(config, activeNetwork) ?? activeNetwork)) {
+      throw new HardkasError(
+        "PSKT_NETWORK_MISMATCH",
+        `tx.checkMainnetWalletPlan checks a mainnet plan, and this instance runs on ${activeNetwork}. ${words.nothing}`
+      );
+    }
+    const unresolved = (why: string, cause?: unknown) =>
+      new HardkasError("MAINNET_WALLET_PLAN_UNRESOLVED", `${words.refusing}: ${why}. ${words.nothing}`, {
+        ...(cause !== undefined ? { cause } : {}),
+        metadata: { planContentHash: typeof contentHash === "string" ? contentHash : null }
+      });
+    if (typeof contentHash !== "string" || !/^[0-9a-f]{64}$/.test(contentHash)) {
+      throw unresolved(`a plan is named by its contentHash (64 lowercase hex characters), not ${JSON.stringify(contentHash)}`);
+    }
+    let stored: any;
+    try {
+      stored = await this.sdk.artifacts.read({ artifact: contentHash }, { expectedSchema: ARTIFACT_SCHEMAS.TX_PLAN });
+    } catch (e: any) {
+      if (e?.code === "ARTIFACT_NOT_FOUND") {
+        throw unresolved(`the plan ${contentHash} is not in this workspace's store; a mainnet plan is made here, with \`hardkas tx plan\``, e);
+      }
+      if (e?.code === "ARTIFACT_SCHEMA_MISMATCH") throw unresolved(`the artifact ${contentHash} is not a transaction plan (${withoutCode(e)})`, e);
+      throw unresolved(`the plan ${contentHash} could not be read with a verified identity (${withoutCode(e)})`, e);
+    }
+    const { checkArtifactIdentity } = await import("@hardkas/artifacts");
+    const identity = checkArtifactIdentity(stored);
+    if (!identity.ok || identity.authScope !== "FULL" || stored?.contentHash !== contentHash) {
+      throw unresolved(
+        `the plan ${contentHash} does not carry a current, fully authenticated identity (${identity.ok ? `authScope ${identity.authScope}` : "identity check failed"}); migrate or re-plan it`
+      );
+    }
+    try {
+      await this.sdk.artifacts.verify(stored, { throwOnInvalid: true, strict: true, enforceMetadata: false });
+    } catch (e) {
+      throw unresolved(`the plan ${contentHash} does not verify (${withoutCode(e)})`, e);
+    }
+    // what is checked is what is returned: one plain copy, deep-frozen
+    const plan: any = frozen(structuredClone(stored));
 
+    const outputs: any[] = Array.isArray(plan.outputs) ? plan.outputs : [];
+    if (plan.schema === HardkasSchemas.TxPlanV1 || plan.txVersion === 1 || hasV1EngineFields(plan) || outputs.some((o) => o?.covenant !== undefined && o?.covenant !== null)) {
+      throw new HardkasError(
+        "MAINNET_V1_SEND_REFUSED",
+        `${words.refusing}: HardKAS hands a wallet only payments on mainnet (version 0, no covenant binding); this is a v1 or covenant plan, ` +
+          `whose effect its outputs' amounts and destinations do not show. ${words.nothing}`
+      );
+    }
+    const inputs: any[] = [...(Array.isArray(plan.inputs) ? plan.inputs : []), ...(Array.isArray(plan.selectedUtxos) ? plan.selectedUtxos : [])];
+    const covenantInputs = inputs.filter((i) => covenantIdOf(i) !== undefined);
+    if (covenantInputs.length > 0) {
+      throw new HardkasError(
+        "COVENANT_UTXO_NOT_PAYMENT_INPUT",
+        `${words.refusing}: the plan spends ${covenantInputs.length} covenant UTXO(s). A payment never spends a covenant's UTXO. ${words.nothing}`
+      );
+    }
 
+    // the fee limit in force, measured on what the plan really pays (the sign rule), and freshness (the sign rule)
+    try {
+      const limit = feeLimitInForce({ planMaxFeeSompi: plan.maxFeeSompi, config, network: activeNetwork });
+      const paid = planPaysFeeSompi(plan);
+      const declared = /^\d+$/.test(String(plan.estimatedFeeSompi)) ? BigInt(plan.estimatedFeeSompi) : undefined;
+      if (paid === undefined && declared === undefined) {
+        throw new HardkasError(
+          "FEE_LIMIT_UNVERIFIABLE",
+          `Refusing to sign: a fee limit of ${limit.maxFeeSompi} sompi is in force (${limit.source}) and this plan's fee cannot be computed from its amounts. Nothing was signed.`
+        );
+      }
+      assertFeeWithinLimitInForce(paid !== undefined && declared !== undefined ? (paid > declared ? paid : declared) : (paid ?? declared)!, limit, "sign", activeNetwork);
+      await refuseStaleForExecution(this.sdk, plan, "sign");
+    } catch (e) {
+      throw asMainnetRefusal(e, route);
+    }
+
+    // network, header, change, and (last of them) authorship: the send's own function
+    await assertMainnetPlanChecks(plan, { config, activeNetwork, route });
+
+    // keys by key, on the scripts the PSKT names for the inputs (what the wallet signs for)
+    let bundleInputs: any[];
+    try {
+      bundleInputs = exportPlanToPskbBundle(plan)[0]?.inputs ?? [];
+    } catch (e) {
+      throw new HardkasError(
+        "MAINNET_REVIEW_UNREADABLE",
+        `${words.refusing}: the plan cannot be turned into the PSKT a wallet signs (${e instanceof Error ? e.message : String(e)}). ${words.nothing}`
+      );
+    }
+    refuseHardkasKeysOnMainnet({
+      workspaceRoot: this.sdk.workspace.root,
+      hardkasDir: this.sdk.workspace.hardkasDir,
+      config,
+      inputs: bundleInputs.map((i: any) => ({
+        scriptPublicKey: i?.utxoEntry?.scriptPublicKey,
+        outpoint: `${String(i?.previousOutpoint?.transactionId)}:${String(i?.previousOutpoint?.index)}`
+      })),
+      action: "pskt"
+    });
+    return plan as TxPlanArtifact;
+  }
 
   /**
    * Signs a transaction plan.
@@ -1605,15 +1996,61 @@ export class HardkasTx {
       throw e;
     }
 
-    // SDK-MAINNET-BROADCAST-GUARD-1: no signature on mainnet — decided from every network identity involved (the
-    // artifact's own and its execution's, and this instance's), before any signer is asked, external ones included,
-    // and before anything is written. allowPublic does not lift it.
-    assertMainnetTransactionsDisabled(
-      "sign",
-      // MAINNET-PERIMETER-1 (B2): also the network this instance's config entry DECLARES, whatever its name
-      [(plan as any).networkId, (plan as any).execution?.network, this.sdk.network, declaredNetworkIdOf(this.sdk.config.config, this.sdk.network)],
-      "tx.sign"
+    // SDK-MAINNET-BROADCAST-GUARD-1 + MA-04: External wallets are allowed in Phase 2, while HardKAS own-key local
+    // accounts/keystores remain permanently forbidden on mainnet (`assertNoHardkasKeyOnMainnet`). Decided BEFORE resolving
+    // accounts, decrypting keystores, or touching any artifact.
+    const signNetworks = [
+      (plan as any).networkId,
+      (plan as any).execution?.network,
+      this.sdk.network,
+      declaredNetworkIdOf(this.sdk.config.config, this.sdk.network)
+    ];
+    const hasDirectAuthorizer = Boolean(
+      accountOrOptions && typeof accountOrOptions === "object" && typeof accountOrOptions.authorize === "function"
     );
+    const hasAuthorizersInput = Boolean(
+      isSignTxOptions(accountOrOptions)
+        ? accountOrOptions.authorizers && Object.keys(accountOrOptions.authorizers).length > 0
+        : legacyOptions?.authorizers && Object.keys(legacyOptions.authorizers).length > 0
+    );
+    const explicitLocalAccountArg =
+      typeof accountOrOptions === "string" ||
+      (isSignTxOptions(accountOrOptions) && accountOrOptions.account !== undefined && !hasAuthorizersInput) ||
+      (!isSignTxOptions(accountOrOptions) && Boolean(accountOrOptions && typeof accountOrOptions === "object" && "address" in accountOrOptions && !hasDirectAuthorizer && !hasAuthorizersInput));
+    const usesExternalSigningMechanism =
+      hasDirectAuthorizer || hasAuthorizersInput || (Boolean(this.sdk.signer) && !explicitLocalAccountArg);
+    if (!usesExternalSigningMechanism && this.sdk.execution.mode !== "simulator") {
+      assertNoHardkasKeyOnMainnet(signNetworks, "tx.sign");
+    }
+    assertMainnetTransactionsDisabled("sign", signNetworks, "tx.sign");
+
+    // FINDINGS-CHECK 2026-12-02 (P0): a plan's `mode` is data anyone can edit (its contentHash is unkeyed, so an edited
+    // plan re-seals cleanly), and "simulator" there skipped the change, authorship and covenant checks below, also
+    // before an external signer that signs for real. Whether this is the simulator is this instance's to say
+    // (`sdk.execution.mode`): a plan that calls itself the simulator's on an instance of a node network is refused first.
+    const simulated = this.sdk.execution.mode === "simulator";
+    if ((plan as any).mode === "simulator" && !simulated) {
+      throw new HardkasError(
+        "TX_PLAN_MODE_MISMATCH",
+        `Refusing to sign: this artifact says it is the simulator's, but this instance runs ${String(this.sdk.network)} ` +
+          `(${String(this.sdk.execution.mode)}). A plan's mode is data anyone can edit: plan it again on this network, or ` +
+          `open the SDK on the simulator to sign a simulator plan. Nothing was signed.`,
+        { metadata: { artifactMode: "simulator", instanceMode: String(this.sdk.execution.mode), network: String(this.sdk.network) } }
+      );
+    }
+
+    // Crossed network identity (e.g., a mainnet plan on a testnet-10 instance) fails BEFORE contacting any node.
+    const planNet = (plan as any).networkId;
+    if (!simulated && typeof planNet === "string" && planNet.trim() !== "") {
+      const resolvedInstanceNet = declaredNetworkIdOf(this.sdk.config.config, this.sdk.network) ?? String(this.sdk.network);
+      const resolvedPlanNet = declaredNetworkIdOf(this.sdk.config.config, planNet) ?? planNet;
+      if (isMainnetNetworkId(resolvedPlanNet) !== isMainnetNetworkId(resolvedInstanceNet)) {
+        throw new HardkasError(
+          "ARTIFACT_TARGET_MISMATCH",
+          `Refusing to sign: plan is for network ${planNet}, but this instance runs ${String(this.sdk.network)}. Nothing was signed.`
+        );
+      }
+    }
 
     // RC1-R2: a tampered plan (its content no longer hashes to the contentHash it carries) is refused first, typed
     // ARTIFACT_HASH_MISMATCH: the fee and covenant checks below would otherwise judge the edited body and answer with
@@ -1670,6 +2107,7 @@ export class HardkasTx {
       (plan as any).schema === HardkasSchemas.SignedTxV1 ||
       (plan as any).txVersion === 1
     ) {
+      assertMainnetFeatureDisabled("sign", signNetworks, "tx.sign v1");
       // SURFACE-TRUTH-1B: decided by what would sign the plan, never by a provider name. The former check counted an unset
       // `wasm.provider` as "npm" and refused every provider but "local" with "Upgrade to WASM v2.x", while the default
       // (managed, the pinned kaspa-wasm) signs v1 and the capability probe said so.
@@ -1799,10 +2237,31 @@ export class HardkasTx {
       const own = (resolvedAccount as any)?.address;
       const signerAddress =
         typeof own === "string" && own !== "" && (actualOptions.account !== undefined || !this.sdk.signer) ? own : undefined;
-      await refusePlanForeignChange(plan, signerAddress, actualOptions.expectedChangeAddress);
+      await refusePlanForeignChange(plan, signerAddress, actualOptions.expectedChangeAddress, simulated);
     }
-    // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: last, so every check above keeps its own code
-    refuseForeignPlan(plan, actualOptions.allowForeignPlan);
+    // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: last, so every check above keeps its own code. MAINNET-ONE-DOOR-1 (decision
+    // 5): on mainnet (the plan's network or this instance's) allowForeignPlan does not lift it
+    const signsOnMainnet = signNetworks.some((n) => typeof n === "string" && isMainnetNetworkId(declaredNetworkIdOf(this.sdk.config.config, n) ?? n));
+    refuseForeignPlan(plan, actualOptions.allowForeignPlan, simulated, signsOnMainnet);
+    // MA-09: Even with `allowForeignPlan: true`, non-simulator plans without `contentHash` cannot bypass verification/staleness.
+    if (!simulated && (typeof (plan as any).contentHash !== "string" || (plan as any).contentHash.trim() === "")) {
+      throw new HardkasError(
+        "ARTIFACT_HASH_MISSING",
+        "Refusing to sign: artifact is missing required `contentHash` identity. Re-plan with `tx.plan`. Nothing was signed."
+      );
+    }
+    // MAINNET-ONE-DOOR-1 (F5, K1): on mainnet no input spends from a key HardKAS manages, whatever signs (a caller's
+    // authorizer, an external signer; HardKAS's own accounts were refused above). Compared by key with the inputs the
+    // plan states, before any signer is asked; the send checks again, on the inputs as the node lists them.
+    if (signsOnMainnet && !simulated) {
+      refuseHardkasKeysOnMainnet({
+        workspaceRoot: this.sdk.workspace.root,
+        hardkasDir: this.sdk.workspace.hardkasDir,
+        config: this.sdk.config.config,
+        inputs: planInputsForKeyCheck(plan),
+        action: "sign"
+      });
+    }
 
     if (this.sdk.signer && plan.schema === HardkasSchemas.TxPlan) {
       const produced = await this.sdk.signer.signTransaction(
@@ -2058,7 +2517,7 @@ export class HardkasTx {
           account: resolvedAccount as HardkasAccount,
           ...(actualAuthorizers ? { authorizers: actualAuthorizers } : {}),
           config: this.sdk.config.config,
-          allowMainnet: false,
+          allowMainnet: Boolean(MAINNET_WALLET_SIGNING_ENABLED && !resolvedAccount && actualAuthorizers),
           ...(actualOptions.keystorePassword !== undefined ? { keystorePassword: actualOptions.keystorePassword } : {})
         });
       }
@@ -2135,7 +2594,9 @@ export class HardkasTx {
           `(hardkas silver covenant). Nothing was signed.`
       );
     }
-    if (plan.mode === "simulator") return;
+    // FINDINGS-CHECK 2026-12-02 (P0): skipped only when this instance IS the simulator and the plan says so too; a plan's
+    // own `mode` alone is data anyone can edit
+    if (plan.mode === "simulator" && this.sdk.execution.mode === "simulator") return;
     // Only the plan's own node can say what its inputs are: an instance of another network (or the simulator) is never
     // asked in its place.
     if (String(plan.networkId) !== String(this.sdk.network) || this.sdk.execution.mode === "simulator") {
@@ -2561,6 +3022,25 @@ export class HardkasTx {
   }> {
     const activeNetwork = this.sdk.network as string;
     const sendOptions: SendTxOptions = typeof urlOrOptions === "object" && urlOrOptions !== null ? urlOrOptions : {};
+    // MAINNET-ONE-DOOR-1: the confirmation object of the removed MAINNET-CONFIRMATION-1 is refused everywhere (a mainnet
+    // send asks at the console itself), and `confirm` is "terminal" or absent
+    if ((sendOptions as { mainnetConfirmation?: unknown }).mainnetConfirmation !== undefined) {
+      throw new HardkasError(
+        "SEND_OPTION_INVALID",
+        "Refusing to broadcast: 'mainnetConfirmation' was removed. A mainnet send asks the person at this computer's console itself when its caller " +
+          "passes confirm: \"terminal\" (hardkas tx send does). Nothing was sent or recorded."
+      );
+    }
+    if (sendOptions.confirm !== undefined && sendOptions.confirm !== "terminal") {
+      throw new HardkasError("SEND_OPTION_INVALID", `Refusing to broadcast: 'confirm' is "terminal" or absent, not ${JSON.stringify(sendOptions.confirm)}. Nothing was sent or recorded.`);
+    }
+    // MAINNET-ONE-DOOR-1: a send that may be a mainnet one works on a deep-frozen copy of the signed artifact, read once
+    // here, so nothing the caller still holds (a getter, an object it changes while the question waits) can change what
+    // is checked, shown and sent
+    const instanceOnMainnet = isMainnetNetworkId(activeNetwork) || isMainnetNetworkId(declaredNetworkIdOf(this.sdk.config.config, activeNetwork));
+    if (instanceOnMainnet || isMainnetNetworkId((signedArtifact as any)?.networkId) || isMainnetNetworkId((signedArtifact as any)?.execution?.network)) {
+      signedArtifact = frozenSignedArtifactCopy(signedArtifact);
+    }
     // PAYMENT-PREFLIGHT-1: asked for or not, never guessed from another value
     if (sendOptions.preflight !== undefined && typeof sendOptions.preflight !== "boolean") {
       throw new HardkasError("SEND_OPTION_INVALID", `Refusing to broadcast: 'preflight' is true or false, not ${JSON.stringify(sendOptions.preflight)}. Nothing was sent or recorded.`);
@@ -2572,17 +3052,41 @@ export class HardkasTx {
       );
     }
     const allowUnplanned = sendOptions.allowUnplannedSignedTransaction === true;
-    // SDK-MAINNET-BROADCAST-GUARD-1: no broadcast on mainnet — decided from every network identity involved (the signed
-    // artifact's own and its execution's, and this instance's) before any RPC request, receipt or submission event.
-    // A transaction signed anywhere (outside HardKAS included) is refused the same way; allowPublic does not lift it.
+    // SDK-MAINNET-BROADCAST-GUARD-1: while MAINNET_BROADCAST_ENABLED is off, no broadcast on mainnet — decided from every
+    // network identity involved (the signed artifact's own and its execution's, and this instance's) before any RPC
+    // request, receipt or submission event. A transaction signed anywhere (outside HardKAS included) is refused the same
+    // way; allowPublic does not lift it. The switch is off in this release (refused here); with it on, a mainnet send goes on to the mainnet rules below.
     // MAINNET-PERIMETER-1 (B2): also the network this instance's config entry DECLARES, whatever its name
     const sendNetworks = [(signedArtifact as any)?.networkId, (signedArtifact as any)?.execution?.network, activeNetwork, declaredNetworkIdOf(this.sdk.config.config, activeNetwork)];
     assertMainnetTransactionsDisabled("broadcast", sendNetworks, "tx.send");
-    // Owner rule 2026-11-11, permanent (not tied to the lockdown constant): the unplanned-send escape never applies to
+    // Owner rule 2026-11-11, permanent (not tied to the mainnet switches): the unplanned-send escape never applies to
     // mainnet — a mainnet transaction goes out only with its plan, so it is checked against it (MAINNET_UNPLANNED_SEND_REFUSED)
     if (allowUnplanned) assertUnplannedSendNotOnMainnet(sendNetworks, "tx.send");
+    // MAINNET-ONE-DOOR-1: whether this send is a mainnet one (any network identity involved), decided once
+    const onMainnet = sendNetworks.some(isMainnetNetworkId);
+    // MA-04 + MB-03 + MA-10: On mainnet, reject synthetic/local-key provenance and require explicit human confirmation.
+    if (onMainnet) {
+      // A label that names a HardKAS signing path refuses (it only ever adds a refusal). Its absence proves nothing — a
+      // label is data anyone can write — so the inputs' keys are compared with every key HardKAS manages before the
+      // question (MAINNET-ONE-DOOR-1, refuseHardkasKeysOnMainnet).
+      const signingMethod = String((signedArtifact as any)?.metadata?.signingMethod ?? "");
+      if (
+        (signedArtifact as any)?.authorization?.kind === "synthetic" ||
+        /(local|keystore|dev-account|hd-wallet|fixture|private-key|hardkas)/i.test(signingMethod)
+      ) {
+        throw new HardkasError(
+          "MAINNET_SIGNING_DISABLED",
+          "Refusing to broadcast on mainnet: signed artifact originates from a forbidden HardKAS local/synthetic signing path. Use an external wallet."
+        );
+      }
+      // MAINNET-ONE-DOOR-1: what the caller asked for (confirm: "terminal", the preflight), then a console to ask at —
+      // decided here, before anything is read from the node
+      const declaredTxId = typeof (signedArtifact as any)?.txId === "string" ? (signedArtifact as any).txId : "(no transaction id declared)";
+      assertMainnetSendOptions(sendOptions, declaredTxId);
+      assertMainnetConsoleReachable(declaredTxId);
+    }
     // RC1 · D3: the explicit escape from the synced-node rule — a boolean, and for a simnet or devnet instance only
-    // (decided before anything is read; the mainnet refusal above comes first whatever it says)
+    // (decided before anything is read; any mainnet refusal above comes first whatever it says)
     const declaredSendNetwork = declaredNetworkIdOf(this.sdk.config.config, activeNetwork) ?? activeNetwork;
     const allowUnsynced = assertAllowUnsyncedOption(sendOptions.allowUnsyncedNode, declaredSendNetwork);
     // the world this instance runs on decides (WORKSPACE-AUTHORITY-2)
@@ -2820,10 +3324,23 @@ export class HardkasTx {
               `Refusing to broadcast: the plan ${parentId} does not carry a current, fully authenticated identity (${planIdentity.ok ? `authScope ${planIdentity.authScope}` : "identity check failed"}); migrate or re-plan it. Nothing was sent or recorded.`
             );
           }
+          // R1-2 (review of 2026-12-06): on mainnet the plan is read once into a private, deep-frozen copy. The store's
+          // memo is the object whoever planned or read it in this process holds, and its unauthenticated fields can be
+          // changed there without changing its identity: what is checked before the question is what is checked after it.
+          if (onMainnet) plan = frozen(JSON.parse(JSON.stringify(plan)));
         }
       }
       const payloadVersion = payloadVersionOf(broadcastable.rawTransaction);
       const isV1 = payloadVersion === 1 || (signedArtifact as any).txVersion === 1 || plan?.txVersion === 1;
+      // MAINNET-ONE-DOOR-1: a mainnet send is a payment the review can show output by output — never a v1 transaction
+      // nor one that binds an output to a covenant (their meaning is not in their amounts and destinations)
+      if (onMainnet && (isV1 || payloadHasCovenantBindings(broadcastable.rawTransaction))) {
+        throw new HardkasError(
+          "MAINNET_V1_SEND_REFUSED",
+          "Refusing to broadcast on mainnet: HardKAS sends payments only there (version 0, no covenant binding); this transaction is a v1 or covenant " +
+            "transaction, whose effect its outputs' amounts and destinations do not show. Nothing was sent or recorded."
+        );
+      }
       // HK-11: a real payment is sent only with the plan that authorized it, unless the caller explicitly accepts sending
       // one that names no plan (allowUnplannedSignedTransaction); a v1 transaction keeps its own code below
       // the escape covers a signed artifact that names NO plan, never one whose named plan is absent
@@ -2887,11 +3404,23 @@ export class HardkasTx {
         assertFeeWithinLimitInForce(BigInt(derived.feeSompi), limit, "send", activeNetwork);
       }
       paymentPlan = plan;
+      // MAINNET-ONE-DOOR-1 (decisions 2, 5; R-14): the plan a mainnet transaction is checked against passes the checks a
+      // wallet's plan passes (assertMainnetPlanChecks, the same function): its network, its header against its outputs
+      // and canonical amounts, its change back to the address its inputs are spent from, and, last, it was planned by
+      // this user on this computer (no option lifts that on mainnet)
+      if (onMainnet) {
+        if (!plan) {
+          throw new HardkasError("SEND_PLAN_UNRESOLVED", "Refusing to broadcast on mainnet: a mainnet transaction is sent only with the plan that authorized it. Nothing was sent or recorded.");
+        }
+        await assertMainnetPlanChecks(plan, { config: this.sdk.config.config, activeNetwork, route: "send" });
+      }
     }
+    // MAINNET-ONE-DOOR-1 (decision 4): the preflight runs on every mainnet send
+    const preflightAsked = sendOptions.preflight === true || onMainnet;
     // PAYMENT-PREFLIGHT-1 · asked for: a v1 engine transaction is checked by its own preflight (F1.6), and a payment's
     // inputs are looked up at the addresses its verified plan names (the strict verification above already refuses a
     // plan named but absent, or none named; this refusal stays behind it, fail closed)
-    if (sendOptions.preflight === true) {
+    if (preflightAsked) {
       if (v1Plan) {
         throw new HardkasError(
           "SEND_PREFLIGHT_NOT_APPLICABLE",
@@ -2914,6 +3443,80 @@ export class HardkasTx {
     // the node answers.
     const expectedTxId = signedTxIdToSend(signedArtifact, broadcastable.rawTransaction);
 
+    // MAINNET-ONE-DOOR-1: what a mainnet send shows, binds the approval to and sends — the transaction read ONCE into
+    // plain data (deep-frozen), whose official id must be the one it is sent under; and the node it goes to
+    let mainnetDoor: { plainTransaction: Record<string, unknown>; planContentHash: string; url: string; allowInsecureTransport: boolean } | undefined;
+    if (onMainnet) {
+      let plainTransaction: Record<string, unknown>;
+      try {
+        plainTransaction = frozen(toPlainOfficialTransaction(broadcastable.rawTransaction).transaction);
+        if (officialTxIdOf(plainTransaction) !== expectedTxId) throw new Error(`its official id is not ${expectedTxId}`);
+      } catch (e) {
+        throw new HardkasError(
+          "SIGNED_TXID_MISMATCH",
+          `Refusing to broadcast on mainnet: the transaction cannot be read once into the data that would be sent under ${expectedTxId} (${e instanceof Error ? e.message : String(e)}). Nothing was sent or recorded.`
+        );
+      }
+      // R1-1: version 0 and no covenant binding, as it would be sent (the check above read the payload with another reader)
+      const sentOutputs = Array.isArray(plainTransaction.outputs) ? (plainTransaction.outputs as any[]) : [];
+      if (Number(plainTransaction.version) !== 0 || sentOutputs.some((o) => o?.covenant !== undefined && o?.covenant !== null)) {
+        throw new HardkasError(
+          "MAINNET_V1_SEND_REFUSED",
+          "Refusing to broadcast on mainnet: HardKAS sends payments only there (version 0, no covenant binding); as it would be sent, this transaction is " +
+            `version ${String(plainTransaction.version)}${sentOutputs.some((o) => o?.covenant !== undefined && o?.covenant !== null) ? " and binds a covenant" : ""}. Nothing was sent or recorded.`
+        );
+      }
+      if (!endpoint) {
+        throw new HardkasError(
+          "MAINNET_SEND_ENDPOINT_UNKNOWN",
+          "Refusing to broadcast on mainnet: this instance's client does not say which endpoint it uses, and a mainnet send opens its own connection to it. Nothing was sent or recorded."
+        );
+      }
+      const planContentHash = typeof paymentPlan?.contentHash === "string" ? (paymentPlan.contentHash as string) : "";
+      mainnetDoor = {
+        plainTransaction,
+        planContentHash,
+        url: endpoint,
+        allowInsecureTransport:
+          (this.sdk as unknown as { allowInsecureTransport?: unknown }).allowInsecureTransport === true ||
+          Boolean((this.sdk.config.config.networks?.[activeNetwork] as { allowInsecureTransport?: unknown } | undefined)?.allowInsecureTransport)
+      };
+    }
+
+    // R1-1 (review of 2026-12-06): the plan check above read the payload with HardKAS's artifact reader, and every
+    // HardKAS client sends the official reading of it (on mainnet, the copy the door sends). The transaction as it would
+    // be sent must be the one the plan authorized as well, read as the node reads it (sent-reading.ts): a payload that
+    // states two things (`amount` and `value`, `script` and `scriptPublicKey`, fields around a `tx` envelope) is refused.
+    // A v1 engine transaction is bound to its plan's whole transaction by its id (checkSignedV1AgainstPlan, below).
+    if (paymentPlan && !isSimulated && !v1Plan) {
+      let sent: Record<string, unknown> | undefined = mainnetDoor?.plainTransaction;
+      let why: string | undefined;
+      if (sent === undefined) {
+        try {
+          sent = toPlainOfficialTransaction(broadcastable.rawTransaction).transaction;
+        } catch (e) {
+          why = `it cannot be read as it would be sent (${e instanceof Error ? e.message : String(e)})`;
+        }
+      }
+      if (why === undefined && sent !== undefined) {
+        why = sentTransactionMismatch(sent, paymentPlan, broadcastable.rawTransaction, {
+          version: payloadVersionOf(broadcastable.rawTransaction),
+          strict: onMainnet
+        });
+      }
+      if (why !== undefined) {
+        throw new HardkasError(
+          "SIGNED_PLAN_MISMATCH",
+          `Refusing to broadcast${onMainnet ? " on mainnet" : ""}: the transaction as HardKAS would send it is not the one plan ${String(paymentPlan.contentHash)} ` +
+            `authorized (${why}). Nothing was sent or recorded.`
+        );
+      }
+    }
+
+    // MB-02 at the send (review of the double-payment rule, 2026-12-05): who this transaction pays, as its plan and its
+    // signed artifact say it. The note of the broadcast keeps it (broadcastOnce), and the rule below asks with it.
+    const attemptPayment = isSimulated ? undefined : paymentOfPlanAndSigned(paymentPlan, signedArtifact);
+
     // F1.6 · the v1 fields the payment check does not see (version, budgets, bindings, storage mass, payload…), and the
     // plan's whole transaction against the signed one's id
     let v1: { plan: any; signatureScripts: string[] } | undefined;
@@ -2932,12 +3535,54 @@ export class HardkasTx {
     // for is never broadcast again. Under the transaction's workspace lock (two sends of it, from two processes or one,
     // never both broadcast) the recorded submission is looked up first; only without one does the broadcast go ahead.
     // F1.6: so a v1 re-send of something already recorded gets its record or TX_ALREADY_SUBMITTED, never "input spent".
-    const broadcast = { signedArtifact, url, activeNetwork, isSimulated, signedTxId, signedArtifactId, endpoint, broadcastable, pointCapture, feeEvidence, expectedTxId };
-    return withLock(
+    // TX-SEND-STAGE-1: how far this send gets (broadcastOnce says when its submit call started), read by the catch below
+    const flight: TxSendFlight = { submitStarted: false, nodeRejection: undefined };
+    const broadcast = {
+      flight,
+      signedArtifact,
+      url,
+      activeNetwork,
+      isSimulated,
+      signedTxId,
+      signedArtifactId,
+      endpoint,
+      broadcastable,
+      pointCapture,
+      feeEvidence,
+      expectedTxId,
+      resolveOnFailure: sendOptions.resolveOnFailure,
+      // MAINNET-ONE-DOOR-1: a mainnet broadcast goes through the door only (sendMainnetThroughDoor → broadcastOnce)
+      onMainnet,
+      mainnetDoor,
+      // MB-02: what the note of this broadcast says of it
+      attemptPayment,
+      attemptPlanId: typeof paymentPlan?.contentHash === "string" ? (paymentPlan.contentHash as string) : undefined
+    };
+    const sending = withLock(
       { rootDir: this.sdk.workspace.root, name: `tx-send-${expectedTxId}`, command: "tx send", wait: true, timeoutMs: TX_SEND_LOCK_WAIT_MS },
       async () => {
         const recorded = await this.alreadySubmittedReply(expectedTxId);
         if (recorded) return recorded;
+        // MB-02 at the send: the rule the planner applies is asked once more, now that a broadcast would follow — a plan
+        // can be older than the trouble. Another transaction of this same payment that was sent AFTER this one was
+        // planned, and whose outcome nobody knows (a submission recorded as unknown, or a send that was interrupted
+        // before it recorded anything), refuses this send: the node may hold that one, and this one spends other inputs.
+        // Sending this same transaction again is not that case (one submission per txId, right above), and a v1 engine
+        // transaction has its own rule (one pending transition per covenant, sendV1Locked). Nothing here lifts it: a
+        // separate second payment is planned again, saying so.
+        if (attemptPayment !== undefined && !v1) {
+          assertNoUnresolvedPaymentConflict({
+            workspaceRoot: this.sdk.workspace.root,
+            config: this.sdk.config.config,
+            networkId: activeNetwork,
+            fromAddress: attemptPayment.fromAddress,
+            recipients: attemptPayment.outputs,
+            escapeHint: "tx.plan with allowNewPaymentAfterUnknown: true; CLI: hardkas tx plan --allow-new-payment-after-unknown",
+            // R1-2: on mainnet, when the planner recorded the plan here (the time its authenticated record carries); a
+            // plan's `createdAt` is not part of its identity. None readable: every open broadcast counts (fail closed).
+            sending: { txId: expectedTxId, plannedAt: onMainnet ? plannerRecordedAt(paymentPlan) : paymentPlan?.createdAt ?? (signedArtifact as any).createdAt }
+          });
+        }
         // CLTV · a transaction whose lock time the node has not passed is refused here, read-only, before the broadcast
         // (LOCK_TIME_NOT_REACHED / LOCK_TIME_UNVERIFIABLE): nothing is sent or recorded, so the same transaction can be
         // sent once the lock is reached (one submission per txId). A transaction with lock time 0 reads nothing more.
@@ -2948,9 +3593,15 @@ export class HardkasTx {
         // refusal sends and records nothing; otherwise the check goes with the result (NOT_OBSERVED / UNKNOWN)
         const nodeCheck = isSimulated ? undefined : await this.refuseWhatTheNodeHolds(expectedTxId, broadcastable.rawTransaction, paymentPlan, activeNetwork);
         const checked = { ...broadcast, ...(nodeCheck ? { nodeCheck } : {}) };
-        return sendOptions.preflight === true ? this.sendPaymentPreflighted(checked, paymentPlan) : this.broadcastOnce(checked);
+        // MAINNET-ONE-DOOR-1: a mainnet send goes through the question and the door
+        if (onMainnet) return this.sendMainnetThroughDoor(checked, paymentPlan);
+        return preflightAsked ? this.sendPaymentPreflighted(checked, paymentPlan) : this.broadcastOnce(checked);
       }
     );
+    // TX-SEND-STAGE-1: an error that leaves this send once its submit call started carries where it stood
+    return sending.catch((e: unknown) => {
+      throw stagedSendFailure(e, flight);
+    });
   }
 
   /**
@@ -2995,6 +3646,99 @@ export class HardkasTx {
       throw refusal;
     }
     return this.broadcastOnce({ ...broadcast, v1Record: { preflight: { ...preflight.evidence } } });
+  }
+
+  /** PAYMENT-PREFLIGHT-1 for a mainnet send: the check and the node's reading of every input; a refusal sends nothing. */
+  private async mainnetPreflight(broadcast: Parameters<HardkasTx["broadcastOnce"]>[0], plan: any) {
+    try {
+      return await preflightPaymentSend({ plan, rawTransaction: broadcast.broadcastable.rawTransaction, txId: broadcast.expectedTxId, node: this.v1PreflightNode() });
+    } catch (e: any) {
+      const refusal = new HardkasError(typeof e?.code === "string" ? e.code : "PAYMENT_PREFLIGHT_FAILED", `Refusing to broadcast on mainnet: ${withoutCode(e)}. Nothing was sent or recorded.`, {
+        cause: e,
+        ...(e?.detail ? { metadata: e.detail } : {})
+      });
+      if (refusal.code === "INPUT_NOT_UNSPENT") {
+        await this.classifyUnlistedInputs(broadcast.expectedTxId, broadcast.broadcastable.rawTransaction, plan, refusal);
+      }
+      throw refusal;
+    }
+  }
+
+  /**
+   * MAINNET-ONE-DOOR-1 · a mainnet payment, under its txid lock, once nothing is recorded for it and the node holds
+   * nothing of it (send() checked both). In order: the preflight (every input as the node lists it, every signature
+   * verified); the inputs' keys against every key HardKAS manages; the node's network on the instance's connection; the
+   * question at this computer's console device, built from those readings (every output and its role, the inputs and
+   * fee as the node lists them, the network, the node, the plan, the txId); then, after the answer, everything that
+   * depends on the node's state again — MB-02, the lock time, what the node holds, the preflight, whose inputs must be
+   * the ones the person saw — and the door's submit, which opens its own connection and redeems the approval against
+   * exactly what it sends. A refusal anywhere sends and records nothing.
+   */
+  private async sendMainnetThroughDoor(broadcast: Parameters<HardkasTx["broadcastOnce"]>[0], plan: any) {
+    const door = broadcast.mainnetDoor;
+    if (!door || !plan) {
+      throw new HardkasError("MAINNET_DIRECT_SUBMIT_REFUSED", "Refusing to broadcast on mainnet: this send has no checked plan and transaction for the door. Nothing was sent or recorded.");
+    }
+    const first = await this.mainnetPreflight(broadcast, plan);
+    // MAINNET-ONE-DOOR-1 (F5): a mainnet transaction never spends from a key HardKAS manages, compared by key with the
+    // inputs as the node lists them (never by a label the signed artifact carries)
+    refuseHardkasKeysOnMainnet({
+      workspaceRoot: this.sdk.workspace.root,
+      hardkasDir: this.sdk.workspace.hardkasDir,
+      config: this.sdk.config.config,
+      inputs: first.verifiedInputs.map((i) => ({ scriptPublicKey: i.scriptPublicKey, outpoint: i.key })),
+      action: "send"
+    });
+    const endpoint = doorEndpointOf(door.url);
+    let network: string;
+    try {
+      network = await assertBroadcastNodeIdentity(this.sdk.rpc as any, declaredNetworkIdOf(this.sdk.config.config, broadcast.activeNetwork), endpoint);
+    } catch (e) {
+      if (isNodeNetworkIdentityError(e)) throw e;
+      throw new HardkasError("SUBMIT_NOT_SENT", `Refusing to broadcast on mainnet: the node's identity could not be read (${withoutCode(e)}). Nothing was sent or recorded.`, { cause: e });
+    }
+    const binding = {
+      txId: broadcast.expectedTxId,
+      payloadDigest: payloadDigestOf(door.plainTransaction),
+      planContentHash: door.planContentHash,
+      networkId: canonicalNetworkId(network),
+      endpoint
+    };
+    const approval: MainnetSendApproval = await askMainnetSendAtConsole(
+      {
+        txId: binding.txId,
+        networkId: binding.networkId,
+        endpoint,
+        planContentHash: binding.planContentHash,
+        outputs: reviewOutputsOf(door.plainTransaction, plan),
+        inputs: { count: first.verifiedInputs.length, totalSompi: first.verifiedInputs.reduce((sum, i) => sum + i.amountSompi, 0n) }
+      },
+      binding
+    );
+    // After the answer (it may have taken minutes): what depends on the node's state is read again
+    if (broadcast.attemptPayment !== undefined) {
+      assertNoUnresolvedPaymentConflict({
+        workspaceRoot: this.sdk.workspace.root,
+        config: this.sdk.config.config,
+        networkId: broadcast.activeNetwork,
+        fromAddress: broadcast.attemptPayment.fromAddress,
+        recipients: broadcast.attemptPayment.outputs,
+        escapeHint: "tx.plan with allowNewPaymentAfterUnknown: true; CLI: hardkas tx plan --allow-new-payment-after-unknown",
+        // R1-2: when the planner recorded the plan here (its authenticated record), never the plan's own `createdAt`
+        sending: { txId: broadcast.expectedTxId, plannedAt: plannerRecordedAt(plan) }
+      });
+    }
+    await this.refuseLockTimeNotReached(broadcast.broadcastable.rawTransaction);
+    const nodeCheck = await this.refuseWhatTheNodeHolds(broadcast.expectedTxId, broadcast.broadcastable.rawTransaction, plan, broadcast.activeNetwork);
+    const second = await this.mainnetPreflight(broadcast, plan);
+    const seen = (r: typeof first) => r.verifiedInputs.map((i) => `${i.key}|${i.amountSompi}|${i.scriptPublicKey}`).join(",");
+    if (seen(first) !== seen(second)) {
+      throw new HardkasError(
+        "MAINNET_INPUTS_CHANGED",
+        "Refusing to broadcast on mainnet: what the node lists for the transaction's inputs changed while the question waited; it is not what was shown. Nothing was sent or recorded."
+      );
+    }
+    return this.broadcastOnce({ ...broadcast, nodeCheck, v1Record: { preflight: { ...second.evidence } }, mainnetApproval: approval });
   }
 
   /**
@@ -3148,6 +3892,8 @@ export class HardkasTx {
    * once every check has passed and no submission of it is recorded.
    */
   private async broadcastOnce(args: {
+    /** TX-SEND-STAGE-1 · this send's flight: said here when the submit call started and which error is the node's refusal. */
+    flight: TxSendFlight;
     signedArtifact: SignedTxArtifact;
     url: string | undefined;
     activeNetwork: string;
@@ -3166,9 +3912,31 @@ export class HardkasTx {
     v1Record?: { covenantSpends?: unknown; preflight: unknown; replaces?: string[] };
     /** INT9 · I-2: the pre-broadcast node check that let this broadcast go ahead (returned, never recorded). */
     nodeCheck?: SendNodeCheck;
+    resolveOnFailure?: boolean | undefined;
+    /** MAINNET-ONE-DOOR-1 · whether any network identity of this send is mainnet (decided by send()). */
+    onMainnet: boolean;
+    /** MAINNET-ONE-DOOR-1 · what the door sends and where (send() read it once). */
+    mainnetDoor?: { plainTransaction: Record<string, unknown>; planContentHash: string; url: string; allowInsecureTransport: boolean } | undefined;
+    /** MAINNET-ONE-DOOR-1 · the person's approval of exactly this transaction (sendMainnetThroughDoor). */
+    mainnetApproval?: MainnetSendApproval | undefined;
+    /** MB-02 · who the transaction pays, for the note of this broadcast (send() read it from the plan and the signed artifact). */
+    attemptPayment?: PaymentIdentity | undefined;
+    /** MB-02 · the identity of the plan send() resolved, for the note. */
+    attemptPlanId?: string | undefined;
   }) {
-    const { signedArtifact, url, activeNetwork, isSimulated, signedTxId, signedArtifactId, endpoint, broadcastable, pointCapture, feeEvidence, expectedTxId, v1Record, nodeCheck } =
+    const { signedArtifact, url, activeNetwork, isSimulated, signedTxId, signedArtifactId, endpoint, broadcastable, pointCapture, feeEvidence, expectedTxId, v1Record, nodeCheck, resolveOnFailure, onMainnet, mainnetDoor, mainnetApproval } =
       args;
+    // MB-02 · the note of this broadcast while its outcome is not recorded (payment-guard.ts): written right before the
+    // submit call, removed once the submission is recorded or the request is known not to have left this process.
+    let attemptNote: BroadcastAttemptNote | undefined;
+    // MAINNET-ONE-DOOR-1: a mainnet broadcast leaves through the door only, with the person's approval — never through
+    // the instance's client (which refuses it anyway). Refused here, before anything is noted, sent or recorded.
+    if (onMainnet && (isSimulated || !mainnetDoor || !mainnetApproval)) {
+      throw new HardkasError(
+        "MAINNET_DIRECT_SUBMIT_REFUSED",
+        `Refusing to broadcast transaction ${expectedTxId} on mainnet outside the confirmed send. Nothing was sent or recorded.`
+      );
+    }
     // Attempt broadcast
     const broadcastRecord = broadcastable.rawTransaction as unknown as Record<
       string,
@@ -3186,9 +3954,10 @@ export class HardkasTx {
     let submitResult: { accepted: boolean; transactionId?: string; error?: string };
     try {
       // MAINNET-PERIMETER-1 (B2): the node's identity, asked through whatever client this instance holds (its own, or
-      // one a caller injected) right before the broadcast — two answers, one non-mainnet network, the one this
-      // instance's config declares. An identity refusal is typed (NODE_NETWORK_* / MAINNET_BROADCAST_DISABLED) and the
-      // catch below lets it through as such: nothing is sent or recorded. Any other failure of these reads (the
+      // one a caller injected) right before the broadcast — two answers, one network, the one this instance's config
+      // declares (mainnet only for a mainnet instance; never while MAINNET_BROADCAST_ENABLED is off). An identity
+      // refusal is typed (NODE_NETWORK_* / MAINNET_BROADCAST_DISABLED) and the catch below lets it through as such:
+      // nothing is sent or recorded. Any other failure of these reads (the
       // connection lost, a timeout) happened before the broadcast started, so it is MARKED as raised before the
       // transport (TX-SEND-BLOCKED-OUTCOME-1): SUBMIT_NOT_SENT below, never a submission with an unknown outcome.
       if (!isSimulated) {
@@ -3198,8 +3967,47 @@ export class HardkasTx {
           if (isNodeNetworkIdentityError(e)) throw e;
           throw markRequestNotSent(e);
         }
+        // MB-02: from here until the submission is recorded, a process that ends (Ctrl+C while the node does not answer,
+        // a crash, a power cut) leaves the node possibly holding this transaction and nothing in the workspace saying a
+        // broadcast was started. The note says it: it is on disk before the submit call, and the rule that refuses a
+        // second payment reads one that was left behind as a submission with an unknown outcome. Without the note
+        // nothing is sent (raised as "not sent": no submission is recorded, the same transaction can be sent again).
+        try {
+          attemptNote = noteBroadcastAttempt({
+            workspaceRoot: this.sdk.workspace.root,
+            txId: expectedTxId,
+            networkId: activeNetwork,
+            signedArtifactId,
+            planArtifactId: args.attemptPlanId,
+            payment: args.attemptPayment,
+            sinkHash: "submitPoint" in pointCapture ? pointCapture.submitPoint.sinkHash : undefined
+          });
+        } catch (e) {
+          throw markRequestNotSent(
+            new Error(
+              `the note of this broadcast could not be written in the workspace's .hardkas/broadcast-attempts ` +
+                `(${e instanceof Error ? e.message : String(e)}), and without it a send that is interrupted leaves no trace`
+            )
+          );
+        }
       }
-      const answer: any = await this.sdk.rpc.submitTransaction(broadcastable.rawTransaction as any, { expectedTxId } as any);
+      let answer: any;
+      if (onMainnet && mainnetDoor && mainnetApproval) {
+        // MAINNET-ONE-DOOR-1: the one submit to mainnet — its own connection, the node asked again on it, the approval
+        // redeemed against exactly what is sent (submit.ts)
+        answer = await submitThroughMainnetDoor({
+          url: mainnetDoor.url,
+          allowInsecureTransport: mainnetDoor.allowInsecureTransport,
+          plainTransaction: mainnetDoor.plainTransaction,
+          txId: expectedTxId,
+          planContentHash: mainnetDoor.planContentHash,
+          approval: mainnetApproval
+        });
+      } else {
+        answer = await this.sdk.rpc.submitTransaction(broadcastable.rawTransaction as any, { expectedTxId } as any);
+      }
+      // TX-SEND-STAGE-1: the submit call answered — from here on whatever this send throws may follow a broadcast
+      args.flight.submitStarted = true;
       // EXPECTED-TXID-1: whatever client answered, an accepted request is one whose answer names the expected TXID. An
       // answer naming none or another transaction is an unknown outcome (the node may hold it), never accepted. Not a
       // consensus confirmation either way.
@@ -3217,9 +4025,22 @@ export class HardkasTx {
                 }).message
               };
     } catch (e: unknown) {
+      // MB-02: a refusal raised before the request left this process has no outcome to remember: its note goes. (Any
+      // other failure may have reached the node: the note stays until the submission is recorded, below.)
+      if (isNodeNetworkIdentityError(e) || isRpcRequestNotSentError(e)) clearBroadcastAttempt(attemptNote);
       // NODE-NETWORK-IDENTITY-1: the node said it serves another network (or none) before anything was sent to it:
       // nothing was submitted, so there is no submission to record; the caller gets the typed refusal itself.
       if (isNodeNetworkIdentityError(e)) throw e;
+      // MAINNET-ONE-DOOR-1 (F8): a mainnet refusal raised before anything was sent (an approval that does not match what
+      // was about to be sent, a client that never sends to mainnet, the node not synced on the door's connection) keeps
+      // its own code: no submission to record either.
+      const notSentCode = (e as { code?: unknown } | null)?.code;
+      if (
+        isRpcRequestNotSentError(e) &&
+        (notSentCode === "MAINNET_CONFIRMATION_REQUIRED" || notSentCode === "MAINNET_DIRECT_SUBMIT_REFUSED" || notSentCode === "NODE_NOT_SYNCED" || notSentCode === "NODE_NETWORK_MISMATCH")
+      ) {
+        throw new HardkasError(String(notSentCode), `${withoutCode(e)} No submission was recorded.`, { cause: e });
+      }
       // TX-SEND-BLOCKED-OUTCOME-1: the request was refused before it reached the transport — it certainly never left this
       // process. That is not a submission with an unknown outcome: nothing is recorded as submitted, and the caller
       // gets the typed refusal. (A request that may have left — a timeout, a lost connection — stays recorded below.)
@@ -3233,9 +4054,15 @@ export class HardkasTx {
       }
       submitResult = { accepted: false, error: redactUrlCredentialsInText(e instanceof Error ? e.message : String(e)) };
     }
+    // TX-SEND-STAGE-1: every path that reaches this line passed the submit call (it answered, or it failed in a way that
+    // is not a refusal before the transport): from here on whatever this send throws may follow a broadcast
+    args.flight.submitStarted = true;
     // EVENT-LEDGER-2 final closeout: from here on the broadcast has happened, or its outcome is unknown — what the
     // recorded result establishes (accepted request, the node's rejection, or no answer), never a consensus state
     const submitOutcome = submitOutcomeOf(submitResult);
+    // MB-02: the node refused the transaction, so it does not hold it and there is nothing left to remember, whatever
+    // becomes of the record below. An accepted or unknown outcome keeps its note until the submission is in the store.
+    if (submitOutcome === "rejected") clearBroadcastAttempt(attemptNote);
 
     // DEF-1b: `mode` describes the EXECUTION SEMANTICS of the lifecycle, fixed
     // at plan/sign time. It is NOT a property of the transport (URL scheme).
@@ -3307,6 +4134,11 @@ export class HardkasTx {
       const written = await this.sdk.artifacts.write(produced);
       receiptPath = written.absolutePath;
       if (written.artifact) submission = Object.freeze(written.artifact);
+      // MB-02: the submission is in the store and speaks for this broadcast from now on; its note goes. (A write that
+      // failed leaves the note: it is then all the workspace knows of a transaction the node may hold.) An accepted
+      // submission also settles what an earlier, interrupted send of this same transaction left open.
+      clearBroadcastAttempt(attemptNote);
+      if (submitOutcome === "accepted") clearSettledBroadcastAttempts(this.sdk.workspace.root, expectedTxId);
 
       // EVENT-LEDGER-2 closeout (CL-2; final closeout, decision 2): the submission's RESULT, once the call returned or
       // failed, under the signed artifact's own workflowId (never a derived one), naming the submission artifact that
@@ -3367,17 +4199,29 @@ export class HardkasTx {
     // F1.6 · the class of a v1 rejection, read from the recorded result; PAYMENT-PREFLIGHT-1: of a checked payment's too (a
     // payment sent without the check returns what it always did)
     const rejection = v1Record ? nodeRejectionOf(submitResult) : undefined;
-    return {
+    const payloadResult = {
       receipt: submission,
       submission,
       ...(receiptPath ? { receiptPath } : {}),
       artifactId: submission.contentHash as string,
-      mode: "real",
+      mode: "real" as const,
       submitted: submitResult.accepted,
       txId: submission.txId,
       ...(rejection ? { rejection } : {}),
       ...(nodeCheck ? { nodeCheck } : {})
     };
+    if (submitResult.accepted !== true && resolveOnFailure !== true) {
+      const code = submitOutcome === "unknown" ? "TX_SUBMISSION_OUTCOME_UNKNOWN" : "TX_SUBMISSION_REJECTED";
+      const message =
+        submitOutcome === "unknown"
+          ? `Transaction ${submission.txId} submission outcome is unknown (${submitResult.error ?? "no answer from node"}): submission ${String(submission.contentHash)} was recorded; do not retry blindly.`
+          : `Node rejected transaction ${submission.txId} (${submitResult.error ?? "accepted: false"}): submission ${String(submission.contentHash)} was recorded.`;
+      const failure = new HardkasError(code, message, { metadata: payloadResult });
+      // TX-SEND-STAGE-1: the node's own refusal of this transaction — the one error send() marks "node-rejected"
+      if (submitOutcome === "rejected") args.flight.nodeRejection = failure;
+      throw failure;
+    }
+    return payloadResult;
   }
 
   /**

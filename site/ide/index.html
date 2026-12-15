@@ -4,7 +4,7 @@
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1" name="viewport"/>
 <title>HardKAS IDE – Visual Development Environment for Kaspa L1 &amp; SilverScript</title>
-<meta content="Download HardKAS IDE (0.3.0) for Windows, macOS and Linux. SilverScript editor and compiler, local rusty-kaspad simnet, Deploy &amp; Run, artifacts, vitest debugger and AI assistant." name="description"/>
+<meta content="Download HardKAS IDE (0.4.0) for Windows, macOS and Linux. SilverScript editor and compiler, local rusty-kaspad simnet, Deploy &amp; Run, artifacts, vitest debugger and AI assistant." name="description"/>
 <link href="https://hardkas.dev/ide/" rel="canonical"/>
 
 <!-- Open Graph / Social Previews -->
@@ -12,13 +12,13 @@
 <meta content="HardKAS" property="og:site_name"/>
 <meta content="https://hardkas.dev/ide/" property="og:url"/>
 <meta content="HardKAS IDE – Visual Development Environment for Kaspa L1 &amp; SilverScript" property="og:title"/>
-<meta content="Download HardKAS IDE (0.3.0) for Windows, macOS and Linux. SilverScript editor and compiler, local rusty-kaspad simnet, Deploy &amp; Run, artifacts, vitest debugger and AI assistant." property="og:description"/>
+<meta content="Download HardKAS IDE (0.4.0) for Windows, macOS and Linux. SilverScript editor and compiler, local rusty-kaspad simnet, Deploy &amp; Run, artifacts, vitest debugger and AI assistant." property="og:description"/>
 <meta content="https://hardkas.dev/docs/img/ide/workbench.png" property="og:image"/>
 
 <!-- Twitter / X Cards -->
 <meta content="summary_large_image" name="twitter:card"/>
 <meta content="HardKAS IDE – Visual Development Environment for Kaspa L1 &amp; SilverScript" name="twitter:title"/>
-<meta content="Download HardKAS IDE (0.3.0) for Windows, macOS and Linux. SilverScript editor and compiler, local rusty-kaspad simnet, Deploy &amp; Run, artifacts, vitest debugger and AI assistant." name="twitter:description"/>
+<meta content="Download HardKAS IDE (0.4.0) for Windows, macOS and Linux. SilverScript editor and compiler, local rusty-kaspad simnet, Deploy &amp; Run, artifacts, vitest debugger and AI assistant." name="twitter:description"/>
 <meta content="https://hardkas.dev/docs/img/ide/workbench.png" name="twitter:image"/>
 
 <link href="https://fonts.googleapis.com" rel="preconnect"/>
@@ -42,7 +42,7 @@
       "name": "HardKAS IDE",
       "applicationCategory": "DeveloperApplication",
       "operatingSystem": "Windows, macOS, Linux",
-      "softwareVersion": "0.3.0",
+      "softwareVersion": "0.4.0",
       "license": "https://opensource.org/licenses/MIT",
       "url": "https://hardkas.dev/ide/",
       "downloadUrl": "https://github.com/KasLabDevs/HardKasIDE/releases/latest",
@@ -502,7 +502,7 @@ section.feature li { margin-bottom: 8px; }
 <main class="container">
   <!-- 1. Hero -->
   <section class="hero" id="top">
-    <div class="hero-kicker">HardKAS IDE · Desktop Workbench 0.3.0</div>
+    <div class="hero-kicker">HardKAS IDE · Desktop Workbench 0.4.0</div>
     <h1>HardKAS IDE — Build, Test &amp; Debug Kaspa L1 Covenants</h1>
     <p class="hero-lead">
       Write and compile SilverScript covenants, run a private <code>rusty-kaspad</code> simnet node in Docker,
@@ -514,7 +514,7 @@ section.feature li { margin-bottom: 8px; }
       <a class="button" href="https://github.com/KasLabDevs/HardKasIDE" rel="noreferrer" target="_blank">Source on GitHub</a>
     </div>
     <div class="meta">
-      <span class="badge accent">IDE 0.3.0</span>
+      <span class="badge accent">IDE 0.4.0</span>
       <span class="badge">Runs on HardKAS CLI 1.0.0</span>
       <span class="badge">Windows · macOS · Linux</span>
       <span class="badge">Simulator · Local Simnet · Testnet-10</span>
@@ -563,7 +563,8 @@ section.feature li { margin-bottom: 8px; }
         <ul>
           <li>Start, stop, restart or reset the local Docker node with live progress.</li>
           <li>Manage dev accounts, inspect balances and export simnet keys to import into KasWare.</li>
-          <li>Built-in node explorer for virtual DAA score, mined blocks, mempool and UTXOs.</li>
+          <li>Built-in node explorer for virtual DAA score, mined blocks, mempool, UTXOs (live with <code>hardkas watch</code>) and an address's history.</li>
+          <li>Optional auto-mining: the local node mines a short burst whenever something is sent.</li>
         </ul>
         <a href="/docs/ide/local-node-and-accounts">Read Local Node &amp; Accounts docs →</a>
       </div>
@@ -586,7 +587,7 @@ section.feature li { margin-bottom: 8px; }
           with full artifact traceability and integrated test debugging.
         </p>
         <ul>
-          <li><strong>Deploy &amp; Run:</strong> fund covenants, invoke each entry point and track per-contract balances and fees.</li>
+          <li><strong>Deploy &amp; Run:</strong> tabs for Payments, SilverScript, Covenants, Escrow, KCC20 and ZK; fund covenants, invoke each entry point and track per-contract balances and fees.</li>
           <li><strong>Artifacts &amp; Index:</strong> browse <code>TxPlan</code> → <code>SignedTx</code> → <code>TxReceipt</code> lineage, diff artifacts and run read-only SQL over the query store.</li>
           <li><strong>Tests &amp; Debugger:</strong> run <code>vitest</code> suites and debug with breakpoints, stepping, variables and watches.</li>
         </ul>
@@ -622,7 +623,7 @@ section.feature li { margin-bottom: 8px; }
       </div>
       <div class="feature-media">
         <div class="shot-frame panel">
-          <img alt="HardKAS IDE AI assistant consent prompt" decoding="async" height="612" loading="lazy" src="/docs/img/ide/assistant-consent.png" width="282"/>
+          <img alt="HardKAS IDE AI assistant consent prompt" decoding="async" height="778" loading="lazy" src="/docs/img/ide/assistant-consent.png" width="282"/>
         </div>
       </div>
     </div>
@@ -643,7 +644,7 @@ section.feature li { margin-bottom: 8px; }
       </div>
       <div class="card">
         <h3>2. Install &amp; Open</h3>
-        <p>Download the installer for Windows, macOS or Linux from GitHub Releases, then create a new project or open an existing HardKAS workspace.</p>
+        <p>Download the installer for Windows, macOS or Linux from GitHub Releases, then create a new project or open an existing HardKAS workspace. The built-in Getting started guide checks your tools and walks you from an empty project to a deployed and called contract.</p>
       </div>
       <div class="card">
         <h3>3. Docs &amp; Source</h3>
@@ -718,7 +719,7 @@ section.feature li { margin-bottom: 8px; }
       </div>
     </div>
     <div class="footer-bottom">
-      <div>HardKAS IDE 0.3.0 · HardKAS CLI 1.0.0 · MIT License</div>
+      <div>HardKAS IDE 0.4.0 · HardKAS CLI 1.0.0 · MIT License</div>
       <div class="footer-socials">
         <a aria-label="Discord" href="https://discord.gg/bFCVymNHnu" rel="noreferrer" target="_blank"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg></a>
         <a aria-label="X" href="https://x.com/HardKASOfficial" rel="noreferrer" target="_blank"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg></a>

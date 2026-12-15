@@ -216,6 +216,35 @@ describe("F1.6 · checkSignedV1AgainstPlan: the signed transaction is the plan's
     expect(checkSignedV1AgainstPlan("not json", t.plan, t.r.txId)).toMatchObject({ ok: false, code: "SIGNED_PLAN_MISMATCH" });
     expect(checkSignedV1AgainstPlan(t.r.signed.signedTransaction.payload, { ...t.plan, txVersion: 0 }, t.r.txId)).toMatchObject({ ok: false, code: "SIGNED_PLAN_MISMATCH" });
   });
+
+  // FINDINGS-CHECK 2026-12-02 (P0): the check took `signedTxId` as the payload's id and compared no output amount or script
+  // itself. A payload paying another amount or script, handed in with the PLAN's id, passed. Every case below is that
+  // attack: the payload changed, the id declared is the plan's (base.r.txId).
+  it("SV-4 each output's amount and script are compared, and the payload's id is recomputed from the payload: the plan's id alone no longer vouches for it", async () => {
+    const t = await signedTransition();
+    const g = await signedGenesis();
+    const cases: Array<[string, any, (tx: any) => void, RegExp]> = [
+      ["amount", t, (tx) => (tx.outputs[0].amount = "999699901"), /output 0 pays 999699901 sompi in the signed transaction, 999699900 in the plan/],
+      ["change amount", g, (tx) => (tx.outputs[1].amount = String(BigInt(tx.outputs[1].amount) - 1n)), /output 1 pays \d+ sompi in the signed transaction, \d+ in the plan/],
+      ["no amount", t, (tx) => delete tx.outputs[0].amount, /output 0 of the signed transaction carries no integer amount/],
+      ["script", g, (tx) => (tx.outputs[1].scriptPublicKey.scriptPublicKey = `20${"ab".repeat(32)}ac`), /output 1 pays script 000020(ab){32}ac in the signed transaction; the plan pays kaspasim:qr0lr4ml/],
+      ["script version", g, (tx) => (tx.outputs[1].scriptPublicKey.version = 1), /output 1 pays script 0001/],
+      ["two storage masses", t, (tx) => (tx.mass = Number(tx.storageMass) + 1), /id of the signed payload cannot be computed \(it carries storageMass/]
+    ];
+    for (const [name, base, mutate, reason] of cases) {
+      const tx = structuredClone(base.rpc);
+      mutate(tx);
+      const r = checkSignedV1AgainstPlan(JSON.stringify(tx), base.plan, base.r.txId);
+      expect(r, name).toMatchObject({ ok: false, code: "SIGNED_PLAN_MISMATCH" });
+      expect((r as any).reason, name).toMatch(reason);
+    }
+    // the plan's own payload declared under another id: the payload's id is the plan's, the declaration is not
+    const declared = checkSignedV1AgainstPlan(t.r.signed.signedTransaction.payload, t.plan, "e".repeat(64));
+    expect((declared as any).reason).toMatch(/and so does the signed payload; the signed artifact declares transaction e{64}/);
+    // control: the untouched payload, its own id
+    expect(checkSignedV1AgainstPlan(JSON.stringify(t.rpc), t.plan, t.r.txId).ok).toBe(true);
+    expect(checkSignedV1AgainstPlan(JSON.stringify(g.rpc), g.plan, g.r.txId).ok).toBe(true);
+  });
 });
 
 describe("F1.6 · preflightV1Send: read-only, right before the broadcast", () => {

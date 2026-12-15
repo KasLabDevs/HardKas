@@ -14,12 +14,15 @@ export interface RpcHealthCheckOptions {
    */
   readonly protocol?: "wrpc" | "http" | undefined;
   /**
-   * MAINNET TOTAL LOCKDOWN (lockdown oracle O7): the network the caller uses the node as, when it knows it. A mainnet network
-   * (any spelling) is refused before any connection (`ready: false`, the error MAINNET_CONNECTION_DISABLED); another
-   * one is the transport's identity check (NODE-NETWORK-IDENTITY-1). Without it, the node is still asked its identity
-   * once and refused when it answers mainnet.
+   * MAINNET POLICY (lockdown oracle O7): the network the caller uses the node as, when it knows it; the transport's
+   * identity check (NODE-NETWORK-IDENTITY-1) holds the node to it, mainnet included. While MAINNET_CONNECTIONS_ENABLED is
+   * off (it is on in this build), a mainnet network (any spelling) is refused before any connection (`ready: false`, the
+   * error MAINNET_CONNECTION_DISABLED). Without it, the node is still asked its identity once (and, with that switch
+   * off, refused when it answers mainnet).
    */
   readonly expectedNetworkId?: string | undefined;
+  /** MB-06: opt in to plaintext ws:// / http:// on non-loopback public networks. */
+  readonly allowInsecureTransport?: boolean | undefined;
 }
 
 /** L1-10: wRPC or HTTP by the URL's scheme (or the explicit option), never by a port number inside the string. */
@@ -63,7 +66,10 @@ export async function checkKaspaRpcHealth(
 
   // wRPC (WebSocket) branch: by scheme or option (L1-10: `http://host:18210` used to be wRPC and `ws`-less :18510 HTTP)
   if (rpcHealthProtocolOf(url, options?.protocol) === "wrpc") {
-    const client = new KaspaWrpcClient(url, options?.expectedNetworkId !== undefined ? { expectedNetworkId: options.expectedNetworkId } : {});
+    const client = new KaspaWrpcClient(url, {
+      ...(options?.expectedNetworkId !== undefined ? { expectedNetworkId: options.expectedNetworkId } : {}),
+      ...(options?.allowInsecureTransport !== undefined ? { allowInsecureTransport: options.allowInsecureTransport } : {})
+    });
     const start = Date.now();
     try {
       await client.connect(timeoutMs);
@@ -104,7 +110,12 @@ export async function checkKaspaRpcHealth(
   }
 
   // HTTP fallback branch (e.g. L2)
-  const client = new KaspaJsonRpcClient({ url, timeoutMs, ...(options?.expectedNetworkId !== undefined ? { expectedNetworkId: options.expectedNetworkId } : {}) });
+  const client = new KaspaJsonRpcClient({
+    url,
+    timeoutMs,
+    ...(options?.expectedNetworkId !== undefined ? { expectedNetworkId: options.expectedNetworkId } : {}),
+    ...(options?.allowInsecureTransport !== undefined ? { allowInsecureTransport: options.allowInsecureTransport } : {})
+  });
   try {
     const health = await client.healthCheck();
 
@@ -160,10 +171,11 @@ export async function waitForKaspaRpcReady(
     lastResult = await checkKaspaRpcHealth({
       url: options?.url,
       timeoutMs: options?.timeoutMs,
-      ...(options?.expectedNetworkId !== undefined ? { expectedNetworkId: options.expectedNetworkId } : {})
+      ...(options?.expectedNetworkId !== undefined ? { expectedNetworkId: options.expectedNetworkId } : {}),
+      ...(options?.allowInsecureTransport !== undefined ? { allowInsecureTransport: options.allowInsecureTransport } : {})
     });
-    // MAINNET TOTAL LOCKDOWN: a mainnet refusal is not a node that is still starting — waiting cannot change it
-    if (/MAINNET_CONNECTION_DISABLED/.test(`${lastResult.error ?? ""} ${lastResult.lastError ?? ""}`)) return lastResult;
+    // MAINNET PHASE 1: a mainnet connection refusal or a pre-connect TLS refusal is not a transient startup failure — stop polling
+    if (/MAINNET_CONNECTION_DISABLED|INSECURE_TRANSPORT_FORBIDDEN/.test(`${lastResult.error ?? ""} ${lastResult.lastError ?? ""}`)) return lastResult;
 
     if (lastResult.ready) {
       return lastResult;

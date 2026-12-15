@@ -3,6 +3,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
+import { MAINNET_TRANSACTIONS_ENABLED } from "@hardkas/core";
 import { assertHermeticPreloadActive } from "./hermetic-child.js";
 import { startFakeNode, runCli, tempDir, type FakeNode } from "./helpers/int9-a-fake-node.js";
 
@@ -217,18 +218,24 @@ describe("RC1-R2 D4 · nodes that lie, do not answer or are not synced", () => {
 describe("RC1-R2 D4 · what is never contacted", () => {
   // MAINNET TOTAL LOCKDOWN: the skip's code is the one every layer uses for a refused mainnet connection,
   // MAINNET_CONNECTION_DISABLED (it was doctor's own MAINNET_NOT_CONTACTED); the behaviour is unchanged
-  it("D4-10 mainnet (workspace or --network): refused without connecting — SKIP MAINNET_CONNECTION_DISABLED, payments FAIL only when asked for", async () => {
+  // Mainnet signing and sending are off in this release: these tests run in the internal validation profile (node scripts/mainnet-sends-validation.mjs).
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("D4-10 mainnet: blocked without allowPublic (PUBLIC_NETWORK_BLOCKED); with allowPublic connects read-only and reports FLOW_READY payment / SILVERSCRIPT_MAINNET_NOT_ENABLED silver", async () => {
     const mainnetNode = await fake("mainnet", { network: "mainnet" });
+    const wsBlocked = workspace("d4-10-blocked", ownNode("mainnet", mainnetNode.url));
+    const rb = await doctor("d4-10-blocked", ["--json"], wsBlocked);
+    expect(rb.connectivity, rb.brief).toMatchObject({ code: "PUBLIC_NETWORK_BLOCKED", status: "skip" });
+    expect(rb.payment, rb.brief).toMatchObject({ code: "PUBLIC_NETWORK_BLOCKED", status: "warn" });
+    expect(mainnetNode.methods).toEqual([]);
+
     const ws = workspace("d4-10", ownNode("mainnet", mainnetNode.url, { network: { allowPublic: true }, experimental: true }));
     const r = await doctor("d4-10", ["--json"], ws);
-    expect(r.connectivity, r.brief).toMatchObject({ code: "MAINNET_CONNECTION_DISABLED", status: "skip" });
-    expect(r.payment, r.brief).toMatchObject({ code: "MAINNET_TRANSACTIONS_DISABLED", status: "warn" });
-    expect(r.json.diagnosis, r.brief).toMatchObject({ scope: "partial", code: "MAINNET_CONNECTION_DISABLED" });
-    const f = await doctor("d4-10-flow", ["--json", "--network", "mainnet", "--url", mainnetNode.url, "--flow", "payment"], ws);
-    expect(f.payment, f.brief).toMatchObject({ code: "MAINNET_TRANSACTIONS_DISABLED", status: "fail" });
-    expect(f.status, f.brief).toBe(1);
-    for (const x of [r, f]) expect(x.loopback, x.brief).toEqual([]);
-    expect(mainnetNode.methods).toEqual([]);
+    expect(r.connectivity, r.brief).toMatchObject({ code: "NODE_REACHABLE", status: "pass" });
+    expect(r.identity, r.brief).toMatchObject({ code: "NETWORK_IDENTITY_VERIFIED", status: "pass" });
+    expect(r.payment, r.brief).toMatchObject({ code: "FLOW_READY", status: "pass" });
+    const fSilver = await doctor("d4-10-silver", ["--json", "--flow", "silver"], ws);
+    expect(fSilver.checks.find((c) => /Silver flow/.test(c.name)), fSilver.brief).toMatchObject({ code: "SILVERSCRIPT_MAINNET_NOT_ENABLED", status: "fail" });
+    expect(fSilver.status, fSilver.brief).toBe(1);
+    expect(rb.loopback, rb.brief).toEqual([]);
   });
 
   it("D4-11 a public testnet without the payments' opt-in: SKIP PUBLIC_NETWORK_BLOCKED, nothing contacted", async () => {

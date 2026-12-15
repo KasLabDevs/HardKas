@@ -43,11 +43,11 @@ describe("H7 · the receipt's verifier parameters are the pinned RISC Zero verif
   });
 
   it("build-scripts refuses a receipt made for another verifier before building anything (the claim itself still matches)", () => {
-    const control = buildR0Groth16Scripts({ imageId, journalHash, receiptHex });
+    const control = buildR0Groth16Scripts({ imageId, journalHash, receiptHex, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     expect(control.ok, JSON.stringify(control.issues)).toBe(true);
     const tampered = receiptHex.slice(0, receiptHex.length - 64) + "22".repeat(32);
     expect(parseR0Groth16Receipt(tampered).claimDigest).toBe(parseR0Groth16Receipt(receiptHex).claimDigest);
-    const r = buildR0Groth16Scripts({ imageId, journalHash, receiptHex: tampered });
+    const r = buildR0Groth16Scripts({ imageId, journalHash, receiptHex: tampered, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     expect(r.ok).toBe(false);
     expect(r.issues.map((i) => i.code)).toContain("ZK_RECEIPT_VERIFIER_PARAMETERS_MISMATCH");
     expect(r.issues.find((i) => i.code === "ZK_RECEIPT_VERIFIER_PARAMETERS_MISMATCH")?.message).toMatch(/Nothing was built/);

@@ -67,7 +67,7 @@ describe("EVENT-LEDGER-2 closeout · CL-2 workflow.submitted is recorded only af
       return submit(...args);
     }) as any);
     detach = attachLedgerAppender(ws);
-    const result: any = await sdk.tx.send(signed, LOOPBACK);
+    const result: any = await sdk.tx.send(signed, { url: LOOPBACK, resolveOnFailure: true });
     return { result, signed };
   }
 
@@ -132,9 +132,10 @@ describe("EVENT-LEDGER-2 closeout · CL-2 workflow.submitted is recorded only af
     const sdk = await Hardkas.create({ cwd: ws, autoBootstrap: true, network: "simulated" });
     Object.defineProperty(sdk, "network", { get: () => "simnet", configurable: true });
     const realSend = sdk.tx.send.bind(sdk.tx);
-    vi.spyOn(sdk.tx, "send").mockImplementation((signed: any) => {
+    vi.spyOn(sdk.tx, "send").mockImplementation((signed: any, opts?: any) => {
       asRpcInstance(sdk, LOOPBACK, "simnet");
-      return realSend(asBroadcastable(signed, planOfSigned(ws, signed), "simnet"), LOOPBACK);
+      const nextOpts = typeof opts === "object" && opts ? { ...opts, url: opts.url ?? LOOPBACK } : { url: typeof opts === "string" ? opts : LOOPBACK };
+      return realSend(asBroadcastable(signed, planOfSigned(ws, signed), "simnet"), nextOpts);
     });
     vi.spyOn(sdk.rpc, "submitTransaction").mockImplementation((() => Promise.reject(new Error("RPC request submitTransaction timed out after 5000ms"))) as any);
     const run: any = await sdk.workflow.run({ steps: [{ type: "tx.plan", from: "alice", to: "bob", amount: 10 } as any, { type: "tx.send" } as any] });

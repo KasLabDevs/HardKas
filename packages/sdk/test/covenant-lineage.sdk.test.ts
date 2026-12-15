@@ -112,7 +112,7 @@ describe("V1-ENGINE-2 · sdk.covenants history, lineage, inspect, getState", () 
       { facts }
     );
     const t = await sdk.covenants.sign(plan, { facts, keys });
-    expect((await sdk.covenants.send(t.signed, { facts })).submitted).toBe(false);
+    expect((await sdk.covenants.send(t.signed, { facts, resolveOnFailure: true })).submitted).toBe(false);
     const l = await sdk.covenants.lineage(COVENANT_ID, { facts });
     expect(l.rejected.map((r: any) => r.txId)).toEqual([t.txId]);
     expect(l.transitions.map((r: any) => r.txId)).toEqual([txs[1]]);

@@ -44,7 +44,7 @@ export function createPaymentReceipt(request: PaymentReceiptCreateRequest): Paym
 
   return {
     schema: HardkasSchemas.PaymentReceiptV1,
-    hardkasVersion: "1.0.1",
+    hardkasVersion: "1.0.2",
     version: "v1",
     networkId: asNetworkId(request.networkId ?? "simnet") as unknown as NetworkId,
     mode: "simulator",

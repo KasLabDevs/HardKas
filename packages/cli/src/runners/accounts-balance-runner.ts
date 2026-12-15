@@ -1,7 +1,7 @@
 import { loadHardkasConfig, declaredNodeEndpoint, resolveNodeEndpoint } from "@hardkas/config";
 import { loadRealAccountStore, getRealDevAccount } from "@hardkas/accounts";
 import { JsonWrpcKaspaClient, type KaspaRpcUtxo } from "@hardkas/kaspa-rpc";
-import { formatSompiToKas, type NetworkId } from "@hardkas/core";
+import { declaredNetworkIdOf, formatSompiToKas, type NetworkId } from "@hardkas/core";
 import { partitionCovenantUtxos } from "@hardkas/tx-builder";
 import { invocationWorkspaceRoot, requireExistingWorkspace } from "../workspace-root.js";
 import { HardkasCliError, HardkasExitCode } from "../cli-errors.js";
@@ -44,6 +44,8 @@ export interface AccountsBalanceOptions {
   provider?: string;
   url?: string;
   local?: boolean;
+  /** MB-06: opt in to plaintext ws:// on a non-loopback public network endpoint. */
+  allowInsecureTransport?: boolean;
 }
 
 export async function runAccountsBalance(
@@ -149,13 +151,24 @@ export async function runAccountsBalance(
   } else {
     // TESTNET-PORT-COLLISION-1: the shared endpoint authority — given, declared, a local network's default, or
     // NETWORK_ENDPOINT_REQUIRED before any connection
-    const rpcUrl = resolveNodeEndpoint({ config: loadedConfig.config, networkId: network, explicitUrl: provider.endpoint }).url;
+    const rpcUrl = resolveNodeEndpoint({
+      config: loadedConfig.config,
+      networkId: network,
+      explicitUrl: provider.endpoint,
+      ...(options.allowInsecureTransport === true ? { allowInsecureTransport: true } : {})
+    }).url;
+
+    const effectiveNetwork = declaredNetworkIdOf(loadedConfig.config, network) ?? network;
 
     // M4: the address is judged by its prefix before any connection
-    (await import("./address-network-guard.js")).assertAddressReadable(address, network, "accounts balance");
+    (await import("./address-network-guard.js")).assertAddressReadable(address, effectiveNetwork, "accounts balance");
 
     // NODE-NETWORK-IDENTITY-1: a balance is read only from a node that says it serves the queried network
-    const client = new JsonWrpcKaspaClient({ rpcUrl, expectedNetworkId: network });
+    const client = new JsonWrpcKaspaClient({
+      rpcUrl,
+      expectedNetworkId: effectiveNetwork,
+      ...(options.allowInsecureTransport === true ? { allowInsecureTransport: true } : {})
+    });
 
     try {
       // the total is the node's own (getBalancesByAddresses: one number, whatever the UTXO count)

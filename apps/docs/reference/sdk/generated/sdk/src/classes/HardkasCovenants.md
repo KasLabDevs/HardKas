@@ -6,7 +6,7 @@
 
 # Class: HardkasCovenants
 
-Defined in: [packages/sdk/src/covenants.ts:344](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L344)
+Defined in: packages/sdk/src/covenants.ts:377
 
 HardKAS Covenants — Kaspa L1 Core
 
@@ -42,7 +42,7 @@ https://github.com/kaspanet/rusty-kaspa/blob/master/docs/toccata-guide.md
 
 > **new HardkasCovenants**(`sdk`): `HardkasCovenants`
 
-Defined in: [packages/sdk/src/covenants.ts:345](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L345)
+Defined in: packages/sdk/src/covenants.ts:378
 
 #### Parameters
 
@@ -60,7 +60,7 @@ Defined in: [packages/sdk/src/covenants.ts:345](https://github.com/KasLabDevs/Ha
 
 > **buildCovenant**(`options`): `Promise`\<`CovenantArtifact`\>
 
-Defined in: [packages/sdk/src/covenants.ts:569](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L569)
+Defined in: packages/sdk/src/covenants.ts:602
 
 Build a covenant artifact (legacy compatibility).
 
@@ -100,7 +100,7 @@ plans no covenant deployment (`planDeploy()` refuses with COVENANT_PLAN_UNSUPPOR
 
 > **check**(`plan`, `options?`): `Promise`\<\{ `feeSompi`: `bigint`; `mass`: `any`; `txId`: `string`; `warnings`: readonly `string`[]; \}\>
 
-Defined in: [packages/sdk/src/covenants.ts:897](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L897)
+Defined in: packages/sdk/src/covenants.ts:1043
 
 F1.4 without any private key: what `sign` checks first (the plan's identity, its inputs as the node lists them, the
 compiler's facts, the covenant rules, the fee floor). Nothing is signed or written; `txId` is the id the signed
@@ -126,7 +126,7 @@ transaction will have. Local validation only: the node still executes the script
 
 > **checkCapabilities**(): `Promise`\<`CovenantCapabilityResult`\>
 
-Defined in: [packages/sdk/src/covenants.ts:358](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L358)
+Defined in: packages/sdk/src/covenants.ts:391
 
 Check whether covenant transactions can be built and submitted in this environment.
 
@@ -148,7 +148,7 @@ The v1 engine methods of this class (`planGenesis`, `planTransition`, …) need 
 
 > **checkDraft**(`draft`, `plan`, `account?`): `void`
 
-Defined in: [packages/sdk/src/covenants.ts:924](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L924)
+Defined in: packages/sdk/src/covenants.ts:1070
 
 F1.9 · whether a draft is one HardKAS sealed for this plan, and has slots of `account` (when given): what signing checks before any key.
 
@@ -176,7 +176,7 @@ F1.9 · whether a draft is one HardKAS sealed for this plan, and has slots of `a
 
 > **combineDrafts**(`drafts`, `plan`): `V1TxDraft`
 
-Defined in: [packages/sdk/src/covenants.ts:939](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L939)
+Defined in: packages/sdk/src/covenants.ts:1094
 
 F1.9 · combines drafts signed by different parties: same transaction and slots, every signature verified (one bad signature refuses all).
 
@@ -196,11 +196,35 @@ readonly `V1TxDraft`[]
 
 ***
 
+### composeFacts()
+
+> **composeFacts**(`routes`, `options?`): `V1EngineFacts`
+
+Defined in: packages/sdk/src/covenants.ts:712
+
+Composes contract-specific facts routes over this workspace's default facts resolver.
+
+#### Parameters
+
+##### routes
+
+readonly [`CompositeV1FactsRoute`](../interfaces/CompositeV1FactsRoute.md)[]
+
+##### options?
+
+`Pick`\<`CovenantSignOptions`, `"facts"` \| `"compileRecords"`\> = `{}`
+
+#### Returns
+
+`V1EngineFacts`
+
+***
+
 ### deriveStatus()
 
 > **deriveStatus**(`params`): [`CovenantStatusResult`](../interfaces/CovenantStatusResult.md)
 
-Defined in: [packages/sdk/src/covenants.ts:472](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L472)
+Defined in: packages/sdk/src/covenants.ts:505
 
 Derives deterministic covenant lifecycle status from a transition fact and optional tx observation status.
 
@@ -346,7 +370,7 @@ readonly `string`[]
 
 > **estimateComputeBudget**(`input`, `sign?`): `Promise`\<`V1BudgetEstimate`\>
 
-Defined in: [packages/sdk/src/covenants.ts:885](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L885)
+Defined in: packages/sdk/src/covenants.ts:1031
 
 The upstream estimate of a contract input's compute budget: rusty-kaspa's estimate_script_units_upper_bound over the
 unlock the input will carry (signatures are fixed-size) and the output it spends — a heuristic upper bound, never a
@@ -378,7 +402,7 @@ guarantee (a shortfall is the node's final COMPUTE_BUDGET_INSUFFICIENT). What `c
 
 > **fillDraftFromWallet**(`draft`, `plan`, `request`, `returned`): `V1TxDraft`
 
-Defined in: [packages/sdk/src/covenants.ts:975](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L975)
+Defined in: packages/sdk/src/covenants.ts:1130
 
 R3-C · fills a draft's slots with a browser wallet's signatures: the request must be the one this draft and plan give
 now (WALLET_REQUEST_MISMATCH), what the wallet returned is checked (the same transaction, every asked input signed
@@ -415,7 +439,7 @@ signature, and the draft is combined (`combineDrafts`: every signature verified 
 
 > **finalizeDraft**(`draft`, `plan`, `options?`): `Promise`\<\{ `signed`: `any`; `txId`: `string`; \}\>
 
-Defined in: [packages/sdk/src/covenants.ts:947](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L947)
+Defined in: packages/sdk/src/covenants.ts:1102
 
 F1.9 · finalizes a fully signed draft into the signed artifact (stored next to its plan, as `sign` stores it): F1.4
 again without keys, the slots the ones it derives, every signature verified, the txid the draft's. Send it with `send`.
@@ -444,7 +468,7 @@ again without keys, the slots the ones it derives, every signature verified, the
 
 > **getState**(`covenantId`, `options?`): `Promise`\<[`CovenantStateView`](../interfaces/CovenantStateView.md)\>
 
-Defined in: [packages/sdk/src/covenants.ts:545](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L545)
+Defined in: packages/sdk/src/covenants.ts:578
 
 V1-ENGINE-2 · the current state of a covenant: its outputs the node lists unspent with its covenant id (followed
 through the lineage this workspace recorded: the node has no query by covenant id), their value, and the state each
@@ -470,7 +494,7 @@ holds — declared by the transaction that created it and checked against its ad
 
 > **history**(`covenantId`): `Promise`\<[`CovenantHistory`](../interfaces/CovenantHistory.md)\>
 
-Defined in: [packages/sdk/src/covenants.ts:418](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L418)
+Defined in: packages/sdk/src/covenants.ts:451
 
 V1-ENGINE-2 · what this workspace recorded about a covenant, in lineage order (genesis, the transitions of the
 chain), then the node's final rejections and the transactions signed but never submitted. Artifacts only: no node.
@@ -491,7 +515,7 @@ chain), then the node's final rejections and the transactions signed but never s
 
 > **inspect**(`covenantId`, `options?`): `Promise`\<[`CovenantInspection`](../interfaces/CovenantInspection.md)\>
 
-Defined in: [packages/sdk/src/covenants.ts:395](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L395)
+Defined in: packages/sdk/src/covenants.ts:428
 
 V1-ENGINE-2 · a covenant by its 32-byte id: its lineage (genesis anchored by its recomputed covenant id, transitions
 linked by outpoints, the node's rejections apart) and where it lives now (the tip, checked against the node's
@@ -519,7 +543,7 @@ not seen — only its effect (a findings entry). `verified` is the conjunction o
 
 > **isSupported**(): `Promise`\<`boolean`\>
 
-Defined in: [packages/sdk/src/covenants.ts:383](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L383)
+Defined in: packages/sdk/src/covenants.ts:416
 
 Whether covenant transactions can be built and submitted here: the same answer as
 `capabilities.get().capabilities.covenants` and `checkCapabilities().fullyOperational`.
@@ -534,7 +558,7 @@ Whether covenant transactions can be built and submitted here: the same answer a
 
 > **lineage**(`covenantId`, `options?`): `Promise`\<[`CovenantLineage`](../interfaces/CovenantLineage.md)\>
 
-Defined in: [packages/sdk/src/covenants.ts:436](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L436)
+Defined in: packages/sdk/src/covenants.ts:469
 
 V1-ENGINE-2 · the lineage of a covenant, reconstructed and checked: the genesis anchor (consensus covenant_id
 recomputed from the genesis transaction), the links (every transition spends outputs of the chain), conflicts (an
@@ -561,7 +585,7 @@ addresses (`states: false` skips it; a v1 contract's state needs the pinned silv
 
 > **plan**(`input`): `Promise`\<`any`\>
 
-Defined in: [packages/sdk/src/covenants.ts:594](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L594)
+Defined in: packages/sdk/src/covenants.ts:627
 
 A v1 plan body sealed as a TxPlan artifact (its shape checked) and stored in the workspace.
 
@@ -615,7 +639,7 @@ A v1 plan body sealed as a TxPlan artifact (its shape checked) and stored in the
 
 > **planContractDeploy**(`options`, `sign?`): `Promise`\<`any`\>
 
-Defined in: [packages/sdk/src/covenants.ts:746](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L746)
+Defined in: packages/sdk/src/covenants.ts:892
 
 A contract deployment (no covenant): the funder's coins pay the contract's P2SH output (the record's own state, or
 `state`) and the fee; the change goes back to the funder.
@@ -666,7 +690,7 @@ digest checked), as `hardkas silver deploy` always funded it — a payment to th
 
 > **planContractSpend**(`options`, `sign?`): `Promise`\<`any`\>
 
-Defined in: [packages/sdk/src/covenants.ts:792](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L792)
+Defined in: packages/sdk/src/covenants.ts:938
 
 A contract spend (P2SH, no covenant): the input as the node lists it, the entry and its arguments (signer slots
 filled at signing), the declared payments; the fee is what the payments leave (at least the node's floor, and without
@@ -753,7 +777,7 @@ The address that takes the rest (after the payments and the fee).
 
 > **planDeploy**(`options`): `Promise`\<`any`\>
 
-Defined in: [packages/sdk/src/covenants.ts:516](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L516)
+Defined in: packages/sdk/src/covenants.ts:549
 
 Plan a covenant deployment.
 
@@ -780,7 +804,7 @@ COVENANT_PLAN_UNSUPPORTED
 
 > **planGenesis**(`options`, `sign?`): `Promise`\<`any`\>
 
-Defined in: [packages/sdk/src/covenants.ts:621](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L621)
+Defined in: packages/sdk/src/covenants.ts:654
 
 A covenant genesis plan: the funder's coins (F1.7: mature, no covenant id, not pending; largest first) pay the
 covenant outputs and the fee, the change goes back to it. The fee is the node's floor (F1.2, measured on this very
@@ -802,11 +826,36 @@ transaction) unless a larger one is given.
 
 ***
 
+### planMultiTransition()
+
+> **planMultiTransition**(`options`, `sign?`): `Promise`\<`any`\>
+
+Defined in: packages/sdk/src/covenants.ts:707
+
+Transitions multiple distinct covenant families atomically in one v1 transaction (e.g. an AMM covenant + KCC-20
+token covenant), placing each family's authorizing input index and continuations in `nextState`.
+
+#### Parameters
+
+##### options
+
+[`CovenantMultiTransitionOptions`](../interfaces/CovenantMultiTransitionOptions.md)
+
+##### sign?
+
+`CovenantSignOptions` = `{}`
+
+#### Returns
+
+`Promise`\<`any`\>
+
+***
+
 ### planSpend()
 
 > **planSpend**(`options`): `Promise`\<`any`\>
 
-Defined in: [packages/sdk/src/covenants.ts:532](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L532)
+Defined in: packages/sdk/src/covenants.ts:565
 
 Plan a covenant spend.
 
@@ -833,7 +882,7 @@ COVENANT_PLAN_UNSUPPORTED
 
 > **planTransition**(`options`, `sign?`): `Promise`\<`any`\>
 
-Defined in: [packages/sdk/src/covenants.ts:649](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L649)
+Defined in: packages/sdk/src/covenants.ts:688
 
 A covenant transition plan: its inputs as the node lists them (amount, covenant id), the continuations the
 contract's template holding their states (encoded, silverscript-abi), declared payments, and the fee from the funder's
@@ -860,7 +909,7 @@ upstream estimate when asked for ("estimate"); else V1_COMPUTE_BUDGET_REQUIRED.
 
 > **prepareDraft**(`plan`, `options?`): `Promise`\<`V1TxDraft`\>
 
-Defined in: [packages/sdk/src/covenants.ts:919](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L919)
+Defined in: packages/sdk/src/covenants.ts:1065
 
 F1.9 · a draft of a v1 plan: F1.4 against the node now (each slot's key from the account store, no private key read), its slots unsigned.
 
@@ -884,7 +933,7 @@ F1.9 · a draft of a v1 plan: F1.4 against the node now (each slot's key from th
 
 > **send**(`signed`, `options?`): `Promise`\<`any`\>
 
-Defined in: [packages/sdk/src/covenants.ts:997](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L997)
+Defined in: packages/sdk/src/covenants.ts:1161
 
 F1.6 · sends a signed v1 artifact: the one send of every HardKAS transaction (sdk.tx.send).
 
@@ -908,7 +957,7 @@ F1.6 · sends a signed v1 artifact: the one send of every HardKAS transaction (s
 
 > **sign**(`plan`, `options?`): `Promise`\<\{ `feeSompi`: `bigint`; `mass`: `any`; `signed`: `any`; `txId`: `string`; `warnings`: readonly `string`[]; \}\>
 
-Defined in: [packages/sdk/src/covenants.ts:907](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L907)
+Defined in: packages/sdk/src/covenants.ts:1053
 
 F1.5 · signs a v1 plan with the engine: F1.4 against the node first (no key read for a plan it refuses), then each
 key once. The signed artifact is stored next to its plan.
@@ -933,7 +982,7 @@ key once. The signed artifact is stored next to its plan.
 
 > **signDraft**(`draft`, `plan`, `account`, `options?`): `Promise`\<`V1TxDraft`\>
 
-Defined in: [packages/sdk/src/covenants.ts:932](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L932)
+Defined in: packages/sdk/src/covenants.ts:1078
 
 F1.9 · signs `account`'s slots (its key checked against each slot; each signature verified before the draft keeps it). The key is read after the draft is checked.
 
@@ -965,7 +1014,7 @@ F1.9 · signs `account`'s slots (its key checked against each slot; each signatu
 
 > **walletDraftRequest**(`draft`, `plan`, `address`): `Promise`\<[`WalletSignRequest`](../interfaces/WalletSignRequest.md)\>
 
-Defined in: [packages/sdk/src/covenants.ts:961](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/covenants.ts#L961)
+Defined in: packages/sdk/src/covenants.ts:1116
 
 R3-C · the request a browser wallet signs for its slots of a v1 draft (`connectBrowserWallet(...).signTransaction`):
 the draft checked as sealed for this plan, the slots checked against the key of `address` (a Schnorr P2PK address on

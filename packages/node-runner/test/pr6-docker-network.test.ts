@@ -96,7 +96,7 @@ describe("PR 6: Docker Runner Hardening", () => {
   // RPC); it names the lockdown. Still refused before anything runs: no docker call at all
   it("should fail for mainnet", async () => {
     const runner = new DockerKaspadRunner({ network: "mainnet" });
-    await expect(runner.start()).rejects.toThrow(/NODE_MANAGEMENT_MAINNET_FORBIDDEN[\s\S]*MAINNET_CONNECTION_DISABLED/);
+    await expect(runner.start()).rejects.toThrow(/MAINNET_CONNECTION_DISABLED[\s\S]*NODE_MANAGEMENT_MAINNET_FORBIDDEN/);
     expect((execa as any).mock.calls.filter((c: any) => c[1]?.[0] === "run")).toEqual([]);
   });
 });

@@ -13,7 +13,7 @@ import {
  *
  * Since HardKAS uses an approximate GHOSTDAG engine, we compare it against
  * a set of "Reference Fixtures" that represent the expected ordering of
- * specific DAG structures according to the Kaspa protocol GHOSTDAG algorithm (K=18).
+ * specific DAG structures according to the Kaspa protocol GHOSTDAG algorithm (the engine's default K, 124).
  */
 describe("GHOSTDAG Differential Tests (Reference Fixtures)", () => {
   const engine = new ApproxGhostdagEngine(DEFAULT_K);

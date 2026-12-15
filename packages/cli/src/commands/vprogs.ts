@@ -3,7 +3,7 @@ import { getOutput } from "../output.js";
 
 export function registerVprogsCommands(program: Command) {
   const vprogs = program
-    .command("vprogs")
+    .command("vprogs", { hidden: true })
     .description("vProgs inspect-only builder surface (Outputs JSON by default)");
 
   vprogs

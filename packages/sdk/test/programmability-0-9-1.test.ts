@@ -54,7 +54,26 @@ describe("0.13.0-rc.3 programmability SDK surface", () => {
 
     expect(result.ok).toBe(true);
     expect(result.status).toBe("PROGRAMMABILITY_APP_PLAN_READY");
-    expect(result.sdkSurfaces).toContain("hardkas.zk.*");
+    expect(result.sdkSurfaces).toContain("hardkas.experimental.zk.*");
     expect(result.claims.vProgsRuntime).toBe("NOT_CLAIMED");
+  });
+
+  // External finding #12 (2-dic): every SDK surface an app plan names exists where the plan says. They had moved under
+  // `hardkas.experimental` while the plan (and the templates it points to) still named them at the top level.
+  it("every SDK surface an app plan names resolves on an SDK instance", async () => {
+    const sdk = await Hardkas.create({ cwd: workspaceRoot, network: "simulated", autoBootstrap: true });
+    const prog = new HardkasProgrammability(sdk);
+    for (const kind of ["silver", "zk", "vprog", "full-lab"] as const) {
+      for (const surface of prog.app.plan({ kind }).sdkSurfaces) {
+        const segments = surface.replace(/(\(\)|\.\*)$/, "").split(".");
+        expect(segments[0], surface).toBe("hardkas");
+        let at: any = sdk;
+        for (const segment of segments.slice(1)) {
+          at = at?.[segment];
+          expect(at, `${surface} (at ${segment})`).toBeDefined();
+        }
+        if (surface.endsWith("()")) expect(typeof at, surface).toBe("function");
+      }
+    }
   });
 });

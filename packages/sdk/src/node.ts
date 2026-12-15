@@ -1,5 +1,5 @@
 import { Hardkas } from "./index.js";
-import { HardkasError, getCoinbaseMaturity, CPUMINER_REFERENCE_IMAGE, CANONICAL_LOCALNET, isMainnetNetworkId, declaredNetworkIdOf } from "@hardkas/core";
+import { HardkasError, getCoinbaseMaturity, CPUMINER_REFERENCE_IMAGE, CANONICAL_LOCALNET, isMainnetNetworkId, declaredNetworkIdOf, assertMainnetNodeManagementDisabled } from "@hardkas/core";
 import { assertSdkMayConnect } from "./mainnet-lockdown.js";
 import { describeWaitError, isWaitDecisiveError } from "./waiters.js";
 import { DockerKaspadRunner, KaspadNodeStatus, minerContainerNameFor, requireNodeIdentity } from "@hardkas/node-runner";
@@ -45,7 +45,7 @@ export class HardkasNodeApi {
    * Throws `NODE_MANAGEMENT_MAINNET_FORBIDDEN` if attempted on mainnet.
    */
   public async start(options?: HardkasNodeStartOptions): Promise<KaspadNodeStatus> {
-    // MAINNET TOTAL LOCKDOWN: a mainnet node would sync from mainnet peers — any spelling, any alias that declares it
+    // MAINNET POLICY: a mainnet node would sync from mainnet peers — any spelling, any alias that declares it
     if (isMainnetNetworkId(this.sdk.network) || isMainnetNetworkId(declaredNetworkIdOf(this.sdk.config.config, this.sdk.network)) || isMainnetNetworkId(options?.network)) {
       throw new HardkasError(
         "NETWORK_ACCOUNT_MISMATCH",
@@ -126,7 +126,8 @@ export class HardkasNodeApi {
     options?: FundDevWalletsOptions
   ): Promise<void> {
     if (wallets.length === 0) return;
-    // MAINNET TOTAL LOCKDOWN: funding polls the node (UTXOs, DAA score)
+    // PERMANENT MB-01 / dev-only guard: never fund or manage dev wallets on mainnet
+    assertMainnetNodeManagementDisabled([this.sdk.network], "sdk.node.fundDevWallets");
     assertSdkMayConnect(this.sdk, "sdk.node.fundDevWallets");
 
     const primaryInput = wallets[0];
@@ -285,7 +286,11 @@ export class HardkasNodeApi {
     timeoutMs?: number;
     addresses?: string[];
   }): Promise<{ settled: boolean; evidence: string; samples: number }> {
-    // MAINNET TOTAL LOCKDOWN: settlement polls the node's DAA score
+    // MB-01: local node/settlement management is permanently disabled on mainnet
+    assertMainnetNodeManagementDisabled(
+      [this.sdk.network, declaredNetworkIdOf(this.sdk.config.config, this.sdk.network)],
+      "sdk.node.waitForSettlement"
+    );
     assertSdkMayConnect(this.sdk, "sdk.node.waitForSettlement");
     const stableSamples = options?.stableSamples ?? 3;
     const intervalMs = options?.intervalMs ?? 1000;

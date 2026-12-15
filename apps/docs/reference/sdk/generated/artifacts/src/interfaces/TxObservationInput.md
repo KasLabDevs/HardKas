@@ -6,7 +6,7 @@
 
 # Interface: TxObservationInput
 
-Defined in: [packages/artifacts/src/tx-observation.ts:92](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-observation.ts#L92)
+Defined in: packages/artifacts/src/tx-observation.ts:92
 
 ## Properties
 
@@ -14,7 +14,7 @@ Defined in: [packages/artifacts/src/tx-observation.ts:92](https://github.com/Kas
 
 > `optional` **assumptionLevel?**: `string`
 
-Defined in: [packages/artifacts/src/tx-observation.ts:103](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-observation.ts#L103)
+Defined in: packages/artifacts/src/tx-observation.ts:103
 
 ***
 
@@ -22,7 +22,7 @@ Defined in: [packages/artifacts/src/tx-observation.ts:103](https://github.com/Ka
 
 > **evidence**: `object`[]
 
-Defined in: [packages/artifacts/src/tx-observation.ts:100](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-observation.ts#L100)
+Defined in: packages/artifacts/src/tx-observation.ts:100
 
 #### method
 
@@ -42,7 +42,7 @@ Defined in: [packages/artifacts/src/tx-observation.ts:100](https://github.com/Ka
 
 > `optional` **execution?**: `object`
 
-Defined in: [packages/artifacts/src/tx-observation.ts:95](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-observation.ts#L95)
+Defined in: packages/artifacts/src/tx-observation.ts:95
 
 #### domain
 
@@ -62,7 +62,7 @@ Defined in: [packages/artifacts/src/tx-observation.ts:95](https://github.com/Kas
 
 > **finding**: \{ `feeSompi?`: `string`; `isOrphan`: `boolean`; `scanComplete?`: `boolean`; `scannedChainBlocks?`: `number`; `scannedFrom?`: `string`; `scannedTo?`: `string`; `type`: `"mempool_entry"`; \} \| \{ `type`: `"mempool_absent"`; \} \| \{ `acceptingBlockHash`: `string`; `acceptingBlueScore`: `string`; `acceptingDaaScore?`: `string`; `confirmationsBlue`: `string`; `confirmationsDaa?`: `string`; `removedAcceptingBlockHash?`: `string`; `type`: `"chain_accepted"`; \} \| \{ `acceptingBlockHash`: `string`; `type`: `"chain_removed"`; \} \| \{ `acceptingBlockHash`: `string`; `acceptingBlueScore`: `string`; `confirmationsBlue`: `string`; `finalityDepth`: `string`; `type`: `"finality_reached"`; \} \| \{ `reason`: `string`; `type`: `"pruned_unobservable"`; \} \| \{ `scannedChainBlocks?`: `number`; `scannedFrom?`: `string`; `scannedTo?`: `string`; `type`: `"not_found"`; \} \| \{ `receiptArtifactId`: `string`; `type`: `"synthetic_executed"`; \}
 
-Defined in: [packages/artifacts/src/tx-observation.ts:99](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-observation.ts#L99)
+Defined in: packages/artifacts/src/tx-observation.ts:99
 
 #### Union Members
 
@@ -199,7 +199,7 @@ The last chain block the scan reached: the next observation's cursor.
 
 > **mode**: `"rpc"` \| `"simulator"` \| `"localnet"`
 
-Defined in: [packages/artifacts/src/tx-observation.ts:94](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-observation.ts#L94)
+Defined in: packages/artifacts/src/tx-observation.ts:94
 
 ***
 
@@ -207,7 +207,7 @@ Defined in: [packages/artifacts/src/tx-observation.ts:94](https://github.com/Kas
 
 > **networkId**: `"simnet"` \| `"mainnet"` \| `"testnet-10"` \| `"testnet-11"` \| `"testnet-12"` \| `"simnet-1"` \| `"devnet"` \| `"simulated"` \| `"igra"`
 
-Defined in: [packages/artifacts/src/tx-observation.ts:93](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-observation.ts#L93)
+Defined in: packages/artifacts/src/tx-observation.ts:93
 
 ***
 
@@ -215,7 +215,7 @@ Defined in: [packages/artifacts/src/tx-observation.ts:93](https://github.com/Kas
 
 > **observer**: `object`
 
-Defined in: [packages/artifacts/src/tx-observation.ts:97](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-observation.ts#L97)
+Defined in: packages/artifacts/src/tx-observation.ts:97
 
 #### capabilities
 
@@ -234,6 +234,12 @@ Defined in: [packages/artifacts/src/tx-observation.ts:97](https://github.com/Kas
 > **description**: `string`
 
 Interim until D-Q1.a: describes the observer; it does NOT identify a node cryptographically.
+
+#### isSynced?
+
+> `optional` **isSynced?**: `boolean`
+
+MB-05: node sync state reported by getServerInfo at observation time (unsynced nodes cannot upgrade status).
 
 #### kind
 
@@ -256,13 +262,19 @@ a node cryptographically (D-Q1.a stays blocked).
 
 > `optional` **serverVersion?**: `string`
 
+#### transport?
+
+> `optional` **transport?**: `"tls"` \| `"plaintext"`
+
+MB-06: transport security of the RPC connection ("tls" vs "plaintext").
+
 ***
 
 ### point
 
 > **point**: `object`
 
-Defined in: [packages/artifacts/src/tx-observation.ts:98](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-observation.ts#L98)
+Defined in: packages/artifacts/src/tx-observation.ts:98
 
 #### pruningPointHash?
 
@@ -286,7 +298,7 @@ Defined in: [packages/artifacts/src/tx-observation.ts:98](https://github.com/Kas
 
 > `optional` **rpcUrl?**: `string`
 
-Defined in: [packages/artifacts/src/tx-observation.ts:101](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-observation.ts#L101)
+Defined in: packages/artifacts/src/tx-observation.ts:101
 
 ***
 
@@ -294,7 +306,7 @@ Defined in: [packages/artifacts/src/tx-observation.ts:101](https://github.com/Ka
 
 > **subject**: `object`
 
-Defined in: [packages/artifacts/src/tx-observation.ts:96](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-observation.ts#L96)
+Defined in: packages/artifacts/src/tx-observation.ts:96
 
 #### submissionArtifactId?
 
@@ -310,4 +322,4 @@ Defined in: [packages/artifacts/src/tx-observation.ts:96](https://github.com/Kas
 
 > `optional` **workflowId?**: `string`
 
-Defined in: [packages/artifacts/src/tx-observation.ts:102](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-observation.ts#L102)
+Defined in: packages/artifacts/src/tx-observation.ts:102

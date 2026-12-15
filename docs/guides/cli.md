@@ -38,8 +38,9 @@ hardkas simulator fund alice --amount 1000
 
 `simulator fund` adds synthetic UTXOs on the simulated ledger. On simnet, fund a
 real account with `hardkas localnet fund <account>` (mined, or with `--treasury`
-from the localnet Treasury). `accounts fund` is deprecated. Mainnet is locked
-down: HardKAS is not a mainnet wallet.
+from the localnet Treasury). `accounts fund` is deprecated. HardKAS is not a
+mainnet wallet: it holds no mainnet key, and HardKAS 1.0.2 signs and sends nothing on
+mainnet.
 
 ## 3. Artifacts
 

@@ -14,7 +14,7 @@ All commands below are checked against the Commander CLI inventory (`apps/docs/d
 ## 1. Send KAS on `simnet` and Confirm the Transaction
 
 - **Goal:** Send a real KAS payment on `simnet` and confirm inclusion via an independent node query.
-- **Supported environments:** `simnet` (verified), `simulated` (synthetic only), `testnet-10` (experimental opt-in). Mainnet is blocked.
+- **Supported environments:** `simnet` (verified), `simulated` (synthetic only), `testnet-10` (experimental opt-in). Not mainnet: this workflow signs with a HardKAS key, which mainnet refuses (`MAINNET_SIGNING_DISABLED`).
 - **Prerequisites:**
   - Running `rusty-kaspad` `v2.1.0` simnet node (e.g. `hardkas localnet start --profile toccata-v2` on `ws://127.0.0.1:18210`, or your own node configured in `hardkas.config.ts`).
   - Funded sender account on `simnet` with mature UTXOs (coinbase outputs require 1,000 DAA maturity on simnet) and `HARDKAS_PASSWORD` set in the environment.
@@ -25,7 +25,7 @@ All commands below are checked against the Commander CLI inventory (`apps/docs/d
 
 ```bash
 export HARDKAS_PASSWORD='choose-a-simnet-password'
-hardkas accounts real import --name payer --address <kaspasim:sender> --network simnet --private-key-env PK --password-env HARDKAS_PASSWORD
+hardkas accounts real import --name payer --address <kaspasim:sender> --network simnet --private-key-env PK --password-env HARDKAS_PASSWORD --acknowledge-key-reuse
 hardkas tx send --from payer --to <kaspasim:recipient> --amount 10 --network simnet --url ws://<host>:18210 --password-env HARDKAS_PASSWORD --yes --wait --json
 ```
 
@@ -71,14 +71,14 @@ hardkas silver spend .hardkas/artifacts/silver/silverDeploy-<id>.json --entry re
 - **Verification:** `silver verify` prints `REPRODUCED <hash> with silverc v1.0.0`. `silver deploy` and `silver spend` write `.hardkas/artifacts/silver/silverDeploy-*.json` and `silverSpend-*.json`; verify consensus depth with `hardkas artifact verify <record> --network simnet --require consensus`.
 - **Important distinction (`silver test` vs node validation):**
   - `hardkas silver test` runs the local `cli-debugger` runner (`SCRIPT_VM`, labelled `UNVERIFIED`, requires `--allow-unverified-runner`). **It is NOT independent consensus proof.**
-  - `hardkas silver test --on-node --network simnet` (experimental) executes reproducible cases as real node transactions and records node verdicts.
+  - `hardkas silver test --on-node --network simnet` (preview) executes reproducible cases as real node transactions and records node verdicts.
 
 ---
 
 ## 3. Perform Valid and Invalid Covenant Transitions Against a Real Node
 
 - **Goal:** Create a Toccata 1:1 auth-bound covenant (`v1` transaction) on `simnet`, advance it with a valid state transition, and verify that an invalid transition is rejected by `rusty-kaspad` consensus.
-- **Supported environments:** `simnet` (verified for 1:1 auth-bound transitions). 1:N / N:M / termination (`silver covenant start|advance`) are **experimental**.
+- **Supported environments:** `simnet` (verified for 1:1 auth-bound transitions). 1:N / N:M / termination (`silver covenant start|advance`) are **preview**.
 - **Prerequisites:** Compiled `.sil` covenant artifact (e.g. `Counter` with `#[covenant(binding = auth, from = 1, to = 1, mode = transition)]`), funded account `alice`, running `rusty-kaspad 2.1.0` simnet node with miner active.
 
 ### Step A — Genesis & Valid Transition
@@ -188,7 +188,7 @@ Use the **CLI** when orchestrating environments, keystores, or SilverScript tool
 | Payments & batching in app logic | `hardkas tx plan` / `sign` / `send` / `wait` | `sdk.tx.plan`, `sign`, `send`, `waitForConfirmations` | Both use the `kaspa-wasm` Generator and emit artifacts. |
 | Capability discovery before execution | `hardkas doctor --json`, `hardkas silver doctor --json` | `sdk.capabilities.get()` | Always check capabilities first. |
 | SilverScript compile / P2SH / 1:1 covenant | `hardkas silver compile` / `deploy` / `spend` / `covenant` | `sdk.experimental.silver.*` | CLI is fastest for scripts & ops; SDK for custom tests. |
-| Complex v1 covenants (1:N, N:M) | `hardkas silver covenant start` / `advance` (experimental) | `sdk.covenants.*` (experimental) | Requires explicit v1 compute budget & fee. |
+| Complex v1 covenants (1:N, N:M) | `hardkas silver covenant start` / `advance` (preview) | `sdk.covenants.*` (preview) | Requires explicit v1 compute budget & fee. |
 
 ---
 

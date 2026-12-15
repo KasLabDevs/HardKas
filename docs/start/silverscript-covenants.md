@@ -16,8 +16,9 @@ confirm):
 2. **A covenant** (Toccata, transaction v1): compile → genesis → transition.
 
 Everything here is real-node evidence about your simnet node only. Mainnet is
-refused (`SILVERSCRIPT_MAINNET_NOT_ENABLED`); testnet-10 is not evidenced for
-these commands. The model behind each step (compile records, covenant ids,
+refused (`SILVERSCRIPT_MAINNET_NOT_ENABLED`); on testnet-10 these commands were
+exercised in dated maintainer runs, not by this walkthrough
+([evidence index](../community/rc-0.13.0-rc.1/EVIDENCE_INDEX.md)). The model behind each step (compile records, covenant ids,
 transaction v1 and compute budgets) is in the
 [SilverScript and Toccata covenants guide](../guides/silverscript-covenants/index.md).
 
@@ -267,10 +268,10 @@ workspace did not record is seen only by its effect.
 ## What is not covered
 
 - **Covenant shapes other than 1:1** (1:N fan-out, N:M, termination) and
-  KCC-20 tokens are experimental and not covered by this walkthrough: they are
+  KCC-20 tokens are preview and not covered by this walkthrough: they are
   built by the SDK's v1 engine (`sdk.covenants`, `hardkas silver engine`) and,
   from the CLI, by `silver covenant start|advance`
-  ([covenant genesis and transition](../guides/silverscript-covenants/covenant-genesis-and-transition.md#3-several-outputs-and-other-shapes-experimental))
+  ([covenant genesis and transition](../guides/silverscript-covenants/covenant-genesis-and-transition.md#3-several-outputs-and-other-shapes-preview))
   and `kcc20 deploy|transfer|balance` ([KCC-20](../reference/kcc.md));
   proven on a real simnet node by the repository's node suites
   ([Covenants status](../status/covenants-status.md)).
@@ -280,11 +281,12 @@ workspace did not record is seen only by its effect.
   SilverScript runner (`cli-debugger`), which upstream does not publish as a
   binary. A local build is labelled UNVERIFIED and runs only with
   `--allow-unverified-runner`; its verdicts are never a node's acceptance.
-  `silver test --on-node` (experimental) asks a node instead: each case it can
+  `silver test --on-node` (preview) asks a node instead: each case it can
   reproduce runs as the real transaction it describes, and the record carries
   the node's verdict and txid; a case it cannot reproduce has no verdict.
-- **Testnet-10 and mainnet**: not evidenced for these commands; mainnet is
-  refused.
+- **Testnet-10 and mainnet**: this walkthrough was run on simnet only. The
+  same commands were exercised on Testnet-10 in dated maintainer runs with test
+  funds ([What works in this release](./what-works.md)); mainnet is refused.
 
 ## Next
 

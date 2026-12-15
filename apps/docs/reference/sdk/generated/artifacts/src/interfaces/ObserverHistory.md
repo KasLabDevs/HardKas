@@ -6,7 +6,7 @@
 
 # Interface: ObserverHistory
 
-Defined in: [packages/artifacts/src/tx-status.ts:81](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L81)
+Defined in: packages/artifacts/src/tx-status.ts:86
 
 ## Properties
 
@@ -14,7 +14,7 @@ Defined in: [packages/artifacts/src/tx-status.ts:81](https://github.com/KasLabDe
 
 > `optional` **acceptingBlockHash?**: `string`
 
-Defined in: [packages/artifacts/src/tx-status.ts:84](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L84)
+Defined in: packages/artifacts/src/tx-status.ts:89
 
 ***
 
@@ -22,7 +22,7 @@ Defined in: [packages/artifacts/src/tx-status.ts:84](https://github.com/KasLabDe
 
 > `optional` **confirmations?**: `object`
 
-Defined in: [packages/artifacts/src/tx-status.ts:85](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L85)
+Defined in: packages/artifacts/src/tx-status.ts:90
 
 #### blue
 
@@ -42,7 +42,7 @@ Defined in: [packages/artifacts/src/tx-status.ts:85](https://github.com/KasLabDe
 
 > `optional` **finality?**: `object`
 
-Defined in: [packages/artifacts/src/tx-status.ts:86](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L86)
+Defined in: packages/artifacts/src/tx-status.ts:91
 
 #### asObservedAt
 
@@ -76,11 +76,21 @@ Final according to the observed Kaspa virtual-chain finality rule at THIS observ
 
 ***
 
+### isSynced?
+
+> `optional` **isSynced?**: `boolean`
+
+Defined in: packages/artifacts/src/tx-status.ts:95
+
+MB-05: latest reported sync flag for this observer, if any.
+
+***
+
 ### latestPoint
 
 > **latestPoint**: `object`
 
-Defined in: [packages/artifacts/src/tx-status.ts:87](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L87)
+Defined in: packages/artifacts/src/tx-status.ts:92
 
 #### sinkBlueScore
 
@@ -100,7 +110,7 @@ Defined in: [packages/artifacts/src/tx-status.ts:87](https://github.com/KasLabDe
 
 > **observationArtifactIds**: `string`[]
 
-Defined in: [packages/artifacts/src/tx-status.ts:88](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L88)
+Defined in: packages/artifacts/src/tx-status.ts:93
 
 ***
 
@@ -108,7 +118,7 @@ Defined in: [packages/artifacts/src/tx-status.ts:88](https://github.com/KasLabDe
 
 > **observerId**: `string`
 
-Defined in: [packages/artifacts/src/tx-status.ts:82](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L82)
+Defined in: packages/artifacts/src/tx-status.ts:87
 
 ***
 
@@ -116,7 +126,7 @@ Defined in: [packages/artifacts/src/tx-status.ts:82](https://github.com/KasLabDe
 
 > **reasons**: `string`[]
 
-Defined in: [packages/artifacts/src/tx-status.ts:89](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L89)
+Defined in: packages/artifacts/src/tx-status.ts:98
 
 ***
 
@@ -124,4 +134,14 @@ Defined in: [packages/artifacts/src/tx-status.ts:89](https://github.com/KasLabDe
 
 > **status**: [`ObserverHistoryStatus`](../type-aliases/ObserverHistoryStatus.md)
 
-Defined in: [packages/artifacts/src/tx-status.ts:83](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L83)
+Defined in: packages/artifacts/src/tx-status.ts:88
+
+***
+
+### unsyncedObservationsIgnored?
+
+> `optional` **unsyncedObservationsIgnored?**: `number`
+
+Defined in: packages/artifacts/src/tx-status.ts:97
+
+MB-05: count of observations skipped for chain/finality status promotion because `observer.isSynced === false`.

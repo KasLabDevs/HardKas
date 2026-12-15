@@ -20,7 +20,7 @@ The step-by-step walkthrough, with real output from a node, is
 | Simulator (`network: "simulated"`) | A local UTXO ledger: synthetic accounts and txids | Your planning code, amounts and artifact flow | **Anything about a script.** The simulator does not execute Kaspa script: a covenant's conditions, signatures and timelocks are not evaluated there |
 | SilverScript runner (`silver test`, experimental) | The script engine on scenario transactions (a local build, UNVERIFIED) | That the contract's logic accepts or refuses a case (`SCRIPT_VM`) | Transaction validity: the node's rules, fees, mass |
 | Your own simnet node (`rusty-kaspad` 2.1.0 in Docker) | The real node's script engine and mempool rules | That this node accepted (or rejected) the exact transaction: the script ran, signatures and conditions were checked | Behaviour on a public network, fee markets, reorgs across many nodes |
-| Testnet-10 (opt-in, test funds) | A public network | Acceptance by public nodes | Mainnet: HardKAS never signs, sends or connects there in this release |
+| Testnet-10 (opt-in, test funds) | A public network | Acceptance by public nodes | Mainnet: HardKAS refuses covenants there (`SILVERSCRIPT_MAINNET_NOT_ENABLED`) |
 
 Test covenant logic on a real simnet node. Use the simulator for the code around it.
 
@@ -46,14 +46,14 @@ npx hardkas silver covenant inspect <covenantId> --network simnet
 npx hardkas artifact verify .hardkas/artifacts/silver --recursive
 ```
 
-The covenant commands, and the experimental `silver covenant start` and `advance` for 1:N, N:M and termination, are
+The covenant commands, and the preview `silver covenant start` and `advance` for 1:N, N:M and termination, are
 described in [covenant genesis and transition](./silverscript-covenants/covenant-genesis-and-transition.md).
 
 A test that a covenant **refuses** something is a test that the node rejects a transaction. Build the transaction that
 breaks the rule, send it to your simnet node, and assert the rejection. The repository's node suites work this way (for
 example `packages/sdk/test/construction-vectors-node.simnet.test.ts`).
 
-`silver test --on-node` (experimental) runs a contract's test cases as real transactions on a node: each case HardKAS can
+`silver test --on-node` (preview) runs a contract's test cases as real transactions on a node: each case HardKAS can
 reproduce becomes the transaction it describes, and the record carries the node's verdict and txid; a case it cannot
 reproduce has no verdict (`SILVER_TEST_NOT_REPRODUCIBLE`), never a pass.
 

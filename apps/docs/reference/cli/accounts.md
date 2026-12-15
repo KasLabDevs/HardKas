@@ -45,7 +45,7 @@ description: "Reference for the hardkas accounts commands (list, real init, real
 
 - `--name &lt;name&gt;`: Account name: letters, digits, _ and - (default: default)
 - `--address &lt;address&gt;`: Kaspa address
-- `--network &lt;network&gt;`: Network the key is for (default: the address's: kaspasim simnet, kaspadev devnet; a kaspatest address needs testnet-&lt;n&gt; here or in the workspace). A mainnet network or address is refused while mainnet is locked down (MAINNET_SIGNING_DISABLED)
+- `--network &lt;network&gt;`: Network the key is for (default: the address's: kaspasim simnet, kaspadev devnet; a kaspatest address needs testnet-&lt;n&gt; here or in the workspace). A mainnet network or address is refused: HardKAS takes no mainnet key (MAINNET_SIGNING_DISABLED)
 - `--private-key &lt;hex&gt;`: Deprecated. Unsafe: may leak through shell history. Prefer --private-key-stdin or --private-key-env.
 - `--private-key-stdin` (Default: `false`): Read private key from stdin
 - `--private-key-env &lt;env&gt;`: Read private key from environment variable
@@ -54,6 +54,7 @@ description: "Reference for the hardkas accounts commands (list, real init, real
 - `--unsafe-plaintext` (Default: `false`): Store private key in plaintext (legacy/discouraged)
 - `--fixture &lt;name&gt;`: Import deterministic fixture test account
 - `--ecdsa` (Default: `false`): The key is imported as an ECDSA account: --address must be its ECDSA P2PK address (an ECDSA address without this flag is refused: ACCOUNT_KEY_SCHEME_MISMATCH). Default: Schnorr
+- `--acknowledge-key-reuse` (Default: `false`): Confirm that what you import holds no mainnet funds: the same key controls its mainnet address, and a Kaspa signature does not name its network (required; nothing is read without it). Not needed with --fixture
 - `--yes` (Default: `false`): Skip confirmation for unsafe operations
 - `--wait-lock` (Default: `false`): Wait for workspace lock if held
 - `--lock-timeout &lt;ms&gt;` (Default: `30000`): Lock wait timeout in ms
@@ -126,7 +127,7 @@ description: "Reference for the hardkas accounts commands (list, real init, real
 
 - `--name &lt;name&gt;`: Base name for account(s)
 - `--count &lt;number&gt;` (Default: `1`): Number of accounts to generate
-- `--network &lt;network&gt;` (Default: `simnet`): Kaspa network (simnet, testnet-10; mainnet is refused while mainnet is locked down: MAINNET_SIGNING_DISABLED)
+- `--network &lt;network&gt;` (Default: `simnet`): Kaspa network (simnet, testnet-10; mainnet is refused: HardKAS makes no mainnet key, MAINNET_SIGNING_DISABLED)
 - `--password-stdin` (Default: `false`): Read keystore password from stdin
 - `--password-env &lt;env&gt;`: Read password from environment variable
 - `--unsafe-plaintext` (Default: `false`): Generate accounts in plaintext (legacy/discouraged)
@@ -153,6 +154,7 @@ description: "Reference for the hardkas accounts commands (list, real init, real
 - `--network &lt;name&gt;`: Kaspa network name (default: the workspace's default target)
 - `--provider &lt;type&gt;` (Default: `auto`): Provider mode (auto, rpc, simulated)
 - `--url &lt;url&gt;`: RPC URL (optional override)
+- `--insecure-transport` (Default: `false`): Allow plaintext ws:// on a non-loopback public network endpoint (UNSAFE)
 - `--local` (Default: `false`): Read the simulator state file (.hardkas/localnet.json) instead of a node
 - `--json` (Default: `false`): Output as JSON
 
@@ -178,7 +180,7 @@ description: "Reference for the hardkas accounts commands (list, real init, real
 
 ### Synopsis (Generated)
 
-**Purpose:** Consolidate dust UTXOs into a single UTXO alpha
+**Purpose:** Merge an account's UTXOs, smallest first, in batches (each batch one transaction to the account's own address); without --execute it only estimates the batches preview
 
 #### Arguments
 
@@ -189,13 +191,13 @@ description: "Reference for the hardkas accounts commands (list, real init, real
 - `--network &lt;name&gt;`: Kaspa network name
 - `--provider &lt;type&gt;` (Default: `auto`): Provider mode (auto, rpc, simulated)
 - `--url &lt;url&gt;`: RPC URL (optional override)
-- `--target-utxos &lt;n&gt;` (Default: `20`): Target number of UTXOs to leave behind
-- `--batch-size &lt;n&gt;` (Default: `256`): Number of UTXOs to consolidate per batch (max 512)
+- `--target-utxos &lt;n&gt;` (Default: `20`): Stop once the account holds this many UTXOs or fewer (the last batch can leave fewer); an account that already holds this many or fewer is left as it is
+- `--batch-size &lt;n&gt;` (Default: `70`): UTXOs per batch, one transaction each. One standard transaction holds at most 88 Schnorr inputs: a larger batch is refused when it is planned (MULTI_TRANSACTION_PLAN_REQUIRED), before anything is signed
 - `--min-utxo &lt;sompi&gt;`: Minimum UTXO size to consolidate in sompi
 - `--dry-run`: Only estimate batches (default if --execute is not provided)
 - `--execute`: Execute the consolidation (requires --yes to broadcast)
 - `--yes`: Confirm broadcast for execution
-- `--allow-mainnet`: No effect: mainnet is blocked (MAINNET TOTAL LOCKDOWN) and executing on mainnet stays refused (MAINNET_BROADCAST_DISABLED)
+- `--allow-mainnet`: No effect: executing on mainnet stays refused, since HardKAS keys never sign on mainnet (MAINNET_SIGNING_DISABLED)
 - `--password-env &lt;env&gt;`: Read the encrypted account's keystore password from this environment variable (read once, before the first batch)
 - `--password-stdin`: Read the encrypted account's keystore password from stdin
 - `--json` (Default: `false`): Output as JSON

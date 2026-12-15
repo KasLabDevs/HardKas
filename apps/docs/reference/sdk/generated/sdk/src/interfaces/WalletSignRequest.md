@@ -6,7 +6,7 @@
 
 # Interface: WalletSignRequest
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:51](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L51)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:126
 
 What HardKAS asks a wallet to sign (made by `prepareWalletPayment` or `sdk.covenants.walletDraftRequest`).
 
@@ -16,7 +16,7 @@ What HardKAS asks a wallet to sign (made by `prepareWalletPayment` or `sdk.coven
 
 > `readonly` **address**: `string`
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:58](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L58)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:133
 
 The wallet address whose key signs.
 
@@ -26,7 +26,7 @@ The wallet address whose key signs.
 
 > `readonly` **autoFinalized**: `boolean`
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:67](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L67)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:142
 
 false for contract inputs: the wallet returns the bare signature push, HardKAS assembles the unlock.
 
@@ -36,7 +36,7 @@ false for contract inputs: the wallet returns the bare signature push, HardKAS a
 
 > `readonly` `optional` **draftContentHash?**: `string`
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:71](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L71)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:146
 
 Contract requests: the draft whose slots the signatures fill (its contentHash).
 
@@ -46,9 +46,9 @@ Contract requests: the draft whose slots the signatures fill (its contentHash).
 
 > `readonly` **networkId**: `string`
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:56](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L56)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:131
 
-The HardKAS network id of the transaction ("simnet", "testnet-10", "devnet"; never mainnet).
+The HardKAS network id of the transaction ("simnet", "testnet-10", "devnet", or "mainnet" in Phase 2).
 
 ***
 
@@ -56,7 +56,7 @@ The HardKAS network id of the transaction ("simnet", "testnet-10", "devnet"; nev
 
 > `readonly` **planArtifactId**: `string`
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:69](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L69)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:144
 
 The plan the transaction is built from (its contentHash).
 
@@ -66,7 +66,7 @@ The plan the transaction is built from (its contentHash).
 
 > `readonly` **publicKey**: `string`
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:60](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L60)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:135
 
 That address's x-only public key (hex): the key each signature is verified against.
 
@@ -76,7 +76,7 @@ That address's x-only public key (hex): the key each signature is verified again
 
 > `readonly` **purpose**: `"payment"` \| `"contract"`
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:54](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L54)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:129
 
 A P2PK payment (every input the wallet's), or contract inputs of a v1 engine draft (the wallet signs its slots).
 
@@ -86,7 +86,7 @@ A P2PK payment (every input the wallet's), or contract inputs of a v1 engine dra
 
 > `readonly` **schema**: `"hardkas.walletSignRequest.v1"`
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:52](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L52)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:127
 
 ***
 
@@ -94,9 +94,19 @@ Defined in: [packages/sdk/src/wallets/browser-signer.ts:52](https://github.com/K
 
 > `readonly` **signInputs**: readonly `object`[]
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:65](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L65)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:140
 
 Exactly the inputs the wallet signs, SIGHASH_ALL.
+
+***
+
+### summary?
+
+> `readonly` `optional` **summary?**: [`WalletSignSummary`](WalletSignSummary.md)
+
+Defined in: packages/sdk/src/wallets/browser-signer.ts:148
+
+MA-11 · Human-readable transaction summary verified before signing on mainnet.
 
 ***
 
@@ -104,7 +114,7 @@ Exactly the inputs the wallet signs, SIGHASH_ALL.
 
 > `readonly` **txId**: `string`
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:63](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L63)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:138
 
 ***
 
@@ -112,6 +122,6 @@ Defined in: [packages/sdk/src/wallets/browser-signer.ts:63](https://github.com/K
 
 > `readonly` **txJsonString**: `string`
 
-Defined in: [packages/sdk/src/wallets/browser-signer.ts:62](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/wallets/browser-signer.ts#L62)
+Defined in: packages/sdk/src/wallets/browser-signer.ts:137
 
 The SDK's safe JSON of the unsigned transaction HardKAS built.

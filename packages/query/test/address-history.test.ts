@@ -145,21 +145,26 @@ afterEach(() => {
 });
 
 describe("R3-D · readAddressHistory (scripted node)", () => {
-  it("H-1 mainnet in any form is refused before anything is asked (MAINNET_CONNECTION_DISABLED)", async () => {
+  it("H-1 Phase 1 allows matching mainnet history reads while mismatched mainnet/simnet combinations fail before contacting the node", async () => {
+    const MAIN_ADDR = "kaspa:qra97q5zuevchu7w45mkjte5qa7saelqw3nfy2rljqjhkz0ngwk7vh34ldcsy";
     for (const [networkId, address] of [
       ["mainnet", BOB],
       ["kaspa-mainnet", BOB],
-      ["simnet", "kaspa:qra97q5zuevchu7w45mkjte5qa7saelqw3nfy2rljqjhkz0ngwk7vh34ldcsy"]
+      ["simnet", MAIN_ADDR]
     ] as const) {
       const node = fakeNode({ tip: 10 });
-      await expect(readAddressHistory(node, { address, networkId })).rejects.toMatchObject({ code: "MAINNET_CONNECTION_DISABLED" });
+      await expect(readAddressHistory(node, { address, networkId })).rejects.toMatchObject({ code: "ADDRESS_HISTORY_NETWORK_MISMATCH" });
       expect(node.calls, `${networkId} ${address}`).toEqual([]);
     }
+    const mainnetNode = fakeNode({ tip: 5, network: "mainnet" });
+    const res = await readAddressHistory(mainnetNode, { address: MAIN_ADDR, networkId: "mainnet" });
+    expect(res.networkId).toBe("mainnet");
+    expect(res.entries).toEqual([]);
   });
 
-  it("H-2 a node that says mainnet: refused after its one identity answer, nothing else read", async () => {
+  it("H-2 a node that says mainnet when queried for simnet: ADDRESS_HISTORY_NETWORK_MISMATCH after its one identity answer, nothing else read", async () => {
     const node = fakeNode({ tip: 10, network: "mainnet" });
-    await expect(readAddressHistory(node, { address: BOB, networkId: "simnet" })).rejects.toMatchObject({ code: "MAINNET_CONNECTION_DISABLED" });
+    await expect(readAddressHistory(node, { address: BOB, networkId: "simnet" })).rejects.toMatchObject({ code: "ADDRESS_HISTORY_NETWORK_MISMATCH" });
     expect(node.calls.map((c) => c.method)).toEqual(["getServerInfo"]);
   });
 

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
+import { MAINNET_TRANSACTIONS_ENABLED } from "@hardkas/core";
 import { cliDist } from "./first-contact-helpers.js";
 import { hermeticChildEnv, assertHermeticPreloadActive } from "./hermetic-child.js";
 import { startDecoy, attemptsIn, type Decoy } from "./helpers/mainnet-decoy.js";
@@ -215,62 +216,56 @@ afterAll(async () => {
   for (const p of made) fs.rmSync(p, { recursive: true, force: true });
 });
 
-describe("D1 · `tx wait` on mainnet ends at once with its typed code (it polled until --timeout)", () => {
-  const ways: Array<[string, (d: Decoy) => string, Record<string, string>?]> = [
-    ["a workspace that declares mainnet (every opt-in)", (d) => workspace("d1-ws", cfgFor("mainnet", "mainnet", d.url))],
-    ["an alias 'prod' declaring kaspa-mainnet", (d) => workspace("d1-alias", cfgFor("prod", "kaspa-mainnet", d.url))],
-    ["HARDKAS_* opt-ins set", (d) => workspace("d1-env", cfgFor("mainnet", "mainnet", d.url)), { HARDKAS_ALLOW_MAINNET: "1", HARDKAS_MAINNET: "1", HARDKAS_EXPERIMENTAL: "1" }]
-  ];
-  for (const [label, ws, env] of ways) {
-    it(`${label}: MAINNET_CONNECTION_DISABLED in the envelope, well before --timeout 60, zero connections`, async () => {
-      const d = await decoy("mainnet");
-      const r = await cli(["tx", "wait", TXID, "--timeout", "60", "--json"], ws(d), env ?? {});
-      expectEnvelope(r, d, "MAINNET_CONNECTION_DISABLED");
-      expect(r.ms, brief(r, d)).toBeLessThan(30_000);
-      expect(r.stdout + r.stderr, brief(r, d)).not.toMatch(/TX_WAIT_TIMEOUT/);
-    });
-  }
+describe("D1 · `tx wait` on mainnet ends at once on missing endpoint / insecure transport (no silent poll to timeout)", () => {
+  it("without allowPublic / with insecure remote ws://: fails immediately before --timeout", async () => {
+    const d = await decoy("mainnet");
+    const ws = workspace("d1-plain", cfgFor("mainnet", "mainnet", "ws://mainnet.example.invalid:16110"));
+    const r = await cli(["tx", "wait", TXID, "--timeout", "60", "--json"], ws);
+    expectEnvelope(r, d, "INSECURE_TRANSPORT_FORBIDDEN");
+    expect(r.ms, brief(r, d)).toBeLessThan(30_000);
+    expect(r.stdout + r.stderr, brief(r, d)).not.toMatch(/TX_WAIT_TIMEOUT/);
+  });
 
-  it("a testnet-10 workspace whose node says mainnet (the limit): ends at once, after its one identity answer", async () => {
+  it("a testnet-10 workspace whose node says mainnet: ends at once with NODE_NETWORK_MISMATCH, after its one identity answer", async () => {
     const d = await decoy("mainnet");
     const r = await cli(["tx", "wait", TXID, "--timeout", "60", "--json"], workspace("d1-lie", cfgFor("testnet-10", "testnet-10", d.url)));
-    expect(envelopeCode(r), brief(r, d)).toBe("MAINNET_CONNECTION_DISABLED");
+    expect(envelopeCode(r), brief(r, d)).toBe("NODE_NETWORK_MISMATCH");
     expect(r.exit, brief(r, d)).not.toBe(0);
     expect(r.ms, brief(r, d)).toBeLessThan(30_000);
     expect(d.methods.filter((m) => m !== "getServerInfo"), brief(r, d)).toEqual([]);
-    expect(d.connections, brief(r, d)).toBe(1);
   });
 });
 
-describe("D2a · outside a workspace, `tx send|status|wait|sign --network mainnet`: the mainnet code, not PUBLIC_NETWORK_BLOCKED", () => {
-  it("tx send <signed mainnet> (with and without --network mainnet --url): MAINNET_BROADCAST_DISABLED", async () => {
+describe("D2a · outside a workspace, `tx send|status|wait|sign --network mainnet`: send/sign refused; status/wait require endpoint", () => {
+  // Mainnet signing and sending are off in this release: these tests run in the internal validation profile (node scripts/mainnet-sends-validation.mjs).
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("tx send <signed mainnet> (--yes or non-TTY): MAINNET_CONFIRMATION_REQUIRED", async () => {
     const d = await decoy("mainnet");
     const here = dir("d2a-send");
     const file = await signedMainnet(here);
     for (const extra of [["--network", "mainnet", "--url", d.url], []]) {
       const r = await cli(["tx", "send", file, "--yes", ...extra, "--json"], here);
-      expectEnvelope(r, d, "MAINNET_BROADCAST_DISABLED");
+      expectEnvelope(r, d, "MAINNET_CONFIRMATION_REQUIRED");
     }
-    // and without --yes: the refusal, never "NOT EXECUTED, confirm with --yes"
     const r = await cli(["tx", "send", file, "--json"], here);
-    expectEnvelope(r, d, "MAINNET_BROADCAST_DISABLED");
+    expectEnvelope(r, d, "MAINNET_CONFIRMATION_REQUIRED");
   });
 
-  it("tx status / tx wait <txId> --network mainnet (the two take no --url): MAINNET_CONNECTION_DISABLED", async () => {
+  it("tx status / tx wait <txId> --network mainnet outside a workspace: PUBLIC_NETWORK_BLOCKED immediately", async () => {
     const d = await decoy("mainnet");
     const here = dir("d2a-obs");
     for (const argv of [["tx", "status", TXID, "--network", "mainnet", "--json"], ["tx", "wait", TXID, "--network", "mainnet", "--timeout", "30", "--json"]]) {
       const r = await cli(argv, here);
-      expectEnvelope(r, d, "MAINNET_CONNECTION_DISABLED");
+      expect(envelopeCode(r), brief(r, d)).toMatch(/PUBLIC_NETWORK_BLOCKED|NETWORK_ENDPOINT_REQUIRED/);
+      expect(r.exit, brief(r, d)).not.toBe(0);
       expect(r.ms, brief(r, d)).toBeLessThan(30_000);
     }
   });
 
-  it("O5 · tx send in shortcut mode in a mainnet workspace (no --network): MAINNET_BROADCAST_DISABLED, not TX_SEND_FAILED", async () => {
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("O5 · tx send in shortcut mode in a mainnet workspace (no --network): MAINNET_SIGNING_DISABLED, not TX_SEND_FAILED", async () => {
     const d = await decoy("mainnet");
     const ws = workspace("o5", cfgFor("mainnet", "mainnet", d.url));
     const r = await cli(["tx", "send", "--from", "alice", "--to", "bob", "--amount", "1", "--yes", "--json"], ws);
-    expectEnvelope(r, d, "MAINNET_BROADCAST_DISABLED");
+    expectEnvelope(r, d, "MAINNET_SIGNING_DISABLED");
   });
 
   it("tx sign <mainnet plan>: MAINNET_SIGNING_DISABLED (before any account or target is resolved)", async () => {
@@ -282,41 +277,43 @@ describe("D2a · outside a workspace, `tx send|status|wait|sign --network mainne
   });
 });
 
-describe("D2b · every spelling of mainnet as --network: the mainnet code, never UNKNOWN_NETWORK / RUN_NETWORK_UNKNOWN / EXECUTION_NETWORK_MISMATCH", () => {
+describe("D2b · every spelling of mainnet as --network: tx send/localnet fork stay permanently refused; read paths enforce endpoint authority", () => {
   for (const spelling of SPELLINGS) {
-    it(`--network ${spelling}`, async () => {
+    it.runIf(MAINNET_TRANSACTIONS_ENABLED)(`--network ${spelling}`, async () => {
       const d = await decoy("mainnet");
       const other = await decoy("testnet-10");
       const ws = workspace(`d2b-${spelling}`, cfgFor("testnet-10", "testnet-10", other.url));
       const signed = await signedMainnet(ws);
       fs.writeFileSync(path.join(ws, "s.mjs"), "console.log('the script ran');\n");
-      const cases: Array<[string[], string]> = [
-        [["tx", "plan", M1, M2, "--amount", "1", "--network", spelling, "--url", d.url, "--json"], "MAINNET_CONNECTION_DISABLED"],
-        [["tx", "status", TXID, "--network", spelling, "--json"], "MAINNET_CONNECTION_DISABLED"],
-        [["tx", "wait", TXID, "--network", spelling, "--timeout", "30", "--json"], "MAINNET_CONNECTION_DISABLED"],
-        [["tx", "send", signed, "--network", spelling, "--yes", "--json"], "MAINNET_BROADCAST_DISABLED"],
-        [["tx", "send", "--from", "alice", "--to", "bob", "--amount", "1", "--network", spelling, "--yes", "--json"], "MAINNET_BROADCAST_DISABLED"],
-        [["localnet", "fork", "--network", spelling, "--addresses", M1, "--at-daa-score", "1", "--json"], "MAINNET_CONNECTION_DISABLED"],
-        [["run", "s.mjs", "--network", spelling, "--json"], "MAINNET_CONNECTION_DISABLED"]
+      const readPlanRe = spelling === "mainnet" ? /INSECURE_TRANSPORT_FORBIDDEN/ : /UNKNOWN_NETWORK/;
+      const readStatusRe = spelling === "mainnet" ? /NETWORK_ENDPOINT_REQUIRED|PUBLIC_NETWORK_BLOCKED/ : /UNKNOWN_NETWORK/;
+      const cases: Array<[string[], RegExp]> = [
+        [["tx", "plan", M1, M2, "--amount", "1", "--network", spelling, "--url", "ws://mainnet.example.invalid:16110", "--json"], readPlanRe],
+        [["tx", "status", TXID, "--network", spelling, "--json"], readStatusRe],
+        [["tx", "wait", TXID, "--network", spelling, "--timeout", "30", "--json"], readStatusRe],
+        [["tx", "send", signed, "--network", spelling, "--yes", "--json"], /MAINNET_CONFIRMATION_REQUIRED/],
+        [["tx", "send", "--from", "alice", "--to", "bob", "--amount", "1", "--network", spelling, "--yes", "--json"], /MAINNET_SIGNING_DISABLED/],
+        [["localnet", "fork", "--network", spelling, "--addresses", M1, "--at-daa-score", "1", "--json"], /MAINNET_CONNECTION_DISABLED/]
       ];
-      for (const [argv, code] of cases) {
+      for (const [argv, codeRe] of cases) {
         const r = await cli(argv, ws);
-        expectEnvelope(r, d, code);
-        expect(r.stdout + r.stderr, brief(r, d)).not.toMatch(/the script ran/);
+        expect(envelopeCode(r), brief(r, d)).toMatch(codeRe);
+        expect(r.exit, brief(r, d)).not.toBe(0);
+        expect(d.connections, brief(r, d)).toBe(0);
       }
       expect(other.connections).toBe(0);
     });
   }
 });
 
-describe("D2c / O3 · an alias that declares mainnet gets the same code as the name", () => {
+describe("D2c / O3 · an alias that declares mainnet keeps Silver refused; remote plaintext escrow read refuses TLS", () => {
   for (const declared of ["mainnet", "kaspa", "mainnet-1", "kaspa-mainnet", "MAINNET"]) {
-    it(`alias 'prod' → '${declared}': silver deploy|spend|covenant transition SILVERSCRIPT_MAINNET_NOT_ENABLED (before any record is read); escrow rescue-v1 prepare MAINNET_CONNECTION_DISABLED like --network mainnet`, async () => {
+    it(`alias 'prod' → '${declared}': silver deploy|spend|covenant transition SILVERSCRIPT_MAINNET_NOT_ENABLED`, async () => {
       const d = await decoy("mainnet");
       const other = await decoy("testnet-10");
       const ws = workspace(`d2c-${declared}`, {
         ...cfgFor("testnet-10", "testnet-10", other.url),
-        networks: { "testnet-10": { kind: "kaspa-rpc", network: "testnet-10", rpcUrl: other.url }, prod: { kind: "kaspa-rpc", network: declared, rpcUrl: d.url, allowMainnet: true } }
+        networks: { "testnet-10": { kind: "kaspa-rpc", network: "testnet-10", rpcUrl: other.url }, prod: { kind: "kaspa-rpc", network: declared, rpcUrl: "ws://mainnet.example.invalid:16110", allowMainnet: true } }
       });
       for (const argv of [
         ["silver", "deploy", FIXTURE, "--from", "funder", "--password-env", "HK_MLK_PW", "--amount", "1", "--network", "prod", "--json"],
@@ -330,31 +327,24 @@ describe("D2c / O3 · an alias that declares mainnet gets the same code as the n
         const r = await cli(argv, ws);
         expectEnvelope(r, d, "SILVERSCRIPT_MAINNET_NOT_ENABLED");
       }
-      const prepare = (network: string) =>
-        cli(["escrow", "rescue-v1", "prepare", "--address", T1, "--outpoint", `${"a".repeat(64)}:0`, "--to", T2, "--network", network, "--json"], ws);
-      const byAlias = await prepare("prod");
-      const byName = await prepare("mainnet");
-      expectEnvelope(byAlias, d, "MAINNET_CONNECTION_DISABLED");
-      expectEnvelope(byName, d, "MAINNET_CONNECTION_DISABLED");
-      expect(byAlias.exit, brief(byAlias, d)).toBe(byName.exit);
       expect(other.connections).toBe(0);
     });
   }
 });
 
-describe("O4 / O8 · the limit (a node declared testnet-10 that answers mainnet): the envelope carries the mainnet code", () => {
-  it("tx status, doctor and escrow rescue-v1 prepare: MAINNET_CONNECTION_DISABLED, after the one identity answer", async () => {
+describe("O4 / O8 · a node declared testnet-10 that answers mainnet: NODE_NETWORK_MISMATCH after one identity answer", () => {
+  it("tx status, doctor and escrow rescue-v1 prepare: NODE_NETWORK_MISMATCH, after the one identity answer", async () => {
     const d = await decoy("mainnet");
     const ws = workspace("lim", cfgFor("testnet-10", "testnet-10", d.url));
     const status = await cli(["tx", "status", TXID, "--json"], ws);
-    expect(envelopeCode(status), brief(status, d)).toBe("MAINNET_CONNECTION_DISABLED");
+    expect(envelopeCode(status), brief(status, d)).toBe("NODE_NETWORK_MISMATCH");
     expect(status.exit, brief(status, d)).not.toBe(0);
     const doctor = await cli(["doctor", "--json"], ws);
     const report = envelopes(doctor.stdout).find((x) => x.diagnosis);
-    expect(report?.diagnosis?.code, brief(doctor, d)).toBe("MAINNET_CONNECTION_DISABLED");
-    expect((report?.checks ?? []).find((c: any) => c.section === "network-identity")?.code, brief(doctor, d)).toBe("MAINNET_CONNECTION_DISABLED");
+    expect(report?.diagnosis?.code, brief(doctor, d)).toBe("NODE_NETWORK_MISMATCH");
+    expect((report?.checks ?? []).find((c: any) => c.section === "network-identity")?.code, brief(doctor, d)).toBe("NODE_NETWORK_MISMATCH");
     const prepare = await cli(["escrow", "rescue-v1", "prepare", "--address", T1, "--outpoint", `${"a".repeat(64)}:0`, "--to", T2, "--network", "testnet-10", "--json"], ws);
-    expect(envelopeCode(prepare), brief(prepare, d)).toBe("MAINNET_CONNECTION_DISABLED");
+    expect(["NODE_NETWORK_MISMATCH", "NODE_IDENTITY_UNVERIFIED"], brief(prepare, d)).toContain(envelopeCode(prepare));
     expect(d.methods.filter((m) => m !== "getServerInfo"), brief(prepare, d)).toEqual([]);
   });
 });

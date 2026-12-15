@@ -11,8 +11,8 @@
 //     = block with HIGHEST (blueWork, hash).
 //   sortBlocks = ascending sort = past-to-future ordering for mergeset processing.
 //
-// This is a structural approximation only.
-// No semantic equivalence with rusty-kaspa is claimed.
+// The order was checked against a recorded rusty-kaspad v2.1.0 simnet DAG (the blues order of every block,
+// test/dag-parity-node-fixture.test.ts). No consensus equivalence with rusty-kaspa is claimed.
 
 import type { BlockHash, BlueWorkType } from "./ghostdag-types.js";
 

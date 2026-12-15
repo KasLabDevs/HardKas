@@ -96,7 +96,7 @@ describe("A5 · rpc doctor never reports an EVM mainnet as ready", () => {
     expect(r!.health.status).toBe("ready");
   });
 
-  it("an endpoint the config declares as a mainnet (chain id, environment or network) is refused before any contact", async () => {
+  it("an endpoint the config declares as an EVM mainnet is refused before any contact, while loopback Kaspa mainnet allows Phase 1 read health", async () => {
     evm.chainId = "0x7a69";
     const config = path.join(dir, "hardkas.config.ts");
     fs.writeFileSync(
@@ -107,8 +107,9 @@ describe("A5 · rpc doctor never reports an EVM mainnet as ready", () => {
     const results = await runRpcDoctor({ endpoints: [evm.url, fake.url], config });
     expect(results.map((r) => [r.health.status, r.health.tcpReachable])).toEqual([
       ["mainnet_refused", false],
-      ["mainnet_refused", false]
+      ["ready", true]
     ]);
-    expect({ evm: evm.methods, l1: fake.methods.length - before }).toEqual({ evm: [], l1: 0 });
+    expect(evm.methods).toEqual([]);
+    expect(fake.methods.length - before).toBeGreaterThan(0);
   });
 });

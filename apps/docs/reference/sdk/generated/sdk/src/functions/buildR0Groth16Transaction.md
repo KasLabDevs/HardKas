@@ -8,7 +8,7 @@
 
 > **buildR0Groth16Transaction**(`params`): [`R0Groth16TxResult`](../interfaces/R0Groth16TxResult.md)
 
-Defined in: [packages/sdk/src/zk/toccata.ts:1626](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/zk/toccata.ts#L1626)
+Defined in: packages/sdk/src/zk/toccata.ts:1643
 
 Builds (does not sign or broadcast) a version-1 transaction spending a P2SH UTXO locked by a
 RISC Zero Groth16 lock. The compute budget must be a u16 that covers the precompile (tag cost + 250,000
@@ -28,7 +28,7 @@ The emitted ZK fact records the real image id, the SHA-256 of the proof BYTES, n
 clock (HK-20); verifiedOffChain is true only with a genuine verifyR0Groth16ReceiptLocal result (HK-17).
 
 Mainnet (any spelling: `mainnet`, `mainnet-<n>`, `kaspa`, `kaspa-mainnet`, any case) throws MAINNET_SIGNING_DISABLED
-before anything is read or built (MAINNET TOTAL LOCKDOWN, crypto review H5): a ZK spend carries no signature, its
+before anything is read or built (MAINNET POLICY, crypto review H5): a ZK spend carries no signature, its
 signature script (journal hash, proof, redeem script) IS the authorization, so the transaction this returns is complete
 and any tool could broadcast it. The guard decides from the declared network (a Kaspa transaction does not commit to one).
 

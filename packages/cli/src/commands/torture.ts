@@ -5,7 +5,7 @@ import { UI } from "../ui.js";
 
 export function registerTortureCommands(program: Command) {
   const tortureCmd = program
-    .command("torture")
+    .command("torture", { hidden: true })
     .description("HardKAS Semantic Torture Testing Suite");
 
   tortureCmd

@@ -1,7 +1,7 @@
 // INT9-A (I-1) · `artifact verify` in three levels, the SDK side.
 //
 //  - INTEGRITY_VERIFIED  the artifact's own cryptographic and structural integrity, offline, on every network
-//                        (mainnet included, offline only). Decided by @hardkas/artifacts, never here.
+//                        (mainnet included). Decided by @hardkas/artifacts, never here.
 //  - NETWORK_OBSERVED    the transaction the artifact names is seen by a node of the artifact's network: in that
 //                        node's virtual chain (its accepting chain block), its UTXO set (an output of it, unspent), or
 //                        its mempool. The level carries the node's identity (type, evidence, trust, sync), where the
@@ -9,7 +9,8 @@
 //  - CONSENSUS_CONFIRMED inclusion with at least the declared policy's blue-score depth, on a node that says it is
 //                        synced. A policy depth, at one observation point, from one node: never irreversible finality.
 //  - NOT_CHECKED         the network level when no node was asked (offline), the node did not prove its identity, the
-//                        artifact is simulated, or the network is mainnet (never contacted). Never a PASS made up.
+//                        artifact is simulated, or the network is mainnet while MAINNET_CONNECTIONS_ENABLED is off
+//                        (never contacted then; it is on in this build). Never a PASS made up.
 // Mempool is never confirmation; a simulator never gives consensus; the observation is never persisted here (this is
 // a verification, not evidence collection) and nothing is ever sent.
 import type { KaspaRpcClient } from "@hardkas/kaspa-rpc";
@@ -21,7 +22,7 @@ import {
   type TxObservation,
   type TxStatusPolicy
 } from "@hardkas/artifacts";
-import { isMainnetNetworkId, networkFamilyOf, systemRuntimeContext, type NetworkFamily, type NetworkIdentity } from "@hardkas/core";
+import { MAINNET_CONNECTIONS_ENABLED, isMainnetNetworkId, networkFamilyOf, systemRuntimeContext, type NetworkFamily, type NetworkIdentity } from "@hardkas/core";
 import { locateTransactionByAddress, type AddressHistoryRpc } from "@hardkas/query";
 import { observeTxOnce, rpcObserverFor } from "./tx-observer.js";
 
@@ -237,7 +238,10 @@ export const CONSENSUS_LEVEL_SCOPE =
   "inclusion with at least the policy's blue-score depth, seen by one node that said it was synced, at one observation point: " +
   "a declared confirmation policy, not irreversible finality and not a cryptographic proof";
 
-/** The verification of an artifact that no node was asked about (offline, mainnet, simulated, no endpoint...). */
+/**
+ * The verification of an artifact that no node was asked about (offline, mainnet while MAINNET_CONNECTIONS_ENABLED is
+ * off, simulated, no endpoint...).
+ */
 export function notCheckedNetworkVerification(
   reason: ArtifactNetworkReason,
   message: string,
@@ -276,7 +280,8 @@ function utxoEntriesOf(answer: any): Array<{ address?: string; transactionId: st
 /**
  * One look at the node for the artifact's transaction, never persisted, never sending anything. `node` is the identity
  * the caller established for `subject.networkId` (a rusty-kaspad, proven by container or endpoint); anything else is
- * NOT_CHECKED. The caller has already refused mainnet; this refuses it again (nothing is asked).
+ * NOT_CHECKED. While MAINNET_CONNECTIONS_ENABLED is off, the caller has already refused mainnet and this refuses it
+ * again (nothing is asked); it is on in this build, so a mainnet record is looked up like any other.
  */
 export async function verifyArtifactOnNetwork(input: {
   readonly subject: ArtifactNetworkSubject;
@@ -291,7 +296,7 @@ export async function verifyArtifactOnNetwork(input: {
 }): Promise<ArtifactNetworkVerification> {
   const { subject, client, node } = input;
   const policy = input.policy ?? TX_STATUS_POLICY_HARDKAS_DEFAULT_V1;
-  if (isMainnetNetworkId(subject.networkId) || node.family === "mainnet") {
+  if (!MAINNET_CONNECTIONS_ENABLED && (isMainnetNetworkId(subject.networkId) || node.family === "mainnet")) {
     return notCheckedNetworkVerification("MAINNET_NETWORK_CHECK_BLOCKED", "artifact verification never contacts a mainnet node: mainnet records are verified offline only", { policy });
   }
   if (subject.simulated) {

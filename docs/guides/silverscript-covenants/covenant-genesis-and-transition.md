@@ -13,7 +13,7 @@ files it needs and the node's real output, is Part 2 of
 | Shape | Create | Advance | Status |
 | :--- | :--- | :--- | :--- |
 | 1:1, auth-bound | `hardkas silver covenant genesis` | `hardkas silver covenant transition` | Real-node corpus (simnet) |
-| Several outputs, 1:N, N:M with delegates, termination | `hardkas silver covenant start` | `hardkas silver covenant advance` | Experimental, simnet suites |
+| Several outputs, 1:N, N:M with delegates, termination | `hardkas silver covenant start` | `hardkas silver covenant advance` | Preview: simnet suites, and a Testnet-10 run on 2026-11-22 |
 
 Both pairs go through the SDK's v1 engine (`sdk.covenants`). Which shapes a contract allows is set by its
 `#[covenant(...)]` declarations; the engine refuses a transition its declaration does not allow before any key is read.
@@ -59,7 +59,7 @@ What HardKAS does:
 [timelocks](./index.md#timelocks)). The node runs the script: a transition that breaks the policy (for the counter, a
 `delta` of 0) is rejected by the node, not by HardKAS.
 
-## 3. Several outputs and other shapes (experimental)
+## 3. Several outputs and other shapes (preview)
 
 `start` creates a covenant with one or more outputs, each holding its own state, all bound to one covenant id:
 
@@ -83,8 +83,10 @@ hardkas silver covenant advance <compile-record> --covenant <covenantId> --polic
 
 These shapes are accepted by a real rusty-kaspad v2.1.0 on simnet, and their invalid variants refused, in the
 repository's suites (`packages/cli/test/silver-covenant-topologies-cli.simnet.test.ts`,
-`packages/sdk/test/covenant-topologies-node.simnet.test.ts`). They are not a corpus capability and have no testnet-10
-evidence.
+`packages/sdk/test/covenant-topologies-node.simnet.test.ts`). They are not a corpus capability. On Testnet-10 they
+were exercised from the CLI once, on 2026-11-22 with the tree after 0.13.0-rc.3 (a 1:N fan-out, N:M with a leader and a
+delegate, a termination: rows 39 and 40 of the [evidence index](../../community/rc-0.13.0-rc.1/EVIDENCE_INDEX.md)); that
+run has not been repeated with 1.0.0 or later.
 
 ## 4. Inspect and verify
 

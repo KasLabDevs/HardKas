@@ -47,6 +47,7 @@ describe("Account Hardening & Security Guards", () => {
       network: "testnet-10",
       privateKeyEnv: "HARDKAS_TEST_PK",
       passwordEnv: "HARDKAS_TEST_PW",
+      acknowledgeKeyReuse: true,
       workspaceRoot: tmpDir
     } as any);
 
@@ -75,6 +76,7 @@ describe("Account Hardening & Security Guards", () => {
       privateKeyEnv: "HARDKAS_TEST_PK",
       unsafePlaintext: true,
       yes: true,
+      acknowledgeKeyReuse: true,
       workspaceRoot: tmpDir
     } as any);
 

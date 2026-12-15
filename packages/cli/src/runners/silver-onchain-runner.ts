@@ -2,7 +2,7 @@ import { loadManagedKaspaWasmSync } from "@hardkas/core";
 import type { Hardkas } from "@hardkas/sdk";
 import type { V1EngineFacts, V1KeyResolver } from "@hardkas/accounts";
 import type { V1ArgValue } from "@hardkas/tx-builder";
-import { HardkasCliError, HardkasExitCode } from "../cli-errors.js";
+import { HardkasCliError, HardkasExitCode, isPolicyRefusalBeforeTransport } from "../cli-errors.js";
 
 /**
  * V1-ENGINE-2 · `hardkas silver deploy | spend | covenant genesis | covenant transition` on the SDK's v1 engine
@@ -104,9 +104,11 @@ export async function sendSilverEngineTransaction(
   const txId = String(signed?.txId ?? "").toLowerCase();
   let r: any;
   try {
-    r = await sdk.covenants.send(signed, options);
+    r = await sdk.covenants.send(signed, { ...options, resolveOnFailure: true } as any);
   } catch (e: any) {
     if (e instanceof HardkasCliError) throw e;
+    // P4: a policy refusal before the transport (nothing was sent) keeps its own code
+    if (isPolicyRefusalBeforeTransport(e)) throw e;
     const message = String(e?.message ?? e);
     if (e?.code === "SUBMIT_NOT_SENT" || isRpcRequestNotSentError(e) || isNodeNetworkIdentityError(e)) return fail("SILVER_SUBMIT_NOT_SENT", `${label}: nothing was sent (${message})`);
     throw e;

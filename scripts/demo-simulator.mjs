@@ -32,7 +32,7 @@ async function runDemo() {
   console.log(`\n${BOLD}${GREEN}================================================================`);
   console.log(`  🚀 DEMO EN VIVO: HARDKAS SIMULATOR (ZERO-DOCKER KASPA ANVIL)`);
   console.log(`================================================================${RESET}`);
-  console.log(`Red: ${BOLD}simnet${RESET} | DAG: ${BOLD}GHOSTDAG K=18${RESET} | Engine: ${BOLD}In-Memory 0ms${RESET}\n`);
+  console.log(`Red: ${BOLD}simnet${RESET} | DAG: ${BOLD}GHOSTDAG K=124${RESET} | Engine: ${BOLD}In-Memory 0ms${RESET}\n`);
 
   // -------------------------------------------------------------
   // 1. ARRANQUE DEL NODO SIN DOCKER & SERVIDOR RPC

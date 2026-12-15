@@ -14,6 +14,8 @@ export interface RpcHealthRunnerOptions {
   interval?: number;
   /** HARDKAS-NETWORK-PORTABILITY-1: the network the node must serve; a ready node that serves another is refused. */
   expectedNetworkId?: string | undefined;
+  /** MB-06: opt in to plaintext ws:// / http:// on a non-loopback public network endpoint. */
+  allowInsecureTransport?: boolean | undefined;
 }
 
 export async function runRpcHealth(options: RpcHealthRunnerOptions): Promise<{
@@ -31,10 +33,16 @@ export async function runRpcHealth(options: RpcHealthRunnerOptions): Promise<{
     result = await waitForKaspaRpcReady({
       url: options.url,
       maxWaitMs: (options.timeout || 60) * 1000,
-      intervalMs: options.interval || 1000
+      intervalMs: options.interval || 1000,
+      ...(options.expectedNetworkId !== undefined ? { expectedNetworkId: options.expectedNetworkId } : {}),
+      ...(options.allowInsecureTransport === true ? { allowInsecureTransport: true } : {})
     });
   } else {
-    result = await checkKaspaRpcHealth({ url: options.url });
+    result = await checkKaspaRpcHealth({
+      url: options.url,
+      ...(options.expectedNetworkId !== undefined ? { expectedNetworkId: options.expectedNetworkId } : {}),
+      ...(options.allowInsecureTransport === true ? { allowInsecureTransport: true } : {})
+    });
   }
 
   // NODE-NETWORK-IDENTITY-1 applied to health: being ready says nothing if the node serves another network

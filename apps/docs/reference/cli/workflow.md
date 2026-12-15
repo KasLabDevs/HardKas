@@ -19,7 +19,7 @@ description: "Reference for the hardkas workflow commands (run, inspect, diff), 
 #### Options
 
 - `--dry-run` (Default: `false`): Simulate the workflow without mutating the filesystem
-- `--network &lt;net&gt;`: Target network (e.g. simulated, simnet, testnet-10; mainnet is blocked)
+- `--network &lt;net&gt;`: Target network (e.g. simulated, simnet, testnet-10; on mainnet no workflow step signs or sends)
 - `--offline` (Default: `false`): Force offline execution (rejects real RPC connections)
 - `--timeout &lt;ms&gt;`: Maximum execution time in milliseconds
 - `--json` (Default: `false`): Output the final workflow artifact as JSON

@@ -3,13 +3,17 @@ import { UI } from "../ui.js";
 import { getOutput } from "../output.js";
 import { HardkasCliError, HardkasExitCode } from "../cli-errors.js";
 import { broadcastYesHelp, requireBroadcastConfirmation } from "../broadcast-confirmation.js";
+import { KEY_REUSE_ACK_HELP, requireKeyReuseAcknowledgement } from "../key-reuse.js";
 
 /*
  * WALLET-HD-1 · `hardkas wallet hd …`: recoverable BIP39/BIP32 Kaspa HD wallets kept in the workspace
  * (`.hardkas/wallets/<walletId>.json`, encrypted, @hardkas/accounts HdWalletManager) and spent through the SDK's send
  * machinery (@hardkas/sdk HardkasHdWallets: one plan over every address's UTXOs, one key per input, sdk.tx.send).
  * Secrets come from a named environment variable or stdin, never from an argument; a recovery phrase is printed only by
- * `reveal --yes`. Mainnet is refused first, in every command, before any password, phrase or node is touched.
+ * `reveal --yes`. Mainnet is refused first, before any password, phrase or node is touched, by `create`, `import` and
+ * `send` (the permanent own-key ban, MAINNET_SIGNING_DISABLED); `import-watch-only` and `balance` refuse it only while
+ * MAINNET_CONNECTIONS_ENABLED is off (on in this build: a watch-only wallet can be added on mainnet, and `balance` goes
+ * on to a mainnet node).
  */
 
 const PASSWORD_ENV = "Read the wallet password from this environment variable";
@@ -110,11 +114,11 @@ export function registerWalletHdCommands(program: Command) {
   const hd = walletCmd
     .command("hd")
     .description(
-      `Recoverable HD wallets: a BIP39 recovery phrase (12 or 24 English words) and Kaspa's BIP32 derivation (m/44'/111111'/<account>'/<0 receive|1 change>/<index>), encrypted in .hardkas/wallets/; they receive on many addresses and spend from all of them. Mainnet is refused while it is locked down ${UI.maturity("experimental")}`
+      `Recoverable HD wallets: a BIP39 recovery phrase (12 or 24 English words) and Kaspa's BIP32 derivation (m/44'/111111'/<account>'/<0 receive|1 change>/<index>), encrypted in .hardkas/wallets/; they receive on many addresses and spend from all of them. Mainnet is refused for a wallet with keys: HardKAS keys never sign on mainnet (MAINNET_SIGNING_DISABLED) ${UI.maturity("preview")}`
     );
 
   hd.command("create")
-    .description(`Create a wallet with a new random recovery phrase, encrypted under its password (the phrase is not printed: back it up with 'wallet hd reveal') ${UI.maturity("experimental")}`)
+    .description(`Create a wallet with a new random recovery phrase, encrypted under its password (the phrase is not printed: back it up with 'wallet hd reveal') ${UI.maturity("preview")}`)
     .requiredOption("--name <name>", "Wallet name: 1 to 64 letters, digits, _ and -")
     .option("--network <network>", "Network the wallet is declared on: a network id (simnet, devnet, testnet-<n>) or a workspace network entry (default: the workspace's network, else simnet). Mainnet, in any spelling or through a config alias, is refused: MAINNET_SIGNING_DISABLED, nothing is generated")
     .option("--words <count>", "Recovery phrase length: 12 or 24 (default 24)")
@@ -124,8 +128,8 @@ export function registerWalletHdCommands(program: Command) {
     .option("--json", JSON_OPT, false)
     .action(async (o: SecretOptions & { name: string; network?: string; words?: string }) => {
       const { root, config } = await workspace();
-      const { refuseMainnetSigning } = await import("../mainnet-guard.js");
-      refuseMainnetSigning(config, [o.network ?? (await walletNetworkFor(config, undefined)).name], "wallet hd create: no mainnet key is made while mainnet is locked down");
+      const { refuseMainnetOwnKeys } = await import("../mainnet-guard.js");
+      refuseMainnetOwnKeys(config, [o.network ?? (await walletNetworkFor(config, undefined)).name], "wallet hd create: HardKAS own HD mainnet keys are permanently prohibited");
       const net = await walletNetworkFor(config, o.network);
       const words = o.words === undefined ? 24 : Number(o.words);
       if (words !== 12 && words !== 24) throw usage("HD_WALLET_WORD_COUNT_UNSUPPORTED", `--words takes 12 or 24 (got ${JSON.stringify(o.words)}).`);
@@ -145,7 +149,7 @@ export function registerWalletHdCommands(program: Command) {
     });
 
   hd.command("import")
-    .description(`Recover a wallet from its BIP39 recovery phrase (12 or 24 English words) and, if it had one, its passphrase ${UI.maturity("experimental")}`)
+    .description(`Recover a wallet from its BIP39 recovery phrase (12 or 24 English words) and, if it had one, its passphrase ${UI.maturity("preview")}`)
     .requiredOption("--name <name>", "Wallet name: 1 to 64 letters, digits, _ and -")
     .option("--network <network>", "Network the wallet is declared on (as for create). Mainnet is refused: MAINNET_SIGNING_DISABLED, nothing is read or written")
     .option("--mnemonic-env <env>", "Read the recovery phrase from this environment variable")
@@ -153,15 +157,18 @@ export function registerWalletHdCommands(program: Command) {
     .option("--password-env <env>", PASSWORD_ENV)
     .option("--password-stdin", PASSWORD_STDIN, false)
     .option("--passphrase-env <env>", PASSPHRASE_ENV)
+    .option("--acknowledge-key-reuse", KEY_REUSE_ACK_HELP, false)
     .option("--json", JSON_OPT, false)
-    .action(async (o: SecretOptions & { name: string; network?: string; mnemonicEnv?: string; mnemonicStdin?: boolean }) => {
+    .action(async (o: SecretOptions & { name: string; network?: string; mnemonicEnv?: string; mnemonicStdin?: boolean; acknowledgeKeyReuse?: boolean }) => {
       const { root, config } = await workspace();
-      const { refuseMainnetSigning } = await import("../mainnet-guard.js");
-      refuseMainnetSigning(config, [o.network ?? (await walletNetworkFor(config, undefined)).name], "wallet hd import: no mainnet key is made while mainnet is locked down");
+      const { refuseMainnetOwnKeys } = await import("../mainnet-guard.js");
+      refuseMainnetOwnKeys(config, [o.network ?? (await walletNetworkFor(config, undefined)).name], "wallet hd import: HardKAS own HD mainnet keys are permanently prohibited");
       const net = await walletNetworkFor(config, o.network);
       if (o.mnemonicStdin && o.passwordStdin) {
         throw usage("HD_WALLET_STDIN_CONFLICT", "Only one secret can come from stdin: pass the phrase or the password through an environment variable.");
       }
+      // MA-01: the phrase derives the same keys on mainnet; acknowledged before it is read
+      requireKeyReuseAcknowledgement(o.acknowledgeKeyReuse, "recovery phrase");
       let phrase: string | undefined;
       if (o.mnemonicEnv) phrase = process.env[o.mnemonicEnv] || undefined;
       else if (o.mnemonicStdin) phrase = (await readStdin()) || undefined;
@@ -183,10 +190,10 @@ export function registerWalletHdCommands(program: Command) {
     });
 
   hd.command("import-watch-only")
-    .description(`Add a watch-only wallet from an account's extended public key (kpub/ktub of m/44'/111111'/<account>'): addresses and balance, no keys, nothing to sign with ${UI.maturity("experimental")}`)
+    .description(`Add a watch-only wallet from an account's extended public key (kpub/ktub of m/44'/111111'/<account>'): addresses and balance, no keys, nothing to sign with ${UI.maturity("preview")}`)
     .requiredOption("--name <name>", "Wallet name: 1 to 64 letters, digits, _ and -")
     .requiredOption("--xpub <kpub>", "The account-level extended public key (a master key is refused: HD_WALLET_XPUB_INVALID)")
-    .option("--network <network>", "Network the wallet is declared on (as for create). Mainnet is refused: MAINNET_CONNECTION_DISABLED")
+    .option("--network <network>", "Network the wallet is declared on (simnet, devnet, testnet-<n>, mainnet, or a workspace alias)")
     .option("--json", JSON_OPT, false)
     .action(async (o: { name: string; xpub: string; network?: string; json?: boolean }) => {
       const { root, config } = await workspace();
@@ -199,7 +206,7 @@ export function registerWalletHdCommands(program: Command) {
     });
 
   hd.command("list")
-    .description(`List the workspace's HD wallets (public header only; nothing is decrypted) ${UI.maturity("experimental")}`)
+    .description(`List the workspace's HD wallets (public header only; nothing is decrypted) ${UI.maturity("preview")}`)
     .option("--json", JSON_OPT, false)
     .action(async (o: { json?: boolean }) => {
       const { root } = await workspace();
@@ -213,7 +220,7 @@ export function registerWalletHdCommands(program: Command) {
     });
 
   hd.command("address <wallet>")
-    .description(`Show a receive (or --change) address. Without --index: the next unused one, and the wallet's index advances. An HD wallet is opened with its password first, so the address comes from its authenticated keys ${UI.maturity("experimental")}`)
+    .description(`Show a receive (or --change) address. Without --index: the next unused one, and the wallet's index advances. An HD wallet is opened with its password first, so the address comes from its authenticated keys ${UI.maturity("preview")}`)
     .option("--change", "A change address instead of a receive address", false)
     .option("--index <n>", "This address index (the wallet's index does not move)")
     .option("--account <n>", "Account index (default 0)")
@@ -243,26 +250,35 @@ export function registerWalletHdCommands(program: Command) {
     });
 
   hd.command("balance <wallet>")
-    .description(`Scan the wallet's receive and change addresses on the node (gap limit) and show what they hold: every address the wallet's index handed out (zero where emptied) and any funded one past it. Mainnet is refused: MAINNET_CONNECTION_DISABLED ${UI.maturity("experimental")}`)
+    .description(`Scan the wallet's receive and change addresses on the node (gap limit) and show what they hold: every address the wallet's index handed out (zero where emptied) and any funded one past it. On mainnet (watch-only wallets only) it needs experimental + network.allowPublic and a node endpoint declared in the config (wss:// for a remote node unless --insecure-transport) ${UI.maturity("preview")}`)
     .option("--network <network>", "The workspace network to read (default: the workspace's): it must be the wallet's")
     .option("--gap-limit <n>", "Consecutive unused addresses per chain before the scan stops (default 20)")
     .option("--account <n>", "Account index (default 0)")
     .option("--password-env <env>", `${PASSWORD_ENV} (optional: the scan then uses the authenticated keys; without it the result says verified: false)`)
     .option("--password-stdin", PASSWORD_STDIN, false)
     .option("--passphrase-env <env>", PASSPHRASE_ENV)
+    .option("--insecure-transport", "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE)", false)
     .option("--json", JSON_OPT, false)
-    .action(async (ref: string, o: SecretOptions & { network?: string; gapLimit?: string; account?: string }) => {
+    .action(async (ref: string, o: SecretOptions & { network?: string; gapLimit?: string; account?: string; insecureTransport?: boolean }) => {
       const { root, config } = await workspace();
       const m = await manager(root);
       const described = m.describe(ref);
       const { refuseMainnetConnection } = await import("../mainnet-guard.js");
       refuseMainnetConnection(config, [o.network, described.network], "wallet hd balance", true);
+      if (o.network !== undefined) {
+        const net = await walletNetworkFor(config, o.network);
+        if (described.network.trim().toLowerCase() !== net.declared.trim().toLowerCase()) {
+          throw usage("HD_WALLET_NETWORK_MISMATCH", `Wallet '${described.label}' is on ${described.network}, not ${net.declared}.`);
+        }
+      }
       const gapLimit = nonNegativeInt(o.gapLimit, "--gap-limit");
       const account = nonNegativeInt(o.account, "--account");
       const pw = await password(o, `wallet ${described.label}`, false);
       const pp = passphrase(o);
       const { withSdk } = await import("../runners/with-sdk.js");
-      const scan = await withSdk({ cwd: root, ...(o.network ? { network: o.network } : {}) }, async (sdk) => {
+      const scan = await withSdk(
+        { cwd: root, ...(o.network ? { network: o.network } : {}), ...(o.insecureTransport === true ? { allowInsecureTransport: true } : {}) },
+        async (sdk) => {
         const { HardkasHdWallets } = await import("@hardkas/sdk");
         return new HardkasHdWallets(sdk).scan(ref, {
           ...(gapLimit !== undefined ? { gapLimit } : {}),
@@ -286,7 +302,7 @@ export function registerWalletHdCommands(program: Command) {
 
   hd.command("send <wallet>")
     .description(
-      `Pay from the wallet: one plan over the UTXOs of all its addresses (the payment planner), change to its next unused change address, each input signed with its own address's key, sent through the same send path as 'tx send' (synced node, one submission per txId, records). Mainnet is refused: MAINNET_BROADCAST_DISABLED, before the password is read; off simnet it needs --yes, as 'tx send' ${UI.maturity("experimental")}`
+      `Pay from the wallet: one plan over the UTXOs of all its addresses (the payment planner), change to its next unused change address, each input signed with its own address's key, sent through the same send path as 'tx send' (synced node, one submission per txId, records). Mainnet is refused: MAINNET_SIGNING_DISABLED (HardKAS keys never sign on mainnet), before the password is read; off simnet it needs --yes, as 'tx send' ${UI.maturity("preview")}`
     )
     .requiredOption("--to <address>", "Recipient: a Kaspa address or a workspace account name")
     .requiredOption("--amount <kas>", "Amount in KAS (decimal string)")
@@ -305,7 +321,8 @@ export function registerWalletHdCommands(program: Command) {
       const { root, config } = await workspace();
       const m = await manager(root);
       const described = m.describe(ref);
-      const { refuseMainnetBroadcast } = await import("../mainnet-guard.js");
+      const { refuseMainnetBroadcast, refuseMainnetOwnKeys } = await import("../mainnet-guard.js");
+      refuseMainnetOwnKeys(config, [o.network, described.network], "wallet hd send", true);
       refuseMainnetBroadcast(config, [o.network, described.network], "wallet hd send", true);
       // BETA-FIX W2 · AUX-11 (tx send's rule): off the simulator and simnet nothing is read, signed or sent without --yes.
       // The network is the one asked for (as its config entry declares it), else the wallet's own (it must be the same).
@@ -364,7 +381,7 @@ export function registerWalletHdCommands(program: Command) {
     });
 
   hd.command("reveal <wallet>")
-    .description(`Print the wallet's recovery phrase (SECRET: anyone who reads it owns the funds). Needs the password and --yes ${UI.maturity("experimental")}`)
+    .description(`Print the wallet's recovery phrase (SECRET: anyone who reads it owns the funds). Needs the password and --yes ${UI.maturity("preview")}`)
     .option("--yes", "Confirm that the recovery phrase is printed to this terminal (or to stdout with --json)", false)
     .option("--password-env <env>", PASSWORD_ENV)
     .option("--password-stdin", PASSWORD_STDIN, false)
@@ -386,7 +403,7 @@ export function registerWalletHdCommands(program: Command) {
     });
 
   hd.command("change-password <wallet>")
-    .description(`Re-encrypt the wallet under a new password (the recovery phrase and the addresses do not change) ${UI.maturity("experimental")}`)
+    .description(`Re-encrypt the wallet under a new password (the recovery phrase and the addresses do not change) ${UI.maturity("preview")}`)
     .option("--password-env <env>", "Read the CURRENT wallet password from this environment variable")
     .option("--password-stdin", "Read the CURRENT wallet password from stdin", false)
     .requiredOption("--new-password-env <env>", "Read the NEW wallet password (at least 8 characters) from this environment variable")

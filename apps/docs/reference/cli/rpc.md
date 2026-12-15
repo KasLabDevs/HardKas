@@ -1,7 +1,7 @@
 ---
 title: "hardkas rpc commands"
 sidebar_label: "hardkas rpc"
-description: "Reference for the hardkas rpc commands (info, health, doctor, compare, dag, utxos, mempool), with their arguments, options and defaults."
+description: "Reference for the hardkas rpc commands (info, health, doctor, compare, call, dag, utxos, mempool), with their arguments, options and defaults."
 ---
 
 # `hardkas rpc`
@@ -16,6 +16,7 @@ description: "Reference for the hardkas rpc commands (info, health, doctor, comp
 
 - `--url &lt;url&gt;`: Node wRPC endpoint (default: the canonical localnet, ws://127.0.0.1:18210)
 - `--network &lt;name&gt;`: Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet, unchecked)
+- `--insecure-transport` (Default: `false`): Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit)
 - `--json` (Default: `false`): Output as JSON
 
 ---
@@ -30,6 +31,7 @@ description: "Reference for the hardkas rpc commands (info, health, doctor, comp
 
 - `--url &lt;url&gt;`: Node wRPC endpoint (default: the canonical localnet, ws://127.0.0.1:18210)
 - `--network &lt;name&gt;`: Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet, unchecked)
+- `--insecure-transport` (Default: `false`): Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit)
 - `--wait`: Wait until healthy
 - `--timeout &lt;ms&gt;`: With --wait: how long to wait in ms (default: 60000)
 - `--json` (Default: `false`): Output as JSON
@@ -45,6 +47,7 @@ description: "Reference for the hardkas rpc commands (info, health, doctor, comp
 #### Options
 
 - `--endpoints &lt;urls...&gt;`: Endpoints to probe, separated by spaces (commas are not split)
+- `--insecure-transport` (Default: `false`): Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit)
 
 ---
 
@@ -56,12 +59,33 @@ description: "Reference for the hardkas rpc commands (info, health, doctor, comp
 
 #### Options
 
-- `--endpoints &lt;urls...&gt;`: Node wRPC endpoints to read, separated by spaces (two or more)
-- `--network &lt;id&gt;`: The network every node must say it serves (e.g. simnet, testnet-10); a node serving another is not read
-- `--address &lt;addresses...&gt;`: Compare the UTXOs of these addresses
-- `--tx &lt;txId&gt;`: Look at this transaction on every node
+- `--endpoints &lt;urls...&gt;`: Node wRPC endpoints to read, separated by spaces (two or more; wss:// required on public networks)
+- `--network &lt;id&gt;`: The network every node must say it serves (e.g. simnet, testnet-10, mainnet); a node serving another is not read
+- `--address &lt;addresses...&gt;`: Compare the UTXOs of these addresses (privacy note: a batched query links addresses to your IP unless --isolate-addresses is set)
+- `--isolate-addresses` (Default: `false`): Query one address per separate node connection instead of batching all addresses together
 - `--since &lt;hash&gt;`: With --tx: a chain block every node holds to look from (default: each node's pruning point)
+- `--tx &lt;txId&gt;`: Look at this transaction on every node
 - `--lag-threshold &lt;daa&gt;`: DAA score behind the most advanced synced node beyond which a node is lagging (default: 100)
+- `--insecure-transport` (Default: `false`): Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit)
+- `--json` (Default: `false`): Output as JSON
+
+---
+
+## `hardkas rpc call`
+
+### Synopsis (Generated)
+
+**Purpose:** Call any RPC method by name on the local node, for methods a CUSTOM node build adds (HARDKAS_KASPAD_IMAGE). Allowed only while the managed localnet runs a verified custom node: with the official node, use the typed commands
+
+#### Arguments
+
+- `&lt;method&gt;` (Required): 
+
+#### Options
+
+- `--params &lt;json&gt;`: The request params as a JSON object (default: &#123;&#125;)
+- `--params-file &lt;path&gt;`: Read the params JSON object from a file instead (what a program calling hardkas uses, so no shell touches the quotes)
+- `--timeout &lt;ms&gt;`: How long to wait for the answer in ms (default: 15000)
 - `--json` (Default: `false`): Output as JSON
 
 ---
@@ -76,6 +100,7 @@ description: "Reference for the hardkas rpc commands (info, health, doctor, comp
 
 - `--url &lt;url&gt;`: Node wRPC endpoint (default: the canonical localnet, ws://127.0.0.1:18210)
 - `--network &lt;name&gt;`: Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet, unchecked)
+- `--insecure-transport` (Default: `false`): Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit)
 - `--json` (Default: `false`): Output as JSON
 
 ---
@@ -94,6 +119,7 @@ description: "Reference for the hardkas rpc commands (info, health, doctor, comp
 
 - `--url &lt;url&gt;`: Node wRPC endpoint (default: the canonical localnet, ws://127.0.0.1:18210)
 - `--network &lt;name&gt;`: Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet, unchecked)
+- `--insecure-transport` (Default: `false`): Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit)
 - `--json` (Default: `false`): Output as JSON
 
 ---
@@ -112,6 +138,7 @@ description: "Reference for the hardkas rpc commands (info, health, doctor, comp
 
 - `--url &lt;url&gt;`: Node wRPC endpoint (default: the canonical localnet, ws://127.0.0.1:18210)
 - `--network &lt;name&gt;`: Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet, unchecked)
+- `--insecure-transport` (Default: `false`): Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit)
 - `--json` (Default: `false`): Output as JSON
 
 ---

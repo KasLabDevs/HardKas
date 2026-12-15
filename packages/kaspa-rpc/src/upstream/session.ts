@@ -1,11 +1,15 @@
 ﻿import {
+  HardkasError,
   loadManagedKaspaWasmSync,
   redactUrlCredentials,
   redactUrlCredentialsInText,
   assertValidNodeEndpoint,
+  assertSecureEndpointTransport,
   isMainnetNetworkId,
   mainnetConnectionDisabledMessage,
-  MAINNET_CONNECTIONS_ENABLED
+  mainnetSendRouteText,
+  MAINNET_CONNECTIONS_ENABLED,
+  MAINNET_TRANSACTIONS_ENABLED
 } from "@hardkas/core";
 import {
   isNodeNetworkIdentityError,
@@ -26,6 +30,60 @@ import { canonicalNetworkId, decideBroadcastIdentity, namedNetwork } from "../br
 
 /** MAINNET-PERIMETER-1: the official methods that put a transaction on the network. */
 const BROADCAST_METHODS: ReadonlySet<string> = new Set(["submitTransaction", "submitTransactionReplacement"]);
+
+/**
+ * MAINNET-ONE-DOOR-1: this transport never puts a transaction on mainnet. HardKAS sends a mainnet transaction through
+ * one internal route only: `sdk.tx.send(signed, { confirm: "terminal" })` (`hardkas tx send`, the dev server's send),
+ * which checks it against its plan, verifies its inputs at the node and asks the person at this computer's console to
+ * confirm that exact transaction before it opens its own connection. Every client of this transport (`sdk.rpc`, the
+ * client `hardkas run` hands a script, an exported client used directly, the provider, the generic `call`) is refused
+ * here, MARKED as raised before the transport: nothing was sent. No option or argument lifts it.
+ */
+export function mainnetDirectSubmitRefused(endpoint: string, network: string, method = "submitTransaction"): HardkasError {
+  return markRequestNotSent(
+    new HardkasError(
+      "MAINNET_DIRECT_SUBMIT_REFUSED",
+      `Refusing ${method} on ${network} (${endpoint}): HardKAS's RPC clients never send to mainnet. ` +
+        (MAINNET_TRANSACTIONS_ENABLED
+          ? "A mainnet transaction goes out only through `hardkas tx send <signed.json>` or `sdk.tx.send(signed, { confirm: \"terminal\" })`, " +
+            "which check it against its plan, verify its inputs at the node and ask the person at this computer's console to confirm it. "
+          : `${mainnetSendRouteText()} `) +
+        "Nothing was sent.",
+      { metadata: { endpoint, network, method } }
+    )
+  ) as HardkasError;
+}
+
+/**
+ * A18-4 (audit of 2026-12-12): the official method that hands the node a block. HardKAS mines on local networks only, so
+ * a node that says it serves mainnet is never handed one through this transport: refused for a session used as a mainnet
+ * network before anything is connected, and for any session by the network its node named on the current connection
+ * (asked once per connection; a block is not asked about again, so mining a local network costs nothing more).
+ */
+const BLOCK_SUBMIT_METHODS: ReadonlySet<string> = new Set(["submitBlock"]);
+
+/** The refusal of a block for a mainnet node: MARKED as raised before the transport (nothing was sent). */
+export function mainnetBlockSubmitRefused(endpoint: string, network: string, method = "submitBlock"): HardkasError {
+  return markRequestNotSent(
+    new HardkasError(
+      "MAINNET_DIRECT_SUBMIT_REFUSED",
+      `Refusing ${method} on ${network} (${endpoint}): HardKAS's RPC clients hand no block to a mainnet node (HardKAS mines on ` +
+        "local networks only). No option or argument lifts this. Nothing was sent.",
+      { metadata: { endpoint, network, method } }
+    )
+  ) as HardkasError;
+}
+
+/**
+ * MAINNET-ONE-DOOR-1: the refusal a client used AS a mainnet network (its expected network) gives a broadcast. Asked
+ * before anything else is looked at — the transaction's conversion, its expectedTxId, the circuit breaker, a connection
+ * — so the answer is the same whatever the call carries, and a policy refusal never counts as a node failure.
+ */
+export function refuseBroadcastAsMainnet(url: string, expectedNetworkId: string | undefined, method: string): void {
+  if (isMainnetNetworkId(expectedNetworkId)) {
+    throw mainnetDirectSubmitRefused(redactUrlCredentials(url), String(expectedNetworkId), officialMethodName(method));
+  }
+}
 
 /** RPC-SUBMIT-SAFETY-1: whether a HardKAS method name (any spelling: `submitTransactionRequest`â€¦) is a broadcast. */
 export function isBroadcastMethod(method: string): boolean {
@@ -51,12 +109,42 @@ export interface OfficialRpcClientLike {
 
 export type OfficialRpcFactory = (url: string) => OfficialRpcClientLike;
 
-/** The pinned official SDK's RpcClient, JSON encoding (the node's `--rpclisten-json` endpoint). */
-export const officialRpcFactory: OfficialRpcFactory = (url) => {
+/** The pinned official SDK's RpcClient, JSON encoding (the node's `--rpclisten-json` endpoint). The session's own. */
+const sessionRpcFactory: OfficialRpcFactory = (url) => {
   const k = loadManagedKaspaWasmSync();
   // Node/Windows compatibility, not transport: see node-websocket-compat.ts.
   useWsWebSocketForSdk();
   return new k.RpcClient({ url, encoding: k.Encoding.SerdeJson });
+};
+
+/**
+ * The pinned official SDK's RpcClient, JSON encoding, for what needs the upstream client itself (WalletToolkit.watch
+ * hands it to kaspa-wasm's UtxoProcessor). MAINNET-ONE-DOOR-1: the client it builds is read-only — its
+ * submitTransaction and submitTransactionReplacement refuse on every network, before anything is sent
+ * (OFFICIAL_RPC_FACTORY_READ_ONLY): it has none of the session's checks, so it never broadcasts. HardKAS broadcasts
+ * through its RPC clients (never to mainnet) and the SDK's send. Not a security boundary: code in the same process can
+ * build its own kaspa-wasm RpcClient, outside every HardKAS guarantee.
+ */
+export const officialRpcFactory: OfficialRpcFactory = (url) => {
+  const client = sessionRpcFactory(url);
+  for (const method of BROADCAST_METHODS) {
+    Object.defineProperty(client, method, {
+      configurable: false,
+      enumerable: false,
+      writable: false,
+      value: async () => {
+        throw markRequestNotSent(
+          new HardkasError(
+            "OFFICIAL_RPC_FACTORY_READ_ONLY",
+            `Refusing ${method}: the client officialRpcFactory builds is read-only (it has none of the checks of HardKAS's RPC clients). ` +
+              "Send with a HardKAS RPC client (never to mainnet) or `sdk.tx.send`. Nothing was sent.",
+            { metadata: { method } }
+          )
+        );
+      }
+    });
+  }
+  return client;
 };
 
 /**
@@ -80,8 +168,12 @@ const METHOD_ALIASES: Record<string, string> = {
 
 /** "getBlockDagInfoRequest" and "getBlockDagInfo" both name the official `getBlockDagInfo`. */
 export function officialMethodName(method: string): string {
-  const bare = method.endsWith("Request") ? method.slice(0, -"Request".length) : method;
-  return METHOD_ALIASES[bare] ?? bare;
+  // One primitive string, whatever was handed in. The name is compared as text (the broadcast rules below) and used as a
+  // property key (the translators, the official client's method): a String object equals its text as a property key but
+  // not in a Set, so the generic `call` reached submitTransaction with neither the identity check nor the mainnet refusal.
+  const text = typeof method === "string" ? method : String(method);
+  const bare = text.endsWith("Request") ? text.slice(0, -"Request".length) : text;
+  return Object.prototype.hasOwnProperty.call(METHOD_ALIASES, bare) ? METHOD_ALIASES[bare]! : bare;
 }
 
 // HardKAS request shapes the official client takes in another form.
@@ -106,6 +198,18 @@ export function nodeMessage(raw: string): string {
 // RPC-RESPONSE-TOO-LARGE-1: "WebSocket disconnected" is the official client's word for a connection that went away
 // with a request pending (workflow-rpc's Disconnect); it used to fall through to a codeless, retriable RpcError.
 const NOT_CONNECTED = /WebSocket is not connected|Unable to connect|not connected|WebSocket disconnected/i;
+
+/**
+ * MAINNET-ONE-DOOR-1: a failure an official client raised for a request, typed as this session types it — a connection
+ * that went away (RpcConnectionError) or the node's own answer (normalizeRpcError of its text). The SDK's mainnet send
+ * types its own submit's failures with it, then classifySubmitFailure decides what they establish.
+ */
+export function typedOfficialFailure(e: unknown, method: string, endpoint: string): RpcError {
+  if (e instanceof RpcError) return e;
+  const raw = messageOf(e);
+  if (NOT_CONNECTED.test(raw)) return new RpcConnectionError(redacted(`Connection to Kaspa RPC at ${endpoint} was lost: ${raw}`));
+  return normalizeRpcError(new Error(nodeMessage(raw)), { method });
+}
 
 function withTimeout<T>(promise: Promise<T>, ms: number, onTimeout: () => Error): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -140,20 +244,25 @@ export function rpcClientClosedError(url: string): RpcError {
 }
 
 /*
- * MAINNET TOTAL LOCKDOWN (@hardkas/core mainnet-policy) Â· the transport's share of the common layer. Every HardKAS
- * client of a Kaspa node (JsonWrpcKaspaClient, KaspaWrpcClient, KaspaJsonRpcClient, the health checks, the SDK's own,
- * one a caller builds directly) goes through this session, so:
- *  1. a session whose caller uses the node AS a mainnet network refuses before an official client is even created â€”
- *     zero connections (MAINNET_CONNECTION_DISABLED);
+ * MAINNET POLICY (@hardkas/core mainnet-policy) · the transport's share of the common layer. Every HardKAS client of a
+ * Kaspa node (JsonWrpcKaspaClient, KaspaWrpcClient, KaspaJsonRpcClient, the health checks, the SDK's own, one a caller
+ * builds directly) goes through this session, so:
+ *  1. while MAINNET_CONNECTIONS_ENABLED is off, a session whose caller uses the node AS a mainnet network refuses before
+ *     an official client is even created — zero connections (MAINNET_CONNECTION_DISABLED);
  *  2. every connection the session opens (the first and each one the official client resumes on by itself) asks the
- *     node ONE question before anything else â€” getServerInfo â€” also when the caller expects no network; a node that
- *     answers mainnet is released and refused (MAINNET_CONNECTION_DISABLED), whatever the caller expected, and nothing
- *     else is asked of it. That single identity exchange is the unavoidable limit when an endpoint is declared as
- *     another network (or given raw): only the node can say what it serves;
- *  3. an identity answer seen later on the same connection (a caller's own getServerInfo / getBlockDagInfo /
- *     getCurrentNetwork, the identity reads before a broadcast) that names mainnet drops the connection the same way.
- * A raw session (no expected network) whose node does not say which network it serves keeps working as before: that
- * node cannot be shown to be mainnet, and a node that hides or lies about its network is the same documented limit.
+ *     node ONE question before anything else — getServerInfo — also when the caller expects no network; a node that
+ *     names no network, or another one than the caller expects, is released and refused (NODE_NETWORK_UNKNOWN /
+ *     NODE_NETWORK_MISMATCH), and, while that switch is off, so is a node that answers mainnet
+ *     (MAINNET_CONNECTION_DISABLED), whatever the caller expected; nothing else is asked of it. That single identity
+ *     exchange is the unavoidable limit when an endpoint is declared as another network (or given raw): only the node
+ *     can say what it serves;
+ *  3. while that switch is off, an identity answer seen later on the same connection (a caller's own getServerInfo /
+ *     getBlockDagInfo / getCurrentNetwork, the identity reads before a broadcast) that names mainnet drops the
+ *     connection the same way.
+ * The switch is on in this build: a mainnet node is read like any other, a broadcast goes out only to a node whose
+ * identity allows it (broadcast-identity.ts), and never to a mainnet one (MAINNET-ONE-DOOR-1: the SDK's send is the
+ * one route that broadcasts on mainnet). A raw session (no expected network) whose node does not say which network it serves is
+ * refused too (NODE_NETWORK_UNKNOWN, AUDIT 2026-11-21 · M4); a node that lies about its network is the documented limit.
  */
 function mainnetConnectionError(endpoint: string, detail: { expected?: string | undefined; observed?: string | undefined }): NodeNetworkIdentityError {
   const contacted = detail.observed !== undefined ? "identity-only" : "nothing";
@@ -191,26 +300,32 @@ export class OfficialRpcSession {
   private verifiedClient: OfficialRpcClientLike | null = null;
   private verifying: Promise<OfficialRpcClientLike> | null = null;
   private readonly disconnects = new WeakMap<OfficialRpcClientLike, number>();
-  // MAINNET TOTAL LOCKDOWN: once the node behind this session's URL said it serves mainnet, the session never connects
-  // again (a later request, a retry or a poll would otherwise open a new connection only to be refused once more)
+  // MAINNET POLICY: while MAINNET_CONNECTIONS_ENABLED is off, once the node behind this session's URL said it serves
+  // mainnet, the session never connects again (a later request, a retry or a poll would otherwise open a new connection
+  // only to be refused once more). Never set while the switch is on (this build)
   private mainnetObserved: string | undefined;
+  // A18-4: the network each client's node named when its current connection was verified (verifyNetwork)
+  private readonly namedNetworks = new WeakMap<OfficialRpcClientLike, string>();
 
   /**
    * @param expectedNetworkId NODE-NETWORK-IDENTITY-1: the network the caller uses this node as. When given, every
    * connection this session opens (the first one and each one after the node went away) asks the node which network
    * it serves before it is handed out, and is released and refused when the node answers another network
    * (NODE_NETWORK_MISMATCH) or none (NODE_NETWORK_UNKNOWN). A verdict is never carried from one connection to the
-   * next, and a session serves one URL only. MAINNET TOTAL LOCKDOWN: a mainnet-type `expectedNetworkId` is refused
-   * before any connection, and without one the node is still asked its network once per connection (see above).
+   * next, and a session serves one URL only. MAINNET POLICY: while MAINNET_CONNECTIONS_ENABLED is off (it is on in this
+   * build), a mainnet-type `expectedNetworkId` is refused before any connection; without one the node is still asked
+   * its network once per connection (see above).
    */
   constructor(
     url: string,
     private readonly timeoutMs: number = 30000,
-    private readonly factory: OfficialRpcFactory = officialRpcFactory,
+    private readonly factory: OfficialRpcFactory = sessionRpcFactory,
     private readonly expectedNetworkId?: string | undefined,
     // INT9-A (I-3b): with an expected network, also refuse a node that does not say it is synced (NODE_NOT_SYNCED), from
     // the same getServerInfo answer: for the operations that need the current chain state (plan, send, wait)
-    private readonly requireSynced: boolean = false
+    private readonly requireSynced: boolean = false,
+    // MB-06: require wss:// for remote public Kaspa endpoints unless explicitly opted out
+    private readonly allowInsecureTransport: boolean = false
   ) {
     this.url = toWrpcUrl(url);
   }
@@ -220,20 +335,35 @@ export class OfficialRpcSession {
     return this.client;
   }
 
+  /**
+   * MAINNET-ONE-DOOR-1: refuses a broadcast `method` when this session is used as a mainnet network, before anything is
+   * prepared or connected (see refuseBroadcastAsMainnet). The clients ask it first; request() asks it too.
+   */
+  refuseBroadcastIfMainnet(method: string): void {
+    refuseBroadcastAsMainnet(this.url, this.expectedNetworkId, method);
+  }
+
   /** The connected official client; connects on first use and again after the node went away. */
   async connected(): Promise<OfficialRpcClientLike> {
-    // MAINNET TOTAL LOCKDOWN (1): used as a mainnet network â†’ refused before any official client exists (0 connections)
+    // MAINNET POLICY (1), while MAINNET_CONNECTIONS_ENABLED is off: used as a mainnet network → refused before any
+    // official client exists (0 connections)
     if (!MAINNET_CONNECTIONS_ENABLED && isMainnetNetworkId(this.expectedNetworkId)) {
       throw mainnetConnectionError(redactUrlCredentials(this.url), { expected: this.expectedNetworkId });
     }
     if (this.mainnetObserved !== undefined) {
       throw mainnetConnectionError(redactUrlCredentials(this.url), { expected: this.expectedNetworkId, observed: this.mainnetObserved });
     }
+    // MB-06: refuse plaintext ws:// to remote hosts on public Kaspa networks before opening a socket
+    assertSecureEndpointTransport(this.url, {
+      networkId: this.expectedNetworkId,
+      allowInsecureTransport: this.allowInsecureTransport,
+      context: "Kaspa RPC endpoint"
+    });
     if (this.client && this.client.isConnected !== false) {
       if (this.verifiedClient === this.client) return this.client;
       // the official client resumed on a new connection by itself (the node went away and something answers again
-      // behind the URL): that connection is verified like any other before it is used (MAINNET TOTAL LOCKDOWN (2):
-      // also when the caller expects no network â€” the node's identity is asked again)
+      // behind the URL): that connection is verified like any other before it is used (MAINNET POLICY (2):
+      // also when the caller expects no network — the node's identity is asked again)
       if (!this.verifying) {
         const verifying: Promise<OfficialRpcClientLike> = this.reverify(this.client).finally(() => {
           if (this.verifying === verifying) this.verifying = null;
@@ -268,8 +398,8 @@ export class OfficialRpcSession {
       if (e instanceof RpcConnectionError) throw e;
       throw new RpcConnectionError(redacted(`Cannot connect to Kaspa RPC at ${this.url}. Is kaspad running with --rpclisten-json? (${messageOf(e)})`));
     }
-    // NODE-NETWORK-IDENTITY-1 / MAINNET TOTAL LOCKDOWN (2): every connection is identified before it is handed out â€”
-    // against the expected network when there is one, and never mainnet in any case
+    // NODE-NETWORK-IDENTITY-1 / MAINNET POLICY (2): every connection is identified before it is handed out — against
+    // the expected network when there is one, and never mainnet while MAINNET_CONNECTIONS_ENABLED is off
     try {
       // registered before the question: a drop while it is asked is not lost
       this.disconnects.set(client, 0);
@@ -337,12 +467,15 @@ export class OfficialRpcSession {
    * NODE-NETWORK-IDENTITY-1: the node's own answer to getServerInfo decides. A connection lost or timed out while
    * asking stays a connection failure; a node that answers without a network, or refuses the question, is UNKNOWN;
    * a node that names another network is a MISMATCH.
-   * MAINNET TOTAL LOCKDOWN (2): asked on every connection, `expected` or not; a node that names a network of the
-   * mainnet type is refused first (MAINNET_CONNECTION_DISABLED), whatever was expected. Without an expected network, a
-   * node that does not identify itself is not refused (nothing shows it is mainnet; see the note above).
+   * MAINNET POLICY (2): asked on every connection, `expected` or not; while MAINNET_CONNECTIONS_ENABLED is off (it is on
+   * in this build), a node that names a network of the mainnet type is refused first (MAINNET_CONNECTION_DISABLED),
+   * whatever was expected. Without an expected network, a node that does not identify itself is refused too (UNKNOWN,
+   * AUDIT 2026-11-21 · M4; see the note above).
    */
   private async verifyNetwork(client: OfficialRpcClientLike, expected: string | undefined): Promise<void> {
     const endpoint = redactUrlCredentials(this.url);
+    // A18-4: what an earlier connection of this client said is forgotten before this one is asked
+    this.namedNetworks.delete(client);
     let info: any;
     try {
       const fn = client["getServerInfo"];
@@ -365,8 +498,8 @@ export class OfficialRpcSession {
       if (NOT_CONNECTED.test(raw)) {
         throw new RpcConnectionError(redacted(`Connection to Kaspa RPC at ${endpoint} was lost while its network was being verified: ${raw}`));
       }
-      // AUDIT 2026-11-21 Â· M4: fails closed with or without an expected network â€” a node that does not say which network it
-      // serves could be mainnet, and mainnet is not reachable at all
+      // AUDIT 2026-11-21 · M4: fails closed with or without an expected network — a node that does not say which network it
+      // serves could be any network, mainnet included
       throw new NodeNetworkIdentityError(
         "NODE_NETWORK_UNKNOWN",
         redacted(
@@ -389,6 +522,14 @@ export class OfficialRpcSession {
         { expected: expected ?? "a non-mainnet network", endpoint }
       );
     }
+    this.namedNetworks.set(client, observed);
+    // MB-06: if the caller gave no expectedNetworkId (raw --url) and the node answered as a public network
+    // (mainnet or testnet), enforce TLS for non-loopback hosts before letting any read proceed
+    assertSecureEndpointTransport(this.url, {
+      networkId: observed,
+      allowInsecureTransport: this.allowInsecureTransport,
+      context: "Kaspa RPC endpoint"
+    });
     if (expected === undefined) return;
     if (canonicalNetworkId(observed) !== canonicalNetworkId(expected)) {
       throw new NodeNetworkIdentityError(
@@ -414,7 +555,7 @@ export class OfficialRpcSession {
    * `decideBroadcastIdentity` against the expected network (when this session has one). A read that fails says nothing
    * (NODE_NETWORK_UNKNOWN); a connection lost meanwhile stays a connection failure. Nothing is sent before this passes.
    */
-  private async verifyBroadcastIdentity(client: OfficialRpcClientLike): Promise<void> {
+  private async verifyBroadcastIdentity(client: OfficialRpcClientLike): Promise<string> {
     const endpoint = redactUrlCredentials(this.url);
     const ask = async (method: "getServerInfo" | "getBlockDagInfo"): Promise<any> => {
       const fn = client[method];
@@ -437,12 +578,27 @@ export class OfficialRpcSession {
     };
     const server = await ask("getServerInfo");
     const dag = await ask("getBlockDagInfo");
-    decideBroadcastIdentity({
-      server: namedNetwork(server?.networkId),
-      dag: namedNetwork(dag?.network ?? dag?.networkName ?? dag?.networkId),
-      expected: this.expectedNetworkId,
-      endpoint
-    });
+    const serverName = namedNetwork(server?.networkId);
+    const dagName = namedNetwork(dag?.network ?? dag?.networkName ?? dag?.networkId);
+    try {
+      // the network both answers name (MAINNET-ONE-DOOR-1 reads it to refuse a mainnet broadcast)
+      return decideBroadcastIdentity({
+        server: serverName,
+        dag: dagName,
+        expected: this.expectedNetworkId,
+        endpoint
+      });
+    } catch (e) {
+      // MB-10(a): whenever EITHER answer names a mainnet-type network on a connection where broadcast is refused,
+      // latch mainnetObserved (when MAINNET_CONNECTIONS_ENABLED is off) and drop the client so no subsequent request
+      // reuses it
+      const mainnetAnswer = [serverName, dagName].find((n) => isMainnetNetworkId(n));
+      if (mainnetAnswer !== undefined) {
+        if (!MAINNET_CONNECTIONS_ENABLED) this.mainnetObserved = mainnetAnswer;
+        await this.drop(client);
+      }
+      throw e;
+    }
   }
 
   /** One RPC call by HardKAS method name; the result is plain JSON data in the node's wire shape. */
@@ -456,6 +612,13 @@ export class OfficialRpcSession {
     const translate = REQUEST_TRANSLATORS[name];
     let request: unknown;
     let client: OfficialRpcClientLike;
+    // MAINNET-ONE-DOOR-1: a session used as a mainnet network never broadcasts — refused before anything is prepared or
+    // connected (nothing was sent)
+    if (BROADCAST_METHODS.has(name)) this.refuseBroadcastIfMainnet(name);
+    // A18-4: nor is it handed a block
+    if (BLOCK_SUBMIT_METHODS.has(name) && isMainnetNetworkId(this.expectedNetworkId)) {
+      throw mainnetBlockSubmitRefused(redactUrlCredentials(this.url), String(this.expectedNetworkId), name);
+    }
     try {
       request = translate ? translate(params) : (params ?? {});
       client = await this.connected();
@@ -470,22 +633,39 @@ export class OfficialRpcSession {
       const missing = new RpcNotFoundError(`Kaspa RPC method not found: ${method}`, -32601);
       throw isSubmit ? markRequestNotSent(missing) : missing;
     }
+    // A18-4: a block is never handed to a node that named mainnet on this connection, whatever the session expected
+    // (a client opened with no network included). The connection stays open: reading mainnet is allowed.
+    if (BLOCK_SUBMIT_METHODS.has(name)) {
+      const named = this.namedNetworks.get(client);
+      if (isMainnetNetworkId(named)) throw mainnetBlockSubmitRefused(redactUrlCredentials(this.url), String(named), name);
+    }
     // MAINNET-PERIMETER-1: every client of this transport (the SDK's, an injected one, an exported one used directly)
     // asks the node who it is on THIS connection right before a broadcast; see broadcast-identity.ts. An identity
     // refusal keeps its type (NODE-NETWORK-IDENTITY-1); a connection lost during those reads is MARKED as raised before
     // the transport (TX-SEND-BLOCKED-OUTCOME-1): the broadcast itself never started.
     if (BROADCAST_METHODS.has(name)) {
+      let broadcastNetwork: string;
       try {
-        await this.verifyBroadcastIdentity(client);
+        broadcastNetwork = await this.verifyBroadcastIdentity(client);
       } catch (e) {
-        // MAINNET TOTAL LOCKDOWN (3): a node that now says mainnet is not asked anything else on this connection
+        // MAINNET POLICY / MB-10(a): drop whenever broadcast identity is refused for mainnet (latched only while
+        // MAINNET_CONNECTIONS_ENABLED is off)
         if ((e as { code?: unknown } | null)?.code === "MAINNET_BROADCAST_DISABLED") {
           const said = (e as { identity?: { observed?: unknown } }).identity?.observed;
-          if (typeof said === "string" && isMainnetNetworkId(said)) this.mainnetObserved = said;
+          if (!MAINNET_CONNECTIONS_ENABLED && typeof said === "string" && isMainnetNetworkId(said)) {
+            this.mainnetObserved = said;
+          }
           await this.drop(client);
         }
         if (isNodeNetworkIdentityError(e)) throw e;
         throw markRequestNotSent(e);
+      }
+      // MAINNET-ONE-DOOR-1: a node that says it serves mainnet is never sent a transaction through this transport,
+      // whoever holds the client and whatever it carries. Decided after the node said who it is on this connection and
+      // before the request is handed to the transport: a refusal sent nothing, so it is MARKED as raised before the
+      // transport (TX-SEND-BLOCKED-OUTCOME-1). The connection stays open: reading mainnet is allowed.
+      if (isMainnetNetworkId(broadcastNetwork)) {
+        throw mainnetDirectSubmitRefused(redactUrlCredentials(this.url), broadcastNetwork, name);
       }
     }
     let wire: unknown;
@@ -521,8 +701,9 @@ export class OfficialRpcSession {
       const err = new Error(nodeMessage(raw));
       throw normalizeRpcError(err, { method: name, params });
     }
-    // MAINNET TOTAL LOCKDOWN (3): an identity answer that names mainnet on a connection identified as something else
-    // (the node changed what it says): the connection is dropped and the answer never reaches the caller
+    // MAINNET POLICY (3), while MAINNET_CONNECTIONS_ENABLED is off: an identity answer that names mainnet on a connection
+    // identified as something else (the node changed what it says): the connection is dropped and the answer never
+    // reaches the caller
     const named = identityNamedBy(name, wire);
     if (!MAINNET_CONNECTIONS_ENABLED && isMainnetNetworkId(named)) {
       this.mainnetObserved = named;

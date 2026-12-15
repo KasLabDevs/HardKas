@@ -19,7 +19,7 @@ is in [execution worlds](./execution-worlds.md#accounts-in-each-world).
   `hardkas localnet account create`).
 - **Encrypted keystores** are JSON files: the key is encrypted with AES-256-GCM under a key derived by Argon2id from
   your password, and the signer needs that password (`--password-env` or `--password-stdin`) to decrypt it.
-- **HD wallets** (`hardkas wallet hd`, experimental) keep a BIP39 recovery phrase, encrypted, in `.hardkas/wallets/`.
+- **HD wallets** (`hardkas wallet hd`, preview) keep a BIP39 recovery phrase, encrypted, in `.hardkas/wallets/`.
 
 `hardkas accounts list` shows the accounts of the current world. Keys, plaintext and export are covered in the
 [security model](./security-model.md#keys-on-disk).

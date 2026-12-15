@@ -5,6 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { cliDist, childEnv } from "./first-contact-helpers.js";
 
+// The first test imports the runner and the SDK cold: alone, the file took 5.0–5.2 s there and failed the default 5 s
+// timeout (8.7 s with a longer one); run after other files, 3 s.
+vi.setConfig({ testTimeout: 60_000 });
+
 // L1-CORE-1 B2 · CONSOLIDATE-PASSWORD-1, found by the CLI lifecycle against a real kaspad (B1): `hardkas accounts
 // consolidate --execute` signs every batch, but it had no --password-env / --password-stdin and asked for no password,
 // so an account with an encrypted keystore (what `accounts real generate --password-env` creates) could not be
@@ -63,7 +67,8 @@ vi.mock("@hardkas/sdk", async () => {
         signCalls.push({ account, options });
         return { signed: true };
       },
-      send: async () => ({ receipt: { txId: "f".repeat(64) } }),
+      // as sdk.tx.send answers for a transaction the node accepted (`submitted: true`)
+      send: async () => ({ receipt: { txId: "f".repeat(64) }, submitted: true }),
       simulate: async () => ({ receipt: { txId: "f".repeat(64) } })
     },
     close: async () => {}

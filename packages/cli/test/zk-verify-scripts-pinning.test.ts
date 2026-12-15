@@ -63,7 +63,7 @@ const verify = (redeem: string, sig: string, extra: string[] = []) =>
   hardkas(["zk", "toccata", "verify-scripts", "--redeem-script", redeem, "--sig-script", sig, ...extra, "--json"]);
 
 describe("hardkas zk toccata verify-scripts · pinned RISC Zero key and byte-exact output binding", { timeout: 300000 }, () => {
-  const official = buildScripts();
+  const official = buildScripts(["--mode", "proof-only", "--ack-image-id-only-lock"]);
   const VK_ALPHA = official.redeemScript.slice(-6 - 848, -6 - 848 + 64); // first 32 bytes of the 424-byte key before 0x20 a6
 
   it("control: the node-accepted official lock verifies (pinned key, canonical, proof-only)", () => {

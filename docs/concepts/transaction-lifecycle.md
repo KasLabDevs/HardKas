@@ -22,7 +22,8 @@ flowchart TD
 ```
 
 The commands are the same on the simulated ledger (`--network simulated`) and on a node (`simnet`, `devnet`,
-`testnet-10`); what each stage proves is not. Mainnet is locked down: no keys, no connection, no broadcast.
+`testnet-10`); what each stage proves is not. Mainnet (experimental) is read-only in HardKAS 1.0.2: it signs and sends
+nothing there; see the [security model](./security-model.md#mainnet).
 [Plan, sign and send a transaction](../guides/transactions/plan-sign-send.md) is the step-by-step guide.
 
 ## 1. Intent
@@ -35,7 +36,7 @@ There is no `TransactionIntent` class: the intent is the arguments of `hardkas t
 - **Amount**: in KAS, up to 8 decimals (1 KAS = 100,000,000 sompi). On the CLI `--amount <kas>`; in the SDK
   `amount: "10"` is 10 KAS (a `bigint` is read as sompi).
 - **Network**: `--network` (`simulated`, `simnet`, `devnet`, `testnet-10`, `testnet-12`), else the workspace's
-  default target. Mainnet is refused before anything connects.
+  default target. On mainnet (experimental), planning reads a node you name.
 - **Change**: `--change` (`changeAddress` in the SDK); the sender when omitted.
 
 ## 2. Plan (`TxPlan`)
@@ -65,7 +66,7 @@ A plan names its network. Sending it through another one is refused (`EXECUTION_
   (`ARTIFACT_HASH_MISMATCH`, nothing signed) and checks the plan's fee against its fee limit.
 - **Who signs.** On a node, the account's key signs each input (Schnorr by default, ECDSA for an ECDSA account). On
   the simulated ledger HardKAS writes a synthetic authorization by the plan's sender: no Kaspa signature exists. On
-  mainnet nothing is signed (`MAINNET_SIGNING_DISABLED`).
+  mainnet HardKAS 1.0.2 signs nothing and asks no wallet to sign (`MAINNET_SIGNING_DISABLED`).
 - **Artifact.** A `hardkas.signedTx` under `.hardkas/artifacts/signed/` whose `lineage.parentArtifactId` is the plan's
   `artifactId`. The transaction id is fixed once signed.
 - **Proves:** the holder of the account's key authorized exactly that plan (on the simulated ledger: that the plan's

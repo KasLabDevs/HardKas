@@ -5,7 +5,6 @@ import {
   Mempool,
   createDefaultDevAccounts,
   signInputForAccount,
-  DUST_LIMIT_SOMPI,
   type SimulatorUtxo,
   type KaspaRpcTransaction
 } from "../src/index.js";
@@ -59,8 +58,9 @@ describe("Property-Based Testing & Fuzzing (fast-check)", () => {
           const res = mempool.submitTransaction(tx, ledger, 100n);
           expect(res.ok).toBe(false);
           if (!res.ok) {
-            expect(res.code).toBe("RejectScriptFailed");
-            expect(res.error).toContain("Insufficient input funds");
+            // consensus SpendTooHigh through RuleError::RejectTxRule (transparent), the node's text
+            expect(res.code).toBe("RejectTxRule");
+            expect(res.error).toBe(`transaction tries to spend ${outputAmount} while its total inputs amount is ${inputAmount}`);
           }
         }
       ),
@@ -128,11 +128,12 @@ describe("Property-Based Testing & Fuzzing (fast-check)", () => {
           const res1 = mempool.submitTransaction(tx, ledger, 100n);
           expect(res1.ok).toBe(true);
 
-          // 2nd submit MUST fail with RejectMempoolDoubleSpend or RejectDuplicate
+          // 2nd submit MUST fail: the same transaction is RejectDuplicate (mempool/validate_and_insert_transaction.rs)
           const res2 = mempool.submitTransaction(tx, ledger, 100n);
           expect(res2.ok).toBe(false);
           if (!res2.ok) {
-            expect(["RejectMempoolDoubleSpend", "RejectDuplicate"]).toContain(res2.code);
+            expect(res2.code).toBe("RejectDuplicate");
+            expect(res2.error).toBe(`transaction ${res1.ok ? res1.transactionId : ""} is already in the mempool`);
           }
         }
       ),
@@ -140,11 +141,12 @@ describe("Property-Based Testing & Fuzzing (fast-check)", () => {
     );
   });
 
-  // Property 3: Dust rejection invariance (any amount < DUST_LIMIT_SOMPI (600) is rejected)
-  it("Property: Any output with amount < 600 sompi is strictly rejected as dust", () => {
+  // Property 3: rusty-kaspa 2.1.0 has no dust rule; an output below 600 sompi from a 100-KAS input always exceeds the
+  // KIP-9 storage mass limit (C / amount > 500 000) and is RejectStorageMass, as the node answers (DUST599 vector).
+  it("Property: Any output with amount < 600 sompi from a 100-KAS input is refused by its storage mass", () => {
     fc.assert(
       fc.property(
-        fc.bigInt({ min: 1n, max: DUST_LIMIT_SOMPI - 1n }),
+        fc.bigInt({ min: 1n, max: 599n }),
         (dustAmount) => {
           const ledger = new UtxoLedger();
           const mempool = new Mempool();
@@ -202,8 +204,8 @@ describe("Property-Based Testing & Fuzzing (fast-check)", () => {
           const res = mempool.submitTransaction(tx, ledger, 100n);
           expect(res.ok).toBe(false);
           if (!res.ok) {
-            expect(res.code).toBe("RejectScriptFailed");
-            expect(res.error).toContain("below dust limit");
+            expect(res.code).toBe("RejectStorageMass");
+            expect(res.error).toMatch(/^transaction storage mass of \d+ is larger than max allowed size of 500000$/);
           }
         }
       ),
@@ -276,8 +278,9 @@ describe("Property-Based Testing & Fuzzing (fast-check)", () => {
           const res = mempool.submitTransaction(tx, ledger, 100n);
           expect(res.ok).toBe(false);
           if (!res.ok) {
-            expect(res.code).toBe("RejectScriptFailed");
-            expect(res.error).toContain("invalid Schnorr signature");
+            // TxRuleError::SignatureInvalid through RejectTxRule (the node's text)
+            expect(res.code).toBe("RejectTxRule");
+            expect(res.error).toMatch(/^failed to verify the signature script: /);
           }
         }
       ),

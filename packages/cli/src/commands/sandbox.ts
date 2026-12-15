@@ -3,7 +3,7 @@ import { runSandbox } from "../runners/sandbox-runner.js";
 
 export function registerSandboxCommand(program: Command) {
   program
-    .command("sandbox")
+    .command("sandbox", { hidden: true })
     .description("Start a temporary, ephemeral HardKAS local experimentation environment")
     .option("--with-node", "Not supported: the sandbox starts no node (refuses with SANDBOX_WITH_NODE_UNSUPPORTED)")
     .option("--recipe <name>", "Run an initial recipe/template inside the sandbox")

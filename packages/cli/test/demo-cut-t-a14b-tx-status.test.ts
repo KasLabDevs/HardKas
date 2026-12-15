@@ -181,7 +181,7 @@ describe("Demo-cut · T-A14b · tx status / tx wait present the derived Q4 state
     const rows = renderTxStatusRows(confirmed);
     expect(rows["Accepting Block"]).toBe(H(2));
     expect(rows.Policy).toMatch(/hardkas\.txStatusPolicy\.default v1: CONFIRMED at ≥ 100 blue-score confirmations \(a HardKAS product default, not a Kaspa parameter\)/);
-    expect(rows["Observed Through"]).toMatch(/observation obtained through the configured RPC observer \(obs_[0-9a-f]{64}\)/);
+    expect(rows["Observed Through"]).toMatch(/observation obtained through the configured RPC observer \(obs_[0-9a-f]{64}(?:, (?:synced|unsynced))?(?:, (?:tls|plaintext))?\)/);
     expect(rows.Evidence).toMatch(/^submission [0-9a-f]{64} · 3 deciding observation\(s\)$/);
     expect(txStatusJson(confirmed)).toMatchObject({ ok: true, command: "tx status", state: "CONFIRMED", confirmations: { blue: "100", unit: "blue-score" } });
     // The CLI shows exactly the SDK's derivation.
@@ -192,6 +192,13 @@ describe("Demo-cut · T-A14b · tx status / tx wait present the derived Q4 state
     expect(finalized.derived.status).toBe("FINALIZED");
     const finRows = renderTxStatusRows(finalized);
     expect(finRows.Finality).toMatch(/^final according to the observed Kaspa virtual-chain finality rule at sink blue score \d+ \(observer obs_[0-9a-f]{64}\); not a claim of irreversibility$/);
+    // R-5: one observer saw it; the headline and the JSON next to isFinal say so
+    expect(stateHeadline(finalized.derived)).toMatch(/^FINALIZED \(\d+ blue-score confirmations; finality depth \d+; one node's view, not corroborated by another node\)$/);
+    expect(txStatusJson(finalized)).toMatchObject({
+      state: "FINALIZED",
+      isFinal: true,
+      trust: { scope: "single-observer", observerCount: 1, corroboratedFinality: false }
+    });
 
     for (const r of [submitted, mempool, accepted, confirmed]) expect(rowsText(r)).not.toMatch(FORBIDDEN);
     // FINALIZED's row names irreversibility only to disclaim it.
@@ -261,6 +268,31 @@ describe("Demo-cut · T-A14b · tx status / tx wait present the derived Q4 state
     expect(rows.State).toBe("CONFLICTING_OBSERVATIONS");
     expect(rows["Per Observer"]).toBe(`obs_a: ACCEPTED (${H(2)}); obs_b: NOT_ON_CHAIN (${H(2)})`);
     expect(rows.Why).toMatch(/observer_views_disagree/);
+  });
+
+  it("the Trust row names the transport only when the observations recorded one (never 'transport: undefined')", () => {
+    const base: any = {
+      txId: TX,
+      status: "CONFIRMED",
+      confirmations: { blue: "150", daa: "150", unit: "blue-score" },
+      policy: TX_STATUS_POLICY_HARDKAS_DEFAULT_V1,
+      perObserver: [],
+      observers: [],
+      evidence: { observationArtifactIds: ["x"], ignored: [] },
+      reasons: [],
+      isFinal: false
+    };
+    const trust = { scope: "single-observer", observerCount: 1, corroboratedFinality: false, unsyncedObservationsIgnored: 0 };
+    const row = (t: any) => renderTxStatusRows({ txId: TX, network: "testnet-10", derived: { ...base, trust: t }, look: { taken: false, reason: "test" } }).Trust;
+    // observations from before the transport was recorded (an older workspace): no transport part at all
+    expect(row(trust)).toBe("single-observer (not corroborated across independent nodes)");
+    expect(row({ ...trust, transport: [] })).toBe("single-observer (not corroborated across independent nodes)");
+    expect(row(trust)).not.toMatch(/undefined/);
+    // recorded: named, as before
+    expect(row({ ...trust, transport: ["tls"] })).toBe("single-observer (not corroborated across independent nodes) · transport: tls");
+    expect(row({ ...trust, scope: "multi-observer", observerCount: 2, transport: ["tls", "plaintext"], unsyncedObservationsIgnored: 1 })).toBe(
+      "multi-observer (2 independent node(s)) · 1 unsynced observation(s) ignored · transport: tls, plaintext"
+    );
   });
 
   it("`tx wait --until confirmed` follows the evidence to CONFIRMED, one persisted observation per look", async () => {

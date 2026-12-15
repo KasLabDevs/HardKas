@@ -174,7 +174,7 @@ beforeAll(async () => {
     ["alice", ALICE, session.minerPrivateKey],
     ["payer", PAYER, payerKey]
   ] as const) {
-    const imp = await hk(`import-${name}`, ["accounts", "real", "import", "--name", name, "--address", address, "--private-key-env", "HK_R4T_KEY", "--password-env", PW_ENV, "--json"], { HK_R4T_KEY: key });
+    const imp = await hk(`import-${name}`, ["accounts", "real", "import", "--name", name, "--address", address, "--private-key-env", "HK_R4T_KEY", "--password-env", PW_ENV, "--acknowledge-key-reuse", "--json"], { HK_R4T_KEY: key });
     expect(imp.code, brief(imp)).toBe(0);
   }
   // the miner's coinbases mature (simnet coinbase maturity 1000 DAA, plus the planner's 10-DAA margin): ~1000 mature

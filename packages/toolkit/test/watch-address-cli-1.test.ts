@@ -183,9 +183,9 @@ describe("WATCH-CLI-1 · watchAddress events", () => {
 });
 
 describe("WATCH-CLI-1 · refusals before anything is tracked", () => {
-  it("a mainnet address or a mainnet expected network: MAINNET_CONNECTION_DISABLED, no client created", async () => {
-    expect(await codeOf(watchAddress(RPC_URL, "kaspa:qqmainnetaddress", () => {}))).toBe("MAINNET_CONNECTION_DISABLED");
-    expect(await codeOf(watchAddress(RPC_URL, ADDRESS, () => {}, { expectedNetworkId: "mainnet" }))).toBe("MAINNET_CONNECTION_DISABLED");
+  it("non-loopback plaintext ws:// on mainnet refuses with INSECURE_TRANSPORT_FORBIDDEN (MB-06), while loopback/wss allows read watch", async () => {
+    expect(await codeOf(watchAddress("ws://mainnet.example:16110", "kaspa:qqmainnetaddress", () => {}))).toBe("INSECURE_TRANSPORT_FORBIDDEN");
+    expect(await codeOf(watchAddress("ws://mainnet.example:16110", ADDRESS, () => {}, { expectedNetworkId: "mainnet" }))).toBe("INSECURE_TRANSPORT_FORBIDDEN");
     expect(fake.state.rpcs).toEqual([]);
   });
 
@@ -203,9 +203,9 @@ describe("WATCH-CLI-1 · refusals before anything is tracked", () => {
     expect(fake.state.calls.some((c) => c.startsWith("track"))).toBe(false);
   });
 
-  it("a node that says mainnet: the engine's refusal after its identity answer, nothing tracked", async () => {
+  it("a node that says mainnet with matching kaspa address tracks read-only on loopback, and with simnet address refuses WATCH_ADDRESS_NETWORK_MISMATCH", async () => {
     fake.state.serverNetwork = "mainnet";
-    expect(await codeOf(watchAddress(RPC_URL, ADDRESS, () => {}))).toBe("MAINNET_CONNECTION_DISABLED");
+    expect(await codeOf(watchAddress(RPC_URL, ADDRESS, () => {}))).toBe("WATCH_ADDRESS_NETWORK_MISMATCH");
     expect(fake.state.calls).toEqual(["identity:mainnet"]);
   });
 });

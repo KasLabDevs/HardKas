@@ -158,7 +158,8 @@ describe("GHOSTDAG Competing Blocks, Reorganizations & UTXO Reversals", () => {
   it("verifies and documents faithful vs approximate rules boundary", () => {
     // 1. Approximate engine reports structural approximation
     const engine = new ApproxGhostdagEngine(DEFAULT_K, GENESIS_HASH);
-    expect(engine.k).toBe(18);
+    // rusty-kaspa v2.1.0 ghostdag_k() at 10 BPS, the rate of every network (it was 18, the 1 BPS value)
+    expect(engine.k).toBe(124);
 
     // 2. Genesis data conforms to deterministic base
     const gData = genesisGhostdagData(GENESIS_HASH);

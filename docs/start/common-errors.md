@@ -119,14 +119,23 @@ and sign again from the last intact step.
 
 ### Mainnet refusals
 
-`MAINNET_CONNECTION_DISABLED` (any command or SDK call that would reach a mainnet
-node: `rpc *`, `accounts balance`, `tx plan`, `tx wait`, `doctor`, … — reads
-included, even to an endpoint you declare),
+Mainnet support is experimental and read-only: HardKAS 1.0.2 reads mainnet and
+signs and sends nothing there (1.0.1 and earlier refuse every mainnet
+connection, signature and broadcast). What is refused there:
+`MAINNET_SIGNING_DISABLED` (`tx sign`, a wallet connection,
+`prepareWalletPayment`, `pskt export`, message signatures, and every command
+that makes or uses a HardKAS key), `MAINNET_BROADCAST_DISABLED` (`tx send`,
+`sdk.tx.send`, the mobile client's `submitTransaction`, `WalletToolkit`),
+`MAINNET_DIRECT_SUBMIT_REFUSED` (a mainnet submit through `sdk.rpc` or another
+RPC client),
 `SILVERSCRIPT_MAINNET_NOT_ENABLED` (`silver deploy|spend|covenant … --network mainnet`),
-`MAINNET_SIGNING_DISABLED` (`tx sign`; HardKAS never signs on mainnet, and
-`--allow-mainnet-signing` no longer exists) and `MAINNET_BROADCAST_DISABLED`. These are policy, not bugs:
-mainnet is NO-GO and locked down in this release, and no flag or setting
-enables it. Each refusal comes before any connection is attempted.
+and `MAINNET_CONNECTION_DISABLED` or `MAINNET_BROADCAST_DISABLED` for KCC-20,
+escrow and ZK. These are policy, not bugs: no flag or setting lifts them. Each
+refusal comes before anything is signed or sent. The mainnet send's own codes
+(`MAINNET_CONFIRMATION_REQUIRED`, `MAINNET_RUN_READ_ONLY`,
+`MAINNET_FOREIGN_PLAN_REFUSED` and others) belong to code that is switched off
+in this release. The [errors reference](../reference/errors.md) lists every
+mainnet code.
 
 ## Verifying
 

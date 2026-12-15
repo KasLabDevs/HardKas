@@ -2,8 +2,9 @@
 //
 // What it contacts, and when: nothing unless the caller asks for a network check (`--network`, `--url`, `--since` or
 // `--require network|consensus`); never for an artifact that failed integrity, a simulated artifact, an artifact that
-// names no transaction, or anything of mainnet (requested or recorded) — those are NOT_CHECKED with their reason, before
-// any connection. Otherwise: the endpoint by the shared endpoint authority (`--url`, else the workspace's declared one,
+// names no transaction, or, while MAINNET_CONNECTIONS_ENABLED is off (it is on in this build), anything of mainnet
+// (requested or recorded) — those are NOT_CHECKED with their reason, before any connection. Otherwise: the endpoint by
+// the shared endpoint authority (`--url`, else the workspace's declared one,
 // else a local network's default; a public network with none is NOT_CHECKED, nothing contacted), the node's identity
 // (container + digest for the managed localnet, its own report otherwise) and its sync state, then ONE read-only look.
 import { HardkasCliError, HardkasExitCode } from "../cli-errors.js";
@@ -75,8 +76,8 @@ export async function checkArtifactOnNetwork(artifact: unknown, opts: ArtifactNe
   }
   const network = opts.network ?? subject.networkId;
 
-  // Mainnet: integrity offline only. Never a connection, whatever --url says.
-  if (core.isMainnetNetworkId(network) || core.isMainnetNetworkId(subject.networkId)) {
+  // Mainnet: when mainnet connections are disabled, integrity is offline only.
+  if (!core.MAINNET_CONNECTIONS_ENABLED && (core.isMainnetNetworkId(network) || core.isMainnetNetworkId(subject.networkId))) {
     return notCheckedNetworkVerification(
       "MAINNET_NETWORK_CHECK_BLOCKED",
       "mainnet is verified offline only: artifact verify never contacts a mainnet node (not even read-only). Nothing was contacted.",
@@ -129,8 +130,9 @@ export async function checkArtifactOnNetwork(artifact: unknown, opts: ArtifactNe
   const managed = network === "simnet" && norm(rpcUrl) === norm(core.nodeRpcUrl());
   const record = managed ? await verifyNodeIdentity() : await verifyNodeIdentity({ expected: core.endpointNodeExpectation(rpcUrl, network) });
   const node = core.networkIdentityOf(record, network);
-  // MAINNET TOTAL LOCKDOWN: the node behind the URL said mainnet in its one identity answer (the transport closed it
-  // there): the check is the mainnet one, never an "unreachable" node
+  // MAINNET POLICY: the node behind the URL said mainnet in its one identity answer (the transport closed it there, which
+  // it does only while MAINNET_CONNECTIONS_ENABLED is off; on in this build): the check is the mainnet one, never an
+  // "unreachable" node
   if (record.problems.some((p: string) => /MAINNET_CONNECTION_DISABLED/.test(p))) {
     return notCheckedNetworkVerification(
       "MAINNET_NETWORK_CHECK_BLOCKED",

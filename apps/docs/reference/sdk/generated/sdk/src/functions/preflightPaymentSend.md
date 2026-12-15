@@ -6,7 +6,7 @@
 
 # Function: preflightPaymentSend()
 
-> **preflightPaymentSend**(`input`): `Promise`\<\{ `evidence`: `V1PreflightEvidence`; \}\>
+> **preflightPaymentSend**(`input`): `Promise`\<\{ `evidence`: `V1PreflightEvidence`; `verifiedInputs`: readonly `object`[]; \}\>
 
 Defined in: [packages/sdk/src/payment-preflight.ts:84](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/payment-preflight.ts#L84)
 
@@ -38,4 +38,4 @@ id it is sent under (EXPECTED-TXID-1). Nothing is sent and nothing recorded when
 
 ## Returns
 
-`Promise`\<\{ `evidence`: `V1PreflightEvidence`; \}\>
+`Promise`\<\{ `evidence`: `V1PreflightEvidence`; `verifiedInputs`: readonly `object`[]; \}\>

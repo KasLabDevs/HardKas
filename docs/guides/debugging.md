@@ -17,7 +17,10 @@ hardkas doctor --json
 ```
 
 `doctor` checks the local configuration, then the workspace's node: connectivity, network identity, sync and, with
-`--flow payment,silver,covenant`, its capability for those flows. Mainnet is never contacted. A report with a failed
+`--flow payment,silver,covenant`, its capability for those flows. A public network (a testnet, or mainnet: experimental,
+read-only in 1.0.2) is contacted only with the opt-in in `hardkas.config.ts` and at an endpoint you name;
+on mainnet the silver and covenant flows are refused (`SILVERSCRIPT_MAINNET_NOT_ENABLED`), and the payment flow is
+reported as `MAINNET_TRANSACTIONS_DISABLED` (HardKAS 1.0.2 signs and sends nothing there). A report with a failed
 check exits 1; warnings and skips exit 0. The report is the same either way, so a script can rely on the exit code or
 read `summary.failed` and each `checks[].code` from the `hardkas.doctor.v1` JSON.
 
@@ -56,7 +59,9 @@ hardkas rpc doctor --endpoints <url-a> <url-b>
 - `rpc compare --endpoints <url-a> <url-b> --network <id>` reads several nodes side by side, read-only. Agreement among
   nodes is not consensus validation.
 
-A mainnet endpoint is refused before anything is read (`MAINNET_CONNECTION_DISABLED`).
+On mainnet (experimental, read-only in 1.0.2) they read only a node you name (`--url`, or the endpoint the
+workspace declares for `--network mainnet`); a node on another machine needs `wss://` unless you pass
+`--insecure-transport`.
 
 ## 3. A node send, step by step
 

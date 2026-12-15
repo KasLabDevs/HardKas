@@ -8,6 +8,8 @@ export interface RpcMempoolOptions {
   url?: string | undefined;
   /** HARDKAS-NETWORK-PORTABILITY-1: the network the node must serve (refused otherwise, NODE_NETWORK_MISMATCH). */
   expectedNetworkId?: string | undefined;
+  /** MB-06: opt in to plaintext ws:// on a non-loopback public network endpoint. */
+  allowInsecureTransport?: boolean | undefined;
 }
 
 export interface RpcMempoolTx {
@@ -22,7 +24,8 @@ function mempoolTx(entry: any, txId?: string): RpcMempoolTx {
   return {
     txId: String(txId ?? entry?.transaction?.verboseData?.transactionId ?? entry?.transactionId ?? "unknown"),
     feeSompi: String(entry?.fee ?? "unknown"),
-    isOrphan: entry?.isOrphan === true
+    // MB-09: rusty-kaspa 2.1.0 JSON wire uses snake_case `is_orphan` (camelCase fallback for older mocks/clients)
+    isOrphan: entry?.isOrphan === true || entry?.is_orphan === true
   };
 }
 
@@ -36,7 +39,12 @@ export async function runRpcMempool(options: RpcMempoolOptions = {}): Promise<{
   formatted: string;
 }> {
   const url = options.url || nodeRpcUrl();
-  const client = new JsonWrpcKaspaClient({ rpcUrl: url, timeoutMs: 10000, expectedNetworkId: options.expectedNetworkId });
+  const client = new JsonWrpcKaspaClient({
+    rpcUrl: url,
+    timeoutMs: 10000,
+    expectedNetworkId: options.expectedNetworkId,
+    ...(options.allowInsecureTransport === true ? { allowInsecureTransport: true } : {})
+  });
   try {
     if (options.txId) {
       let raw: any = null;

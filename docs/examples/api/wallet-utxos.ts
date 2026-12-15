@@ -29,11 +29,13 @@ async function main() {
   console.log(`Fragmentation score: ${analysis.fragmentationScore}`);
   console.log(`Recommended actions:`, analysis.recommendedActions);
 
-  // 6. Plan a consolidation if recommended
+  // 6. Plan a consolidation if recommended: the plan wallet.consolidate() would sign (same selection, planner, fee rate
+  //    and refusals). At most 70 UTXOs by default, what one standard transaction holds; a larger maxUtxos can select
+  //    more than that, which is refused (MULTI_TRANSACTION_PLAN_REQUIRED).
   if (analysis.recommendedActions.includes("consolidate")) {
     const plan = await wallet.utxos.consolidate();
     console.log(`Proposed consolidation plan will select ${plan.inputs.length} inputs.`);
-    console.log(`Estimated fee: ${plan.estimatedFee} Sompi.`);
+    console.log(`Fee: ${plan.estimatedFee} Sompi at ${plan.feeRate} Sompi/gram.`);
     console.log(`Future estimated savings: ${plan.estimatedSavings} Sompi.`);
     
     if (plan.warnings.length > 0) {
@@ -41,14 +43,14 @@ async function main() {
     }
   }
 
-  // 7. Plan a split (Phase 1B)
-  // Split a UTXO symmetrically into 2 parts
+  // 7. Plan a split (Phase 1B): the named UTXO alone, through the wallet's payment planner (the fee it would pay)
+  // Split a UTXO symmetrically into 2 parts (the last part is the change)
   const utxoToSplit = utxos[0].transactionId;
-  const splitPlan = await wallet.utxos.splitPlan({ 
-    utxoId: utxoToSplit, 
-    intoCount: 2 
+  const splitPlan = await wallet.utxos.splitPlan({
+    utxoId: utxoToSplit,
+    intoCount: 2
   });
-  console.log(`Split plan outputs: ${splitPlan.outputs.length}`);
+  console.log(`Split plan outputs: ${splitPlan.outputs.length}, fee ${splitPlan.estimatedFee} Sompi`);
 
   // Or asymmetrically
   const asymSplit = await wallet.utxos.splitPlan({
@@ -56,20 +58,20 @@ async function main() {
     outputs: [{ amountSompi: 10_00000000n }, { amountSompi: 20_00000000n }]
   });
 
-  // 8. Plan a merge of specific UTXOs (e.g. dust)
+  // 8. Plan a merge of specific UTXOs (e.g. dust): a consolidation of exactly these, planned as wallet.consolidate() plans
   const dustUtxos = (await wallet.utxos.analyzeDust()).dustUtxos;
   if (dustUtxos.length >= 2) {
     const mergePlan = await wallet.utxos.mergePlan({
-      utxoIds: dustUtxos.map(u => u.transactionId)
+      utxoIds: dustUtxos.slice(0, 50).map(u => `${u.transactionId}:${u.outputIndex}`)
     });
-    console.log(`Merge plan reduces ${mergePlan.inputs.length} inputs to ${mergePlan.outputs.length} output.`);
+    console.log(`Merge plan reduces ${mergePlan.inputs.length} inputs to ${mergePlan.outputs.length} output, fee ${mergePlan.estimatedFee} Sompi.`);
   }
 
-  // 9. Plan a full sweep of the wallet
+  // 9. Plan a full sweep of the wallet: the plan wallet.sweep() would sign (same planner, fee rate and refusals)
   const sweepPlan = await wallet.utxos.sweepPlan({
-    destinationAddress: "kaspatest:qz7u9..."
+    destinationAddress: "kaspasim:qz7u9..."
   });
-  console.log(`Sweep plan transfers all funds (${sweepPlan.inputs.length} inputs). Fee: ${sweepPlan.estimatedFee} Sompi.`);
+  console.log(`Sweep plan transfers all funds (${sweepPlan.inputs.length} inputs). Fee: ${sweepPlan.estimatedFee} Sompi at ${sweepPlan.feeRate} Sompi/gram.`);
 
   // 10. Coin Control State (Phase 1C)
   const someUtxo = utxos[1].transactionId;

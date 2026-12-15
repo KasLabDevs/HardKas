@@ -15,18 +15,25 @@ export interface RpcTarget {
   url: string;
   /** The network the node must serve; undefined for a raw diagnostic. */
   expectedNetworkId?: string | undefined;
+  /** MB-06: opt in to plaintext ws:// / http:// on non-loopback public networks. */
+  allowInsecureTransport?: boolean | undefined;
 }
 
-export async function resolveRpcTarget(options: { url?: string | undefined; network?: string | undefined }): Promise<RpcTarget> {
+export async function resolveRpcTarget(options: {
+  url?: string | undefined;
+  network?: string | undefined;
+  insecureTransport?: boolean | undefined;
+}): Promise<RpcTarget> {
+  const allowInsecure = options.insecureTransport === true ? { allowInsecureTransport: true } : {};
   if (!options.network) {
-    if (options.url) return { url: options.url };
+    if (options.url) return { url: options.url, ...allowInsecure };
     // L1-CORE-1 B2 · H1 (TN10-24): in a workspace whose network is a node network, the command checks THAT network, as
     // `--network <it>` would: its declared endpoint, the node's identity, and NETWORK_ENDPOINT_REQUIRED (nothing contacted)
     // for a public network that declares none — never the canonical localnet. Outside a workspace, or in the simulator,
     // the raw diagnostic of the canonical localnet stays.
     const workspaceNetwork = await workspaceNodeNetwork();
-    if (workspaceNetwork) return resolveRpcTarget({ network: workspaceNetwork });
-    return { url: nodeRpcUrl() };
+    if (workspaceNetwork) return resolveRpcTarget({ network: workspaceNetwork, insecureTransport: options.insecureTransport });
+    return { url: nodeRpcUrl(), ...allowInsecure };
   }
   const { loadHardkasConfig, resolveNodeEndpoint } = await import("@hardkas/config");
   const { config } = await loadHardkasConfig();
@@ -44,8 +51,13 @@ export async function resolveRpcTarget(options: { url?: string | undefined; netw
       { exitCode: HardkasExitCode.USAGE_ERROR }
     );
   }
-  const { url } = resolveNodeEndpoint({ config, networkId: options.network, explicitUrl: options.url });
-  return { url, expectedNetworkId };
+  const { url } = resolveNodeEndpoint({
+    config,
+    networkId: options.network,
+    explicitUrl: options.url,
+    ...(options.insecureTransport === true ? { allowInsecureTransport: true } : {})
+  });
+  return { url, expectedNetworkId, ...allowInsecure };
 }
 
 /**
@@ -75,3 +87,6 @@ async function workspaceNodeNetwork(): Promise<string | undefined> {
 
 export const RPC_NETWORK_OPTION =
   "Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet, unchecked)";
+
+export const INSECURE_TRANSPORT_OPTION =
+  "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE: exposes addresses, UTXOs and node responses in transit)";

@@ -179,7 +179,7 @@ export class EvmJsonRpcClient {
   }
 
   async #rpc<T>(method: string, params: unknown[] = []): Promise<T> {
-    // MAINNET TOTAL LOCKDOWN: a client bound to a mainnet profile/chain never sends anything; one whose node said it is a
+    // MAINNET POLICY: a client bound to a mainnet profile/chain never sends anything; one whose node said it is a
     // mainnet chain (eth_chainId) is ended — no later request, read or write
     if (this.#mainnetChainSeen !== undefined) {
       assertL2ConnectionAllowed({ chainId: this.#mainnetChainSeen, operation: `${method} (the node at this URL said chain ${this.#mainnetChainSeen})` });
@@ -386,7 +386,7 @@ export class EvmJsonRpcClient {
 
   /**
    * Low-level broadcast. The write guard runs first (bound chain, signed chain ID, supported type,
-   * mainnet authorization, fee ceilings); nothing reaches the node otherwise. There is no
+   * the mainnet refusal, fee ceilings); nothing reaches the node otherwise. There is no
    * unguarded variant.
    * Returns whatever the node answered; callers MUST compare it with keccak256(rawTransaction).
    * Prefer sendRawTransactionResilient, which does that.

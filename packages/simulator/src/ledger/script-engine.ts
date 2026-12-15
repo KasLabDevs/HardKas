@@ -6,7 +6,8 @@ import {
   MAX_TX_IN_SEQUENCE_NUM,
   SEQUENCE_LOCK_TIME_DISABLED,
   SEQUENCE_LOCK_TIME_MASK,
-  type ScriptUtxoEntry
+  type ScriptUtxoEntry,
+  type SeqCommitAccessor
 } from "../script/vm.js";
 import { buildCovenantsContext, CovenantsError, type CovenantsContext } from "../script/covenants.js";
 import type { KaspaRpcTransaction, SimulatorUtxo } from "../types.js";
@@ -24,11 +25,17 @@ import type { KaspaRpcTransaction, SimulatorUtxo } from "../types.js";
  *      (`CovenantsContext::from_tx`), then every input's scripts against its committed script units
  *      (v0: sigOpCount * 100 000 + 9 999; v1: computeBudget * 10 000 + 9 999).
  * Not checked here: the storage-mass commitment (WrongMass: the mempool sets the mass, as the node's with SkipMassCheck,
- * and block assembly checks it, `mass.ts` checkMassCommitment / `dag-chain.ts`) and the relay fee (`mempool.ts`). One policy rule the node does not have is kept: outputs below DUST_LIMIT_SOMPI (600) are refused;
- * the node refuses such outputs through KIP-9 storage mass instead, so only the reason differs.
- * Every rejection carries a stable `code` (TX_* / SCRIPT_*) and the node's message.
+ * and block assembly checks it, `mass.ts` checkMassCommitment / `dag-chain.ts`) and the relay fee (`mempool.ts`).
+ * There is no dust rule: rusty-kaspa 2.1.0 has none (mining/src/mempool/check_transaction_standard.rs); a tiny output is
+ * refused by its KIP-9 storage mass (mempool.ts, RejectStorageMass), as on the node.
+ * Every rejection carries a stable `code` (TX_* / SCRIPT_*) and `nodeMessage`, the text of the node's TxRuleError
+ * (consensus/core/src/errors/tx.rs) for the same failure.
  */
 
+/**
+ * @deprecated A rule of the simulator's own, removed: rusty-kaspa 2.1.0 has no dust limit (a tiny output fails its KIP-9
+ * storage mass instead). Kept only so existing imports compile; nothing in the simulator applies it.
+ */
 export const DUST_LIMIT_SOMPI = 600n;
 
 /** constants.rs */
@@ -69,6 +76,8 @@ export interface ScriptValidationResult {
   /** For TX_SCRIPT_FAILED: the engine's SCRIPT_* code. */
   readonly scriptCode?: string;
   readonly failingInputIndex?: number;
+  /** The node's TxRuleError text for this failure (what follows `Rejected transaction <id>: ` on rusty-kaspad). */
+  readonly nodeMessage?: string;
 }
 
 export interface ValidateTransactionOptions {
@@ -79,6 +88,26 @@ export interface ValidateTransactionOptions {
   readonly pastMedianTimeMs?: bigint;
   /** When given, coinbase UTXOs younger than this many DAA are refused (ImmatureCoinbaseSpend). */
   readonly coinbaseMaturity?: bigint;
+  /**
+   * Acceptance re-validation (virtual_processor `validate_transaction_in_utxo_context`): the header-context lock time
+   * check is not repeated (block body validation did it, at the containing block's DAA score and past median time).
+   */
+  readonly skipFinality?: boolean;
+  /** TxValidationFlags::SkipScriptChecks: the selected parent's transactions are replayed without their scripts. */
+  readonly skipScripts?: boolean;
+  /** Formerly: skip the simulator's dust policy. There is no dust policy any more (see the file header); ignored. */
+  readonly consensusOnly?: boolean;
+  /**
+   * The mempool's replace-by-fee threshold (tx_validation_in_utxo_context.rs `check_feerate_threshold`, run after the
+   * sequence locks and before the covenants and scripts): fee / contextualMass must be strictly above `threshold`,
+   * otherwise FeerateTooLow.
+   */
+  readonly feerateThreshold?: { readonly contextualMass: bigint; readonly threshold: number };
+  /**
+   * OpChainblockSeqCommit's view of the DAG (the node's SeqCommitAccessor, built from the selected parent of the
+   * validating block, or the sink for the mempool and the template). Without it the opcode is invalid.
+   */
+  readonly seqCommit?: SeqCommitAccessor;
 }
 
 export function extractPublicKeyFromScriptPublicKey(spkHex: string): string | undefined {
@@ -147,13 +176,24 @@ export function allowedScriptUnits(
 }
 
 class TxRuleError extends Error {
-  constructor(readonly code: string, readonly detail: string, readonly failingInputIndex?: number, readonly scriptCode?: string) {
+  readonly nodeMessage: string;
+  constructor(
+    readonly code: string,
+    readonly detail: string,
+    readonly failingInputIndex?: number,
+    readonly scriptCode?: string,
+    nodeMessage?: string
+  ) {
     super(`${code}: ${detail}`);
+    this.nodeMessage = nodeMessage ?? detail;
   }
 }
 
-const reject = (code: string, detail: string, failingInputIndex?: number, scriptCode?: string) =>
-  new TxRuleError(code, detail, failingInputIndex, scriptCode);
+const reject = (code: string, detail: string, failingInputIndex?: number, scriptCode?: string, nodeMessage?: string) =>
+  new TxRuleError(code, detail, failingInputIndex, scriptCode, nodeMessage);
+
+/** The node's display of a TransactionOutpoint: `(<txid>, <index>)`. */
+const outpointText = (txid: string, index: number | bigint) => `(${String(txid).toLowerCase()}, ${index})`;
 
 function toBigInt(v: bigint | number | string | undefined, what: string): bigint {
   try {
@@ -186,6 +226,7 @@ export function validateTransactionScripts(
         feeSompi,
         error: e.message,
         code: e.code,
+        nodeMessage: e.nodeMessage,
         ...(e.scriptCode !== undefined ? { scriptCode: e.scriptCode } : {}),
         ...(e.failingInputIndex !== undefined ? { failingInputIndex: e.failingInputIndex } : {})
       };
@@ -226,7 +267,14 @@ function validate(
   outputs.forEach((out, i) => {
     const len = String(out.scriptPublicKey?.scriptPublicKey ?? "").replace(/^0x/, "").length / 2;
     if (len > MAX_SCRIPT_PUBLIC_KEY_LEN) {
-      throw reject("TX_SCRIPT_PUBLIC_KEY_TOO_BIG", `transaction output #${i} script public key is above ${MAX_SCRIPT_PUBLIC_KEY_LEN} bytes`);
+      // the node's TooBigScriptPublicKey reuses the signature script text (errors/tx.rs)
+      throw reject(
+        "TX_SCRIPT_PUBLIC_KEY_TOO_BIG",
+        `transaction output #${i} script public key is above ${MAX_SCRIPT_PUBLIC_KEY_LEN} bytes`,
+        undefined,
+        undefined,
+        `transaction input #${i} signature script is above ${MAX_SCRIPT_PUBLIC_KEY_LEN} bytes`
+      );
     }
   });
   if (isCoinbase) throw reject("TX_COINBASE_HAS_INPUTS", `coinbase transaction has ${inputs.length} inputs while none are expected`);
@@ -292,13 +340,8 @@ function validate(
     });
   }
 
-  // Simulator policy (see the file header).
-  outputValues.forEach((value, i) => {
-    if (value < DUST_LIMIT_SOMPI) throw reject("TX_OUTPUT_DUST", `Output ${i} amount (${value}) is below dust limit (${DUST_LIMIT_SOMPI})`);
-  });
-
   // ── 2. In header context: finality ──
-  if (lockTime !== 0n) {
+  if (lockTime !== 0n && !options.skipFinality) {
     const reference = lockTime < LOCK_TIME_THRESHOLD ? povDaaScore : options.pastMedianTimeMs ?? BigInt(Date.now());
     if (!(lockTime < reference)) {
       inputs.forEach((inp, i) => {
@@ -311,14 +354,24 @@ function validate(
 
   // ── 3. In UTXO context ──
   if (inputs.length !== spentUtxos.length) {
-    throw reject("TX_MISSING_OUTPOINTS", `Input count mismatch: tx has ${inputs.length} inputs, but ${spentUtxos.length} UTXOs provided`);
+    throw reject(
+      "TX_MISSING_OUTPOINTS",
+      `Input count mismatch: tx has ${inputs.length} inputs, but ${spentUtxos.length} UTXOs provided`,
+      undefined,
+      undefined,
+      "outpoints corresponding to some transaction inputs are missing from current utxo context"
+    );
   }
   if (options.coinbaseMaturity !== undefined) {
     spentUtxos.forEach((u, i) => {
       if (u.isCoinbase && u.blockDaaScore + options.coinbaseMaturity! > povDaaScore) {
         throw reject(
           "TX_IMMATURE_COINBASE_SPEND",
-          `transaction input #${i} tried to spend coinbase outpoint ${u.transactionId}:${u.index} with daa score of ${u.blockDaaScore} while the merging block daa score is ${povDaaScore} and the coinbase maturity period of ${options.coinbaseMaturity} hasn't passed yet`
+          `transaction input #${i} tried to spend coinbase outpoint ${u.transactionId}:${u.index} with daa score of ${u.blockDaaScore} while the merging block daa score is ${povDaaScore} and the coinbase maturity period of ${options.coinbaseMaturity} hasn't passed yet`,
+          i,
+          undefined,
+          // errors/tx.rs ImmatureCoinbaseSpend: the format string spans two source lines (a newline and 4 spaces)
+          `transaction input #${i} tried to spend coinbase outpoint ${outpointText(u.transactionId, u.index)} with daa score of ${u.blockDaaScore}\n    while the merging block daa score is ${povDaaScore} and the coinbase maturity period of ${options.coinbaseMaturity} hasn't passed yet`
         );
       }
     });
@@ -330,7 +383,13 @@ function validate(
     if (totalIn > MAX_SOMPI) throw reject("TX_INPUT_AMOUNT_TOO_HIGH", `transaction total inputs spending amount is higher than the max allowed of ${MAX_SOMPI}`);
   }
   if (totalIn < totalOut) {
-    throw reject("TX_SPEND_TOO_HIGH", `Insufficient input funds: transaction tries to spend ${totalOut} while its total inputs amount is ${totalIn} (total inputs ${totalIn} sompi < total outputs ${totalOut} sompi)`);
+    throw reject(
+      "TX_SPEND_TOO_HIGH",
+      `Insufficient input funds: transaction tries to spend ${totalOut} while its total inputs amount is ${totalIn} (total inputs ${totalIn} sompi < total outputs ${totalOut} sompi)`,
+      undefined,
+      undefined,
+      `transaction tries to spend ${totalOut} while its total inputs amount is ${totalIn}`
+    );
   }
   const fee = totalIn - totalOut;
   reportFee(fee);
@@ -342,6 +401,14 @@ function validate(
     const lockDaaScore = BigInt.asIntN(64, spentUtxos[i]!.blockDaaScore) + (sequence & SEQUENCE_LOCK_TIME_MASK) - 1n;
     if (lockDaaScore >= pov) throw reject("TX_SEQUENCE_LOCK_NOT_MET", "one of the transaction sequence locks conditions was not met");
   });
+
+  // check_feerate_threshold: a mempool replace-by-fee rule the node runs here, before the covenants and the scripts
+  if (options.feerateThreshold) {
+    const { contextualMass, threshold } = options.feerateThreshold;
+    if (Number(fee) / Number(contextualMass) <= threshold) {
+      throw reject("TX_FEERATE_TOO_LOW", "fee rate per contextual mass gram is not greater than the fee rate of the replaced transaction");
+    }
+  }
 
   const sighashTx: KaspaSighashTransaction = {
     version,
@@ -388,11 +455,11 @@ function validate(
       inputCovenantIds: utxoEntries.map((u) => u.covenantId)
     });
   } catch (e) {
-    if (e instanceof CovenantsError) throw reject("TX_COVENANTS_ERROR", e.message);
+    if (e instanceof CovenantsError) throw reject("TX_COVENANTS_ERROR", e.message, undefined, undefined, `covenants error: ${e.message}`);
     throw e;
   }
 
-  for (let i = 0; i < inputs.length; i++) {
+  for (let i = 0; i < inputs.length && !options.skipScripts; i++) {
     const inp = inputs[i]!;
     const entry = utxoEntries[i]!;
     const sighashUtxo: KaspaSighashUtxo = { amount: entry.amount, scriptPublicKey: entry.scriptPublicKey };
@@ -404,6 +471,7 @@ function validate(
       signatureScripts,
       covenants,
       currentDaaScore: povDaaScore,
+      ...(options.seqCommit ? { seqCommit: options.seqCommit } : {}),
       scriptUnitsLimit: allowedScriptUnits(version, { sigOpCount: sighashTx.inputs[i]!.sigOpCount, computeBudget: inp.computeBudget })
     });
     if (!vmRes.success) {
@@ -413,7 +481,13 @@ function validate(
         standardP2pk && vmRes.code === "SCRIPT_EVAL_FALSE"
           ? `Input ${i}: invalid Schnorr signature for outpoint ${outpoint}: failed to verify the signature script: ${vmRes.error}`
           : `Input ${i} script execution failed: failed to verify the signature script: ${vmRes.error}`;
-      throw reject("TX_SCRIPT_FAILED", detail, i, vmRes.code);
+      // map_script_err: SignatureEmpty for an empty signature script, SignatureInvalid otherwise
+      const scriptText = String(vmRes.error ?? "").replace(/^SCRIPT_[A-Z0-9_]+: /, "");
+      const nodeText =
+        signatureScripts[i]!.length === 0
+          ? `failed to verify empty signature script. Inner error: ${scriptText}`
+          : `failed to verify the signature script: ${scriptText}`;
+      throw reject("TX_SCRIPT_FAILED", detail, i, vmRes.code, nodeText);
     }
   }
 

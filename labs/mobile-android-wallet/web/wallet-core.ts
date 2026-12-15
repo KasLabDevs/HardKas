@@ -204,8 +204,11 @@ export async function executeMobilePayment(input: {
       feeSompi,
       utxos
     });
+    // MAINNET-PATH-AUDIT MA-01: the signer's own network and what its node lists at the signing address
     const signed = signMobileTransaction({
       plan,
+      networkId: input.networkId,
+      nodeUtxos: utxos,
       privateKeyHex: input.privateKeyHex,
       scheme: input.scheme
     });
@@ -297,18 +300,20 @@ export async function runOnDeviceSdkDiagnostics(
 
   // 3. Pure-JS v0 Schnorr tx plan + sign + self-verify
   const dummyOutpoint = "aa".repeat(32);
+  // offline self-test: the "node" is this list (MA-01: the signer checks every input against what its node lists)
+  const selfTestUtxos = [
+    { outpoint: { transactionId: dummyOutpoint, index: 0 }, amountSompi: 50_000_000n },
+    { outpoint: { transactionId: "bb".repeat(32), index: 1 }, amountSompi: 99_000_000n, covenantId: "cc".repeat(32) }
+  ];
   const plan = planSimpleMobilePayment({
     networkId: net,
     fromAddress: accS.address,
     toAddress: accE.address,
     amountSompi: 10_000_000n,
     feeSompi: 25_000n,
-    utxos: [
-      { outpoint: { transactionId: dummyOutpoint, index: 0 }, amountSompi: 50_000_000n },
-      { outpoint: { transactionId: "bb".repeat(32), index: 1 }, amountSompi: 99_000_000n, covenantId: "cc".repeat(32) }
-    ]
+    utxos: selfTestUtxos
   });
-  const signedS = signMobileTransaction({ plan, privateKeyHex, scheme: "schnorr" });
+  const signedS = signMobileTransaction({ plan, networkId: net, nodeUtxos: selfTestUtxos, privateKeyHex, scheme: "schnorr" });
   const sigS = signedS.transaction.inputs[0]!.signatureScript.slice(2);
   const okS = verifyKaspaInputSignature({
     tx: {
@@ -340,7 +345,13 @@ export async function runOnDeviceSdkDiagnostics(
     feeSompi: 25_000n,
     utxos: [{ outpoint: { transactionId: dummyOutpoint, index: 1 }, amountSompi: 40_000_000n }]
   });
-  const signedE = signMobileTransaction({ plan: ePlan, privateKeyHex, scheme: "ecdsa" });
+  const signedE = signMobileTransaction({
+    plan: ePlan,
+    networkId: net,
+    nodeUtxos: [{ outpoint: { transactionId: dummyOutpoint, index: 1 }, amountSompi: 40_000_000n }],
+    privateKeyHex,
+    scheme: "ecdsa"
+  });
   const okE = verifyKaspaInputSignatureEcdsa({
     tx: {
       version: 0,
@@ -367,6 +378,8 @@ export async function runOnDeviceSdkDiagnostics(
   try {
     signMobileTransaction({
       plan: { ...plan, networkId: "mainnet" },
+      networkId: net,
+      nodeUtxos: selfTestUtxos,
       privateKeyHex,
       scheme: "schnorr"
     });

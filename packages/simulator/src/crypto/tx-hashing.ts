@@ -1,4 +1,5 @@
 import { loadManagedKaspaWasmSync } from "@hardkas/core";
+import { blake3 } from "@noble/hashes/blake3.js";
 import { KaspaHasher, bytesToHex } from "./kaspa-sighash.js";
 import type { KaspaRpcTransaction } from "../types.js";
 
@@ -117,29 +118,101 @@ export function isCoinbaseTx(tx: KaspaRpcTransaction): boolean {
   return String(tx.subnetworkId ?? "").toLowerCase() === COINBASE_SUBNETWORK_ID;
 }
 
-function writeTransaction(h: KaspaHasher, tx: KaspaRpcTransaction, includeSignatureScripts: boolean, includeMass: boolean): void {
-  h.u16(Number(tx.version ?? 0)).u64(BigInt(tx.inputs.length));
+/** What writeTransaction needs from a hasher (KaspaHasher, blake2b, or Blake3KeyedHasher). */
+interface TxHasher {
+  bytes(b: Uint8Array): TxHasher;
+  u8(n: number): TxHasher;
+  u16(n: number): TxHasher;
+  u32(n: number): TxHasher;
+  u64(n: bigint): TxHasher;
+  bool(v: boolean): TxHasher;
+  varBytes(b: Uint8Array): TxHasher;
+}
+
+/**
+ * crypto/hashes blake3_hasher!: blake3 keyed with the domain separator zero-padded to 32 bytes (PayloadDigest,
+ * TransactionRest, TransactionV1Id; the other domains are blake2b, KaspaHasher).
+ */
+class Blake3KeyedHasher implements TxHasher {
+  private readonly h: ReturnType<typeof blake3.create>;
+  constructor(domain: string) {
+    const key = new Uint8Array(32);
+    key.set(new TextEncoder().encode(domain));
+    this.h = blake3.create({ key });
+  }
+  bytes(b: Uint8Array): this {
+    this.h.update(b);
+    return this;
+  }
+  u8(n: number): this {
+    return this.bytes(Uint8Array.of(n & 0xff));
+  }
+  u16(n: number): this {
+    const b = new Uint8Array(2);
+    new DataView(b.buffer).setUint16(0, n, true);
+    return this.bytes(b);
+  }
+  u32(n: number): this {
+    const b = new Uint8Array(4);
+    new DataView(b.buffer).setUint32(0, n, true);
+    return this.bytes(b);
+  }
+  u64(n: bigint): this {
+    const b = new Uint8Array(8);
+    new DataView(b.buffer).setBigUint64(0, BigInt.asUintN(64, n), true);
+    return this.bytes(b);
+  }
+  bool(v: boolean): this {
+    return this.u8(v ? 1 : 0);
+  }
+  varBytes(b: Uint8Array): this {
+    return this.u64(BigInt(b.length)).bytes(b);
+  }
+  digest(): Uint8Array {
+    return this.h.digest();
+  }
+}
+
+// hashing/tx.rs TxEncodingFlags
+const EXCLUDE_SIGNATURE_SCRIPT = 1;
+const EXCLUDE_MASS_COMMIT = 2;
+const EXCLUDE_PAYLOAD = 4;
+
+/**
+ * hashing/tx.rs `write_transaction` for every version: v0 inputs carry the sig op count after the signature script, v1
+ * inputs the compute budget (u16) after the sequence (only when the mass commitment is encoded); v1 outputs carry their
+ * covenant binding; the storage mass is encoded when > 0 for v0, always for v1 (unless excluded).
+ */
+function writeTransaction(h: TxHasher, tx: KaspaRpcTransaction, flags: number): void {
+  const version = Number(tx.version ?? 0);
+  h.u16(version).u64(BigInt(tx.inputs.length));
   for (const i of tx.inputs) {
     h.bytes(hex(i.previousOutpoint.transactionId)).u32(Number(i.previousOutpoint.index));
-    if (includeSignatureScripts) {
-      h.varBytes(hex(i.signatureScript ?? "")).u8(Number(i.sigOpCount ?? 0));
+    if (!(flags & EXCLUDE_SIGNATURE_SCRIPT)) {
+      h.varBytes(hex(i.signatureScript ?? ""));
+      if (version < 1) h.u8(Number(i.sigOpCount ?? 0));
     } else {
       h.varBytes(new Uint8Array(0));
     }
     h.u64(BigInt(i.sequence ?? 0));
+    if (!(flags & EXCLUDE_MASS_COMMIT) && version >= 1) h.u16(Number(i.computeBudget ?? 0));
   }
   h.u64(BigInt(tx.outputs.length));
   for (const o of tx.outputs) {
     const spk = splitScriptPublicKey(o.scriptPublicKey);
     h.u64(BigInt(o.amount)).u16(spk.version).varBytes(hex(spk.script));
+    if (version >= 1) {
+      h.bool(o.covenant !== undefined);
+      if (o.covenant) h.u16(Number(o.covenant.authorizingInput)).bytes(hex(o.covenant.covenantId));
+    }
   }
   h.u64(BigInt(tx.lockTime ?? 0))
     .bytes(hex(tx.subnetworkId || NATIVE_SUBNETWORK_ID))
     .u64(BigInt(tx.gas ?? 0))
-    .varBytes(hex(tx.payload ?? ""));
-  if (includeMass) {
+    .varBytes(flags & EXCLUDE_PAYLOAD ? new Uint8Array(0) : hex(tx.payload ?? ""));
+  if (!(flags & EXCLUDE_MASS_COMMIT)) {
     const mass = BigInt(tx.mass ?? 0);
-    if (mass > 0n) h.u64(mass);
+    if (version >= 1 || mass > 0n) h.u64(mass);
   }
 }
 
@@ -149,8 +222,24 @@ export function transactionIdV0(tx: KaspaRpcTransaction): string {
     throw txidError("SIMULATOR_TXID_VERSION_MISMATCH", `transactionIdV0 called on a version ${tx.version} transaction`);
   }
   const h = new KaspaHasher("TransactionID");
-  writeTransaction(h, tx, isCoinbaseTx(tx), false);
+  writeTransaction(h, tx, EXCLUDE_SIGNATURE_SCRIPT | EXCLUDE_MASS_COMMIT);
   return bytesToHex(h.digest());
+}
+
+/**
+ * The v1 consensus id computed locally (hashing/tx.rs `id_v1`): keyed blake3 "TransactionV1Id" over the payload digest
+ * ("PayloadDigest" of the payload) and the rest digest ("TransactionRest" of the transaction without payload, signature
+ * scripts and mass). Used for the coinbase, which the simulator builds itself; checked against the node's ids
+ * (test/dag-parity-node-fixture.test.ts).
+ */
+export function transactionIdV1(tx: KaspaRpcTransaction): string {
+  if (Number(tx.version ?? 0) < 1) {
+    throw txidError("SIMULATOR_TXID_VERSION_MISMATCH", `transactionIdV1 called on a version ${tx.version} transaction`);
+  }
+  const payload = new Blake3KeyedHasher("PayloadDigest").bytes(hex(tx.payload ?? "")).digest();
+  const rest = new Blake3KeyedHasher("TransactionRest");
+  writeTransaction(rest, tx, EXCLUDE_PAYLOAD | EXCLUDE_SIGNATURE_SCRIPT | EXCLUDE_MASS_COMMIT);
+  return bytesToHex(new Blake3KeyedHasher("TransactionV1Id").bytes(payload).bytes(rest.digest()).digest());
 }
 
 /**
@@ -162,10 +251,13 @@ export function transactionId(tx: KaspaRpcTransaction): string {
   return idV1FromWasm(tx, managedWasm());
 }
 
-/** The full transaction hash (includes signature scripts and the committed mass). */
+/**
+ * The full transaction hash (hashing/tx.rs `hash`: signature scripts, compute budgets and the committed mass included),
+ * the leaf of the block's hash merkle root.
+ */
 export function transactionHash(tx: KaspaRpcTransaction): string {
   const h = new KaspaHasher("TransactionHash");
-  writeTransaction(h, tx, true, true);
+  writeTransaction(h, tx, 0);
   return bytesToHex(h.digest());
 }
 

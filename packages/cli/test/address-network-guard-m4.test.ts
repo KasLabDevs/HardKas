@@ -19,10 +19,11 @@ describe("M4 · rpc utxos refuses a wrong-network address before contacting the 
     } finally { node.close(); }
   });
 
-  it("AN-2 a mainnet address with no expected network → refused as mainnet, zero connections", async () => {
+  it("AN-2 a mainnet address with wrong expected network refuses ADDRESS_NETWORK_MISMATCH, and non-loopback ws:// refuses INSECURE_TRANSPORT_FORBIDDEN with zero connections", async () => {
     const node = await listen();
     try {
-      await expect(runRpcUtxos({ address: "kaspa:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", url: `ws://127.0.0.1:${node.port}` })).rejects.toThrow(/mainnet/i);
+      await expect(runRpcUtxos({ address: "kaspa:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", url: `ws://127.0.0.1:${node.port}`, expectedNetworkId: "testnet-10" })).rejects.toMatchObject({ code: "ADDRESS_NETWORK_MISMATCH" });
+      await expect(runRpcUtxos({ address: "kaspa:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", url: `ws://public-node.example:${node.port}` })).rejects.toMatchObject({ code: "INSECURE_TRANSPORT_FORBIDDEN" });
       expect(node.hits()).toBe(0);
     } finally { node.close(); }
   });

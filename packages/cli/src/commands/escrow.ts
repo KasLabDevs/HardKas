@@ -2,7 +2,7 @@ import { Command } from "commander";
 import fs from "node:fs";
 import path from "node:path";
 import pc from "picocolors";
-import { assertMainnetTransactionsDisabled, formatSompiToKas, loadManagedKaspaWasmSync } from "@hardkas/core";
+import { assertMainnetFeatureDisabled, assertNoHardkasKeyOnMainnet, formatSompiToKas, loadManagedKaspaWasmSync } from "@hardkas/core";
 import {
   compileSilverScript,
   getSilContract,
@@ -195,7 +195,7 @@ export function registerEscrowCommands(program: Command) {
       }
 
       // L1-CORE-1 B3: the node of the network asked for (--url, else the workspace's declared endpoint; it was the
-      // canonical localnet only), proven before anything is read from it; never mainnet. MAINNET TOTAL LOCKDOWN (lockdown oracle
+      // canonical localnet only), proven before anything is read from it; never mainnet. MAINNET POLICY (lockdown oracle
       // O3): `prepare` reads the UTXO from the node, so its refusal is the connection one — the same code and exit for
       // `--network mainnet` and an alias that declares it (it was MAINNET_BROADCAST_DISABLED, exit 1, for the name only),
       // raised by resolveL1NodeTarget before anything is read; `broadcast` keeps MAINNET_BROADCAST_DISABLED. A node that
@@ -362,7 +362,7 @@ export function registerEscrowCommands(program: Command) {
 
       // CA-TX-06: what is signed is the draft; it must do exactly what the package shows (destination, amounts, fee)
       checkRescuePackage(pkg);
-      assertMainnetTransactionsDisabled("sign", [pkg.networkId, pkg.draft?.networkId], "escrow rescue-v1 sign");
+      assertNoHardkasKeyOnMainnet([pkg.networkId, pkg.draft?.networkId], "escrow rescue-v1 sign");
 
       const { listDevAccountsSync, getOrCreateDevAccount, signSilverSpend } = await import("@hardkas/accounts");
       const accounts = listDevAccountsSync(process.cwd());
@@ -432,7 +432,7 @@ export function registerEscrowCommands(program: Command) {
       if (network !== s.networkId) {
         return fail("RESCUE_NETWORK_MISMATCH", `--network ${network} is not the draft's network ${s.networkId}. Nothing was sent.`);
       }
-      assertMainnetTransactionsDisabled("broadcast", [network], "escrow rescue-v1 broadcast");
+      assertMainnetFeatureDisabled("broadcast", [network], "escrow rescue-v1 broadcast");
       // L1-CORE-1 B3: the draft's network's node (--url, else the workspace's declared endpoint), proven before anything
       // is sent: container + digest for the managed localnet, its own report for any other node (only simnet was proven)
       const { resolveL1NodeTarget, proveL1Node } = await import("../runners/l1-node-target.js");
@@ -510,7 +510,7 @@ async function escrowConfig(): Promise<any> {
   return (await loadHardkasConfig({ workspaceRoot: process.cwd() })).config as any;
 }
 
-/** MAINNET TOTAL LOCKDOWN first (the name and what its config entry declares), then the payments' public opt-in. */
+/** MAINNET POLICY first (the name and what its config entry declares), then the payments' public opt-in. */
 async function gateEscrowNetwork(network: string, config?: any): Promise<void> {
   const { isMainnetNetworkId, declaredNetworkIdOf, MAINNET_CONNECTION_DISABLED, mainnetConnectionDisabledMessage } = await import("@hardkas/core");
   const refuseMainnet = () =>
@@ -524,12 +524,15 @@ async function gateEscrowNetwork(network: string, config?: any): Promise<void> {
       cfg = {};
     }
   }
-  if (isMainnetNetworkId(declaredNetworkIdOf(cfg, network))) refuseMainnet();
+  const declared = declaredNetworkIdOf(cfg, network) ?? network;
+  if (isMainnetNetworkId(declared)) refuseMainnet();
+  // FOLLOWUP-CHECK 2026-12-02 (2): the public opt-in is decided on the network the name declares, like mainnet above:
+  // an alias of testnet-10 (`networks: { "my-tn10": { network: "testnet-10" } }`) needs it as much as testnet-10
   const { isPublicKaspaNetwork } = await import("@hardkas/config");
-  if (isPublicKaspaNetwork(network) && !(cfg?.network?.allowPublic === true && cfg?.experimental === true)) {
+  if (isPublicKaspaNetwork(declared) && !(cfg?.network?.allowPublic === true && cfg?.experimental === true)) {
     fail(
       "PUBLIC_NETWORK_BLOCKED",
-      `${network} needs the same opt-in as payments there: experimental: true and network.allowPublic: true in hardkas.config.ts. Nothing was done.`,
+      `${network}${declared !== network ? ` (${declared})` : ""} needs the same opt-in as payments there: experimental: true and network.allowPublic: true in hardkas.config.ts. Nothing was done.`,
       HardkasExitCode.POLICY_DENIED
     );
   }

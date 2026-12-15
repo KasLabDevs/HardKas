@@ -283,15 +283,13 @@ function expectEndpointRequired(rs: Array<{ name: string; exit: number | null; c
 }
 
 /**
- * MAINNET TOTAL LOCKDOWN (owner decision 2026-11-09): a mainnet network — declared, built in, or a custom name whose
- * entry declares mainnet — never gets an endpoint, chosen or not: every client path refuses typed
- * MAINNET_CONNECTION_DISABLED before ANY connection. These cases pinned NETWORK_ENDPOINT_REQUIRED before; the zero
- * connections they protect are unchanged, only the reason is now the lockdown (it is decided first).
+ * Option B Phase 1: a mainnet network without a chosen endpoint returns NETWORK_ENDPOINT_REQUIRED
+ * (no built-in host, no simnet fallback, zero connections).
  */
 function expectMainnetRefused(rs: Array<{ name: string; exit: number | null; code: string | null; dialled: string[]; brief: string }>, why: string) {
   for (const r of rs) {
     expect(r.dialled, `${r.name}: ${why}`).toEqual([]);
-    expect(r.code, `${r.name}: ${r.brief}`).toBe("MAINNET_CONNECTION_DISABLED");
+    expect(r.code, `${r.name}: ${r.brief}`).toBe("NETWORK_ENDPOINT_REQUIRED");
     if (r.name.includes("-cli-")) expect(r.exit, `${r.name}: ${r.brief}`).not.toBe(0);
   }
 }
@@ -442,9 +440,8 @@ describe("TESTNET-PORT-COLLISION-1 · the user's choice survives (review 2026-10
         networks: {},
         expect: {
           "testnet-10": { code: "NETWORK_ENDPOINT_REQUIRED", workspace: null },
-          // MAINNET TOTAL LOCKDOWN: mainnet gets no endpoint at all, whatever the form — the lockdown's typed refusal,
-          // decided before the "no endpoint chosen" rule (it was NETWORK_ENDPOINT_REQUIRED, also with zero connections)
-          mainnet: { code: "MAINNET_CONNECTION_DISABLED", workspace: null },
+          // Option B Phase 1: mainnet without a user-declared endpoint returns NETWORK_ENDPOINT_REQUIRED (zero connections)
+          mainnet: { code: "NETWORK_ENDPOINT_REQUIRED", workspace: null },
           simnet: { url: canonical, source: "declared", workspace: canonical }
         }
       },
@@ -523,9 +520,12 @@ describe("TESTNET-PORT-COLLISION-1 · the user's choice survives (review 2026-10
     // `network` (registered: CUSTOM-NETWORK-PLAN-AUTHORITY-1, pre-existing). What this case pins for it: no connection at all.
     // MAINNET TOTAL LOCKDOWN: the custom name "prod" declares mainnet — every path, the plan included, is refused first
     // by the lockdown (MAINNET_CONNECTION_DISABLED, before accounts or network parameters are read), zero connections
-    const prod = rs.filter((r) => r.name.startsWith("C8-prod-"));
+    // Phase 1 Option B (`tx plan` on mainnet allowed as read-only): C8-prod-cli-tx-plan follows CUSTOM-NETWORK-PLAN-AUTHORITY-1
+    // identically to my-tn10-cli-tx-plan (ACCOUNT_NETWORK_MISMATCH before any endpoint is dialled), while balance & rpc fail closed
+    // at NETWORK_ENDPOINT_REQUIRED with zero connections.
+    const plan = rs.filter((r) => r.name.endsWith("-cli-tx-plan"));
+    const prod = rs.filter((r) => r.name.startsWith("C8-prod-") && !plan.includes(r));
     expectMainnetRefused(prod, JSON.stringify(seen, null, 1));
-    const plan = rs.filter((r) => r.name.endsWith("-cli-tx-plan") && !prod.includes(r));
     for (const r of plan) {
       expect(r.dialled, `${r.name}: ${r.brief}`).toEqual([]);
       expect(r.exit, `${r.name}: ${r.brief}`).not.toBe(0);

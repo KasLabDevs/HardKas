@@ -46,7 +46,7 @@ describe("C-1 · public test programs: keyed on the image id, both receipts list
 
   it("C1-2 a proof-only testnet-10 lock is refused for both receipts, acknowledged or not; no testnet address is returned", () => {
     for (const v of [official, hardkas]) {
-      const r = buildR0Groth16Scripts({ ...v, addressNetworks: ["testnet-10"], acknowledgeImageIdOnlyLock: true });
+      const r = buildR0Groth16Scripts({ ...v, bindingPolicy: { mode: "proof-only" }, addressNetworks: ["testnet-10"], acknowledgeImageIdOnlyLock: true });
       expect(r.ok).toBe(false);
       expect(codes(r)).toContain("ZK_PUBLIC_VECTOR_PUBLIC_NETWORK_REFUSED");
       expect(r.p2shAddresses.testnet10).toBeUndefined();
@@ -54,7 +54,7 @@ describe("C-1 · public test programs: keyed on the image id, both receipts list
   });
 
   it("C1-3 the official image id with ANOTHER journal hash is refused proof-only on testnet-10 (it was the gap: the pair did not match)", () => {
-    const r = buildR0Groth16Scripts({ ...official, journalHash: "ab".repeat(32), addressNetworks: ["testnet-10"], acknowledgeImageIdOnlyLock: true });
+    const r = buildR0Groth16Scripts({ ...official, journalHash: "ab".repeat(32), bindingPolicy: { mode: "proof-only" }, addressNetworks: ["testnet-10"], acknowledgeImageIdOnlyLock: true });
     expect(r.ok).toBe(false);
     expect(codes(r)).toContain("ZK_PUBLIC_VECTOR_PUBLIC_NETWORK_REFUSED");
     expect(r.p2shAddresses.testnet10).toBeUndefined();
@@ -81,7 +81,7 @@ describe("C-1 · public test programs: keyed on the image id, both receipts list
     expect(tx.consensusEnforced).toBe(true);
     expect(warningCodes(tx)).toContain("ZK_PUBLIC_PROGRAM_PAYOUT_TRIGGERABLE");
     // its proof-only spend on testnet-10 stays refused (a simnet lock moved to testnet by hand)
-    const proofOnly = buildR0Groth16Scripts({ ...official });
+    const proofOnly = buildR0Groth16Scripts({ ...official, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     const refused = buildR0Groth16Transaction({
       scripts: { ...proofOnly, p2shAddresses: { ...proofOnly.p2shAddresses, testnet10: scripts.p2shAddresses.testnet10! } },
       utxo: { transactionId: "11".repeat(32), index: 0, amountSompi: 200_000_000n },

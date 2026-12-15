@@ -13,6 +13,7 @@ vi.mock("../src/mainnet-guard.js", async () => {
   return {
     ...actual,
     refuseMainnetSigning: () => undefined,
+    refuseMainnetOwnKeys: () => undefined,
     workspaceConfigForGuard: async () => ({ networks: { prod: { kind: "kaspa-rpc", network: "mainnet" } } })
   };
 });

@@ -5,6 +5,7 @@ import silverc from "../../../vitest.silverc.config.js";
 import silverRunner from "../../../vitest.silver-runner.config.js";
 import localnet from "../../../vitest.localnet.config.js";
 import e2e from "../../../vitest.e2e.config.js";
+import perf from "../../../vitest.perf.config.js";
 
 // REMED-CLOSE: the root .hardkas guard (a listing of the directory before and after the run: no node, Docker or network)
 const ROOT_GUARD = "./scripts/vitest-root-hygiene.global-setup.ts";
@@ -58,5 +59,14 @@ describe("T-A06c: test levels are separated by configuration", () => {
   it("keeps the other levels disjoint from the canonical gate", () => {
     expect(localnet.test?.include).toEqual(["**/*.localnet.test.ts"]);
     expect(e2e.test?.include).toEqual(["packages/*/test/**/*.e2e.test.ts"]);
+  });
+
+  // 2026-12-13: a time limit measures the disk as much as HardKAS (soak-longrun: 3.8 s on an SSD, 38 s on a hard disk for
+  // the same appends), so it has its own level and the canonical gate checks what the suite does without the clock
+  it("gives time limits their own level (perf), out of the canonical gate", () => {
+    expect(canonical.test?.exclude).toContain("**/*.perf.test.ts");
+    expect(perf.test?.include).toEqual(["packages/*/test/**/*.perf.test.ts"]);
+    expect(perf.test?.exclude).toContain("**/.*/**");
+    expect(perf.test?.globalSetup).toEqual([ROOT_GUARD]);
   });
 });

@@ -1,0 +1,10 @@
+{
+  "module": "risc0-succinct-verifier.wasm",
+  "sha256": "3b3dccc44ce162b8a57045d7679e3b447a39d15b19ee25cc731df87b4099774f",
+  "bytes": 473652,
+  "source": "packages/simulator/native/risc0-succinct-verifier (rusty-kaspa v2.1.0 crypto/txscript/src/zk_precompiles/risc0)",
+  "target": "wasm32-unknown-unknown",
+  "toolchain": "rustc 1.91.0 (f8297e351 2025-10-28)",
+  "image": "rust:1.91.0-slim",
+  "build": "node packages/simulator/native/risc0-succinct-verifier/scripts/build.mjs"
+}

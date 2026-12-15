@@ -53,6 +53,8 @@ export interface RpcClientOptions {
   rpcFactory?: OfficialRpcFactory;
   /** NODE-NETWORK-IDENTITY-1: see JsonWrpcKaspaClientOptions.expectedNetworkId. */
   expectedNetworkId?: string | undefined;
+  /** MB-06: see JsonWrpcKaspaClientOptions.allowInsecureTransport. */
+  allowInsecureTransport?: boolean | undefined;
 }
 
 /**
@@ -65,7 +67,8 @@ export class KaspaJsonRpcClient implements KaspaRpcClient {
   private readonly timeoutMs: number;
   private readonly retry: RetryOptions;
   private readonly circuitBreaker: CircuitBreakerOptions;
-  private readonly session: OfficialRpcSession;
+  // MAINNET-ONE-DOOR-1: runtime-private (see JsonWrpcKaspaClient); not a security boundary
+  readonly #session: OfficialRpcSession;
 
   // State & Metrics
   private circuitState: CircuitState = CircuitState.CLOSED;
@@ -92,7 +95,14 @@ export class KaspaJsonRpcClient implements KaspaRpcClient {
       failureThreshold: options.circuitBreaker?.failureThreshold ?? 5,
       resetTimeoutMs: options.circuitBreaker?.resetTimeoutMs ?? 15000,
     };
-    this.session = new OfficialRpcSession(this.url, this.timeoutMs, options.rpcFactory, options.expectedNetworkId);
+    this.#session = new OfficialRpcSession(
+      this.url,
+      this.timeoutMs,
+      options.rpcFactory,
+      options.expectedNetworkId,
+      false,
+      options.allowInsecureTransport === true
+    );
   }
 
   async call<TResponse = unknown>(method: string, params?: any): Promise<TResponse> {
@@ -381,12 +391,22 @@ export class KaspaJsonRpcClient implements KaspaRpcClient {
   }
 
   async submitTransaction(transaction: KaspaRpcTransaction | any, options?: any): Promise<KaspaSubmitTransactionResult> {
+    // MAINNET-ONE-DOOR-1: used as a mainnet network, refused first, whatever the call carries (nothing sent)
+    this.#session.refuseBroadcastIfMainnet("submitTransaction");
     // Converted (and its storage mass commitment checked) before the retry loop:
     // a malformed transaction is refused once, never retried against the node.
     const txObj = toOfficialTransaction(transaction);
     // EXPECTED-TXID-1: options.expectedTxId, checked against the transaction before anything is sent
     const expected = submitTxIdOf(transaction, options);
-    const result = await this.broadcastOnce("submitTransactionRequest", { transaction: txObj, allowOrphan: options?.allowOrphan ?? false }, expected);
+    const result = await this.broadcastOnce(
+      "submitTransactionRequest",
+      // MAINNET-ONE-DOOR-1: never to mainnet (the session refuses it, nothing sent)
+      {
+        transaction: txObj,
+        allowOrphan: options?.allowOrphan ?? false
+      },
+      expected
+    );
     // RPC-SUBMIT-SAFETY-1: success only when the answer names the transaction (the submitted one, when known)
     return { transactionId: acceptedTxIdOf(result, expected) };
   }
@@ -402,7 +422,7 @@ export class KaspaJsonRpcClient implements KaspaRpcClient {
   }
 
   async close(): Promise<void> {
-    await this.session.close();
+    await this.#session.close();
   }
 
   private async callRpc<T>(method: string, params: unknown = {}): Promise<T> {
@@ -417,6 +437,8 @@ export class KaspaJsonRpcClient implements KaspaRpcClient {
    * not sent, the node's own answer, or — after the request may have left — an unknown outcome naming the txId.
    */
   private async broadcastOnce<T>(method: string, params: unknown, txId: string | undefined): Promise<T> {
+    // MAINNET-ONE-DOOR-1: a policy refusal, before the circuit breaker (never counted as a node failure)
+    this.#session.refuseBroadcastIfMainnet(method);
     this.checkCircuit();
     if (this.circuitState === CircuitState.OPEN) throw markRequestNotSent(new RpcCircuitOpenError());
     const start = Date.now();
@@ -488,7 +510,7 @@ export class KaspaJsonRpcClient implements KaspaRpcClient {
   }
 
   private async internalCall<T>(method: string, params: unknown): Promise<T> {
-    return this.session.request<T>(method, params, this.timeoutMs);
+    return this.#session.request<T>(method, params, this.timeoutMs);
   }
 
   private checkCircuit() {

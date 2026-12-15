@@ -56,9 +56,9 @@ describe("Simulator rejection rules (simulator only, no node comparison)", () =>
     await expect(sim.rpc.submitTransaction(tx)).rejects.toThrow(/inputs/i);
   });
 
-  it("refuses an input whose UTXO does not exist (no orphan pool)", async () => {
+  it("refuses an input whose UTXO does not exist: an orphan, disallowed without --unsaferpc (RejectDisallowedOrphan)", async () => {
     const tx = signedPayment(alice, { transactionId: "99".repeat(32), index: 0, amountSompi: 1_000_000_000n, scriptPublicKey: alice.scriptPublicKey }, [{ amount: 100_000_000n, script: bob.scriptPublicKey }]);
-    await expect(sim.rpc.submitTransaction(tx)).rejects.toThrow(/Missing UTXO/i);
+    await expect(sim.rpc.submitTransaction(tx)).rejects.toThrow(/^Rejected transaction [0-9a-f]{64}: transaction [0-9a-f]{64} is an orphan where orphan is disallowed$/);
   });
 
   it("refuses duplicate inputs spending the same outpoint", async () => {
@@ -84,7 +84,7 @@ describe("Simulator rejection rules (simulator only, no node comparison)", () =>
   it("refuses a fee below the node's minimum relay fee (100 sompi per gram of compute mass)", async () => {
     const utxo = fundedUtxo(alice, 10_000_000_000n);
     const tx = signedPayment(alice, utxo, [{ amount: 5_000_000_000n, script: bob.scriptPublicKey }, { amount: utxo.amountSompi - 5_000_000_000n - 203_599n, script: alice.scriptPublicKey }]);
-    await expect(sim.rpc.submitTransaction(tx)).rejects.toThrow(/RejectInsufficientFee.*minimum relay fee 203600/);
+    await expect(sim.rpc.submitTransaction(tx)).rejects.toThrow(/is not standard: transaction has 203599 fees which is under the required amount of 203600 for compute mass 2036$/);
   });
 
   it("refuses a double spend of an outpoint an unconfirmed transaction already spends", async () => {
@@ -92,7 +92,7 @@ describe("Simulator rejection rules (simulator only, no node comparison)", () =>
     const tx1 = signedPayment(alice, utxo, [{ amount: 5_000_000_000n, script: bob.scriptPublicKey }, { amount: utxo.amountSompi - 5_000_000_000n - FEE, script: alice.scriptPublicKey }]);
     expect((await sim.rpc.submitTransaction(tx1)).transactionId).toMatch(/^[0-9a-f]{64}$/);
     const tx2 = signedPayment(alice, utxo, [{ amount: 4_000_000_000n, script: bob.scriptPublicKey }, { amount: utxo.amountSompi - 4_000_000_000n - FEE, script: alice.scriptPublicKey }]);
-    await expect(sim.rpc.submitTransaction(tx2)).rejects.toThrow(/already spent by unconfirmed mempool transaction/);
+    await expect(sim.rpc.submitTransaction(tx2)).rejects.toThrow(/: output \([0-9a-f]{64}, 0\) already spent by transaction [0-9a-f]{64} in the mempool$/);
   });
 
   it("refuses a coinbase spend younger than the consensus maturity (1000 DAA scores at 10 BPS)", async () => {
@@ -104,7 +104,7 @@ describe("Simulator rejection rules (simulator only, no node comparison)", () =>
   it("refuses a transaction whose compute mass exceeds the block limit (500 000)", async () => {
     const utxo = fundedUtxo(alice, 100_000_000n);
     const tx = signedPayment(alice, utxo, [{ amount: utxo.amountSompi - FEE, script: bob.scriptPublicKey }], "aa".repeat(510_000));
-    await expect(sim.rpc.submitTransaction(tx)).rejects.toThrow(/RejectMassTooHigh/);
+    await expect(sim.rpc.submitTransaction(tx)).rejects.toThrow(/: transaction compute mass of \d+ is larger than max allowed size of 500000$/);
   });
 
   it("ignores an id the client carries, as the node does (no RejectInvalidTxId rule)", async () => {

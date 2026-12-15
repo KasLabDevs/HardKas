@@ -54,8 +54,8 @@ limit).
 | `hardkas silver spend --tx-version 1` | v1 | Default: the certified budget of the entry, else `estimate` | No option |
 | `hardkas silver deploy --tx-version 1` | v1 | No option | No option |
 | `hardkas silver engine plan` (and `sdk.covenants`) | v1 | From the SDK options in the spec | From the SDK options in the spec |
-| `hardkas kcc20 transfer` (experimental) | v1 | Default: `estimate` | Default: the node's floor |
-| `hardkas kcc20 deploy` (experimental) | v1 | No option | Default: the node's floor |
+| `hardkas kcc20 transfer` (preview) | v1 | Default: `estimate` | Default: the node's floor |
+| `hardkas kcc20 deploy` (preview) | v1 | No option | Default: the node's floor |
 | `hardkas zk toccata spend` (experimental) | v1 | Default: 1600 | Proof-only: the recommended fee for the measured spend; output-bound: fixed by the lock |
 | `hardkas silver deploy`, `hardkas silver spend` (default) | v0 | — | — |
 | `hardkas tx plan`, `hardkas tx send`, batches, consolidations | v0 | — | — |

@@ -16,7 +16,8 @@ import {
 import {
   HardkasError,
   HardkasSchemas,
-  assertMainnetTransactionsDisabled,
+  assertMainnetFeatureDisabled,
+  assertNoHardkasKeyOnMainnet,
   declaredNetworkIdOf,
   kaspaSighashInputsFromWasm,
   loadManagedKaspaWasmSync,
@@ -41,6 +42,8 @@ import {
 } from "@hardkas/artifacts";
 import type { Hardkas } from "./index.js";
 import { assertSdkMayConnect } from "./mainnet-lockdown.js";
+// TX-SEND-STAGE-1: where a failed tx.send stood (an error's code or text alone never says that nothing was sent)
+import { txSendFailureStage } from "./tx.js";
 
 /*
  * ESCROW-LIFECYCLE-1 · the v2 escrow (EscrowFull, EscrowSplit) lifecycle outside the dev server.
@@ -371,6 +374,8 @@ export function prepareEscrowRelease(
 ): EscrowRefusal | EscrowPreparedRelease {
   const branch = request.branch as EscrowBranch;
   const mutualSplit = request.mutualSplit;
+  const closed = record ? escrowReleaseClosed(record, "prepared") : undefined;
+  if (closed) return closed;
   if (!record || !["FUNDED", "PARTIALLY_SIGNED", "READY_TO_RELEASE"].includes(record.state)) return refuse(400, "ESCROW_NOT_FUNDED", "Not funded");
 
   const fundingUtxo = record.funding.utxoEntry;
@@ -493,6 +498,31 @@ export function applyEscrowPreparedRelease(record: EscrowRecord, prepared: Escro
 }
 
 /**
+ * FINDINGS-CHECK 2026-12-02 (P0): a released escrow, or one whose release was sent and is not reconciled yet
+ * (ESCROW-SAFETY-2), is never prepared or signed again. Preparing dropped the in-flight release's draft and signatures
+ * and let the signers sign a second spend of the same funding (another branch or split) while the first could still be
+ * accepted; only `release` refused it. ESCROW_ALREADY_RELEASED / ESCROW_RELEASE_PENDING (409), as `release` answers.
+ */
+function escrowReleaseClosed(record: EscrowRecord, action: "prepared" | "signed" | "added"): EscrowRefusal | undefined {
+  if (record.state === "RELEASED") {
+    return refuse(
+      409,
+      "ESCROW_ALREADY_RELEASED",
+      `ESCROW_ALREADY_RELEASED: escrow ${record.id} is already released (txid: ${record.release?.transactionId ?? "unknown"}). Nothing was ${action}.`
+    );
+  }
+  if (record.release && record.release.status !== "failed") {
+    return refuse(
+      409,
+      "ESCROW_RELEASE_PENDING",
+      `ESCROW_RELEASE_PENDING: release ${record.release.transactionId} was already sent (${record.release.status}); reconcile it ` +
+        `before anything else. Nothing was ${action}.`
+    );
+  }
+  return undefined;
+}
+
+/**
  * Whether `role` may sign the prepared release of `record`: a release is prepared, the branch requires the role, and
  * the funding UTXO the draft spends is recorded. Returns the branch's policy and the key the escrow names for the role.
  */
@@ -501,6 +531,8 @@ export function escrowSignCheck(
   role: string
 ): EscrowRefusal | { ok: true; policy: { requiredSigners: readonly string[] }; publicKeyHex: string } {
   if (!record || !record.preparedRelease) return refuse(400, "ESCROW_NOT_PREPARED", "Not prepared");
+  const closed = escrowReleaseClosed(record, "signed");
+  if (closed) return closed;
   const policy = escrowPolicyOf(record, record.preparedRelease.branch);
   if (!policy.requiredSigners.includes(role)) {
     return refuse(400, "ESCROW_ROLE_NOT_REQUIRED", `Role ${role} is not required for branch ${record.preparedRelease.branch}`);
@@ -726,6 +758,10 @@ export class HardkasEscrow {
 
   /** Mainnet first (nothing read), then a Kaspa node world (never the simulator). */
   private guard(operation: string, ...networks: unknown[]): void {
+    const config = this.sdk?.config?.config;
+    const own = typeof this.sdk?.network === "string" ? this.sdk.network : undefined;
+    const named = networks.flatMap((n) => (typeof n === "string" ? [n, declaredNetworkIdOf(config, n)] : []));
+    assertMainnetFeatureDisabled("connect", [own, declaredNetworkIdOf(config, own), ...named], `sdk.escrow.${operation}`);
     assertSdkMayConnect(this.sdk, `sdk.escrow.${operation}`, ...networks);
     const e = this.sdk.execution;
     if (e.mode === "simulator" || e.domain !== "kaspa-l1") {
@@ -888,13 +924,13 @@ export class HardkasEscrow {
 
   /** The record of escrow `id` in this workspace (no node is contacted). */
   async status(id: string): Promise<EscrowRecord> {
-    assertSdkMayConnect(this.sdk, "sdk.escrow.status");
+    this.guard("status");
     return this.load(id);
   }
 
   /** Every escrow recorded in this workspace. */
   async list(): Promise<EscrowRecord[]> {
-    assertSdkMayConnect(this.sdk, "sdk.escrow.list");
+    this.guard("list");
     return this.list_();
   }
 
@@ -910,7 +946,8 @@ export class HardkasEscrow {
     return this.locked(id, "fund", async () => {
       const record = this.load(id);
       this.assertRecordNetwork(record, "fund");
-      assertMainnetTransactionsDisabled("broadcast", [record.networkId, this.sdk.network, this.networkId], "sdk.escrow.fund");
+      assertNoHardkasKeyOnMainnet([record.networkId, this.sdk.network, this.networkId], "sdk.escrow.fund");
+      assertMainnetFeatureDisabled("broadcast", [record.networkId, this.sdk.network, this.networkId], "sdk.escrow.fund");
       const already = escrowFundingRefusal(record);
       if (already) throw escrowRefusalError(already);
       const account: any = await this.sdk.accounts.resolve(options.account);
@@ -1002,11 +1039,10 @@ export class HardkasEscrow {
     return this.requestOf(record);
   }
 
-  private requestOf(record: EscrowRecord): EscrowReleaseRequest {
-    const prepared = record.preparedRelease!;
+  /** What a release draft pays, as a release request shows it: each output's address (when it has one), amount and script. */
+  private releaseOutputsOf(draft: any, network: string): EscrowReleaseRequest["outputs"] {
     const k: any = loadManagedKaspaWasmSync();
-    const network = record.networkId ?? this.networkId;
-    const outputs = (prepared.draft.outputs as any[]).map((o) => {
+    return (Array.isArray(draft?.outputs) ? (draft.outputs as any[]) : []).map((o) => {
       let address: string | undefined;
       try {
         address = String(k.addressFromScriptPublicKey(new k.ScriptPublicKey(Number(o.scriptPublicKey.version), String(o.scriptPublicKey.script)), network));
@@ -1015,6 +1051,12 @@ export class HardkasEscrow {
       }
       return { ...(address ? { address } : {}), amountSompi: String(o.valueSompi), scriptPublicKey: String(o.scriptPublicKey.script) };
     });
+  }
+
+  private requestOf(record: EscrowRecord): EscrowReleaseRequest {
+    const prepared = record.preparedRelease!;
+    const network = record.networkId ?? this.networkId;
+    const outputs = this.releaseOutputsOf(prepared.draft, network);
     return plain({
       schema: HardkasSchemas.EscrowReleaseRequestV1,
       hardkasVersion: HARDKAS_VERSION,
@@ -1050,7 +1092,8 @@ export class HardkasEscrow {
     return this.locked(id, "sign", async () => {
       const record = this.load(id);
       this.assertRecordNetwork(record, "sign");
-      assertMainnetTransactionsDisabled("sign", [record.networkId, this.sdk.network, this.networkId], "sdk.escrow.sign");
+      assertNoHardkasKeyOnMainnet([record.networkId, this.sdk.network, this.networkId], "sdk.escrow.sign");
+      assertMainnetFeatureDisabled("sign", [record.networkId, this.sdk.network, this.networkId], "sdk.escrow.sign");
       const check = escrowSignCheck(record, options.role);
       if (!check.ok) throw escrowRefusalError(check);
       const privateKey = await this.keyOf(options, check.publicKeyHex, id);
@@ -1139,8 +1182,18 @@ export class HardkasEscrow {
     if (p.policyHash !== request.policyHash || p.expectedOutputsHash !== request.expectedOutputsHash) throw mismatch("its policy or outputs hash is not the draft's");
     const requiredSigners = escrowPolicyOf(record, request.branch).requiredSigners;
     if (JSON.stringify(requiredSigners) !== JSON.stringify(request.requiredSigners)) throw mismatch(`the ${request.branch} branch is signed by ${requiredSigners.join(" and ")}, not ${String(request.requiredSigners)}`);
+    // FINDINGS-CHECK 2026-12-02 (P0): what the request SHOWS (`outputs`, `feeSompi`: what `escrow sign` prints and a
+    // signer reads) must be what the verified draft pays: the request's own `outputs` were returned unchecked, so a
+    // request could show the signer paid while its draft paid someone else. What is returned is the draft's.
+    const outputs = this.releaseOutputsOf(p.draft, this.networkId);
+    if (JSON.stringify(plain(outputs)) !== JSON.stringify(plain(request.outputs ?? null))) {
+      const shown = (Array.isArray(request.outputs) ? request.outputs : []).map((o: any) => `${String(o?.address ?? o?.scriptPublicKey)} ${String(o?.amountSompi)}`).join(", ") || "nothing";
+      const paid = outputs.map((o) => `${o.address ?? o.scriptPublicKey} ${o.amountSompi}`).join(", ");
+      throw mismatch(`it shows outputs (${shown}) that are not what its draft pays (${paid})`);
+    }
+    if (String(request.feeSompi) !== String(p.draft.feeSompi)) throw mismatch(`it shows a fee of ${String(request.feeSompi)} sompi; its draft pays ${String(p.draft.feeSompi)}`);
     applyEscrowPreparedRelease(record, p);
-    return { requiredSigners, outputs: request.outputs, feeSompi: String(p.draft.feeSompi), record };
+    return { requiredSigners, outputs, feeSompi: String(p.draft.feeSompi), record };
   }
 
   /**
@@ -1149,7 +1202,8 @@ export class HardkasEscrow {
    */
   async signRequest(request: EscrowReleaseRequest, options: EscrowSignOptions): Promise<{ request: EscrowReleaseRequest; role: string; signature: string }> {
     this.guard("signRequest", (request as any)?.networkId);
-    assertMainnetTransactionsDisabled("sign", [(request as any)?.networkId, (request as any)?.draft?.networkId, this.sdk.network, this.networkId], "sdk.escrow.signRequest");
+    assertNoHardkasKeyOnMainnet([(request as any)?.networkId, (request as any)?.draft?.networkId, this.sdk.network, this.networkId], "sdk.escrow.signRequest");
+    assertMainnetFeatureDisabled("sign", [(request as any)?.networkId, (request as any)?.draft?.networkId, this.sdk.network, this.networkId], "sdk.escrow.signRequest");
     const { record } = await this.verifyRequest(request);
     const check = escrowSignCheck(record, options.role);
     if (!check.ok) throw escrowRefusalError(check);
@@ -1170,6 +1224,8 @@ export class HardkasEscrow {
       const record = this.load(id);
       this.assertRecordNetwork(record, "addSignatures");
       if (!record.preparedRelease) throw escrowRefusalError(refuse(400, "ESCROW_NOT_PREPARED", "Not prepared"));
+      const closed = escrowReleaseClosed(record, "added");
+      if (closed) throw escrowRefusalError(closed);
       if (request?.schema !== HardkasSchemas.EscrowReleaseRequestV1 || request.escrowId !== id) {
         throw new HardkasError("ESCROW_REQUEST_MISMATCH", `the release request is not one of escrow ${id}. Nothing was added.`);
       }
@@ -1207,7 +1263,7 @@ export class HardkasEscrow {
     return this.locked(id, "release", async () => {
       const record = this.load(id);
       this.assertRecordNetwork(record, "release");
-      assertMainnetTransactionsDisabled("broadcast", [record.networkId, this.sdk.network, this.networkId], "sdk.escrow.release");
+      assertMainnetFeatureDisabled("broadcast", [record.networkId, this.sdk.network, this.networkId], "sdk.escrow.release");
       const ready = checkEscrowRelease(record, id);
       if (!ready.ok) throw escrowRefusalError(ready);
       // the funding the release spends is in the node's UTXO set as recorded: a release is never sent ahead of its
@@ -1339,10 +1395,14 @@ export class HardkasEscrow {
     const txId = String(signed?.txId ?? "").toLowerCase();
     let r: any;
     try {
-      r = await this.sdk.tx.send(signed);
+      r = await this.sdk.tx.send(signed, { resolveOnFailure: true });
     } catch (e: any) {
       const message = messageOf(e);
       const code = typeof e?.code === "string" ? e.code : undefined;
+      // TX-SEND-STAGE-1: an error that left tx.send once its submit call started may follow a broadcast, whatever its code
+      // or text says (a plugin's hook, the ledger, the lock's release): unknown, never "not sent" (resolveOnFailure above:
+      // the node's own refusal comes back as a result, not as an error)
+      if (txSendFailureStage(e) !== "before-submit") return { outcome: "unknown", message, ...(code ? { code } : {}) };
       if (code === "ALREADY_SUBMITTED") return { outcome: "accepted", txId };
       // one submission per txId: a transaction the node already refused (recorded) is final, never sent again
       if (code === "TX_ALREADY_SUBMITTED" && typeof e?.metadata?.recordedRejection === "string") return { outcome: "rejected", message, code };

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import path from "node:path";
 import { buildHardkasProgram } from "./program.js";
 import { attachLedgerAppender } from "@hardkas/core";
 
@@ -17,18 +18,39 @@ async function main() {
   // workspace-aware command use that one root.
   const { resolveWorkspaceRoot, loadHardkasConfig } = await import("@hardkas/config");
   const { workspaceArgFrom, fixInvocationWorkspace } = await import("./workspace-root.js");
-  const workspace = resolveWorkspaceRoot({ explicit: workspaceArgFrom(process.argv) });
+  // MA-03: help, the version and `security audit` never run the project's config (src/info-invocation.ts)
+  const { isInfoOnlyInvocation } = await import("./info-invocation.js");
+  const infoOnly = isInfoOnlyInvocation(process.argv);
+  const explicitWorkspace = workspaceArgFrom(process.argv);
+  let workspace: import("@hardkas/config").WorkspaceRootResolution;
+  try {
+    workspace = resolveWorkspaceRoot({ explicit: explicitWorkspace });
+  } catch (e) {
+    // MA-03: a config another account can have written (CONFIG_UNTRUSTED) decides nothing; a command fails closed on it,
+    // help and the version still answer
+    if (!infoOnly) throw e;
+    const startDir = path.resolve(explicitWorkspace ?? process.cwd());
+    workspace = { root: startDir, startDir, ...(explicitWorkspace !== undefined ? { explicit: explicitWorkspace } : {}) };
+  }
   fixInvocationWorkspace(workspace);
   const workspaceRoot = workspace.root;
 
   attachLedgerAppender(workspaceRoot);
 
   let loadedConfig;
-  try {
-    loadedConfig = await loadHardkasConfig({ workspaceRoot });
-  } catch (e) {
-    // Ignore config load errors during CLI initialization;
-    // commands will catch it when they try to use it if it's required.
+  if (!infoOnly) {
+    const { getOutput } = await import("./output.js");
+    try {
+      loadedConfig = await loadHardkasConfig({ workspaceRoot });
+      // MA-03: a config found above the directory the command started in is named, so one nobody expected is seen
+      if (loadedConfig.path && mode === "human" && path.resolve(path.dirname(loadedConfig.path)) !== path.resolve(workspace.startDir)) {
+        getOutput().warn(`Using HardKAS config ${loadedConfig.path} (found above ${workspace.startDir})`);
+      }
+    } catch (e) {
+      // MA-03: reported, never swallowed. The commands that read the config load it themselves and fail with this error.
+      loadedConfig = undefined;
+      getOutput().warn(`Warning: the HardKAS config was not loaded: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   // L2-EXT stage 2: first-party extensions installed in the project (design §3.3). The registry imports an extension

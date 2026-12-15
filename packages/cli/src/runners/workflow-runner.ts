@@ -76,7 +76,9 @@ export async function runWorkflowRun(
       policy: {
         requireDryRun: options.dryRun || false,
         allowNetwork: options.offline ? false : def.allowNetwork || false,
-        allowMainnet: false // Never allow mainnet via CLI workflows for now
+        // read by no SDK policy (Hardkas.open keeps no such field); on mainnet the SDK's workflow refuses every tx.send
+        // (MAINNET_CONFIRMATION_REQUIRED)
+        allowMainnet: false
       }
     } as HardkasOptions);
 

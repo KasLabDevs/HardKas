@@ -6,17 +6,29 @@ import { getPortableKaspaWasm } from "./kaspa-wasm-registry.js";
 const localRequire = createRequire(import.meta.url);
 const managedModules = new Map<string, any>();
 
+/** True in Node and in runtimes that present themselves as Node (Bun, Deno's Node compatibility, Electron's main process). */
+function isNodeKaspaWasmRuntime(): boolean {
+  return typeof process !== "undefined" && typeof process.versions?.node === "string";
+}
+
 /**
- * Loads the pinned official Kaspa WASM SDK from the managed toolchain directory, or uses an explicitly registered
- * portable instance when set via `registerPortableKaspaWasm()`.
+ * Loads the pinned official Kaspa WASM SDK from the managed toolchain directory.
+ *
+ * In Node this is the only SDK HardKAS plans, hashes and signs with: a module registered through
+ * `registerPortableKaspaWasm()` (exported for browser and mobile hosts) is never returned here, because a dependency, a
+ * config file or a helper could otherwise hand every private key to an unverified stand-in (MAINNET-PATH-AUDIT
+ * 2026-12-02 MA-02, earlier TX-17); `doctor signer` reports such a registration as "registered, unverified". Only a host
+ * without Node, which has no managed toolchain to verify, gets its registered instance.
  *
  * Fails closed: a missing install or any file that differs from the pin is an
  * error, never a fallback to another SDK. Synchronous so that synchronous
  * callers (transaction planning, address derivation) share the same authority.
  */
 export function loadManagedKaspaWasmSync(): any {
-  const registered = getPortableKaspaWasm();
-  if (registered) return registered;
+  if (!isNodeKaspaWasmRuntime()) {
+    const registered = getPortableKaspaWasm();
+    if (registered) return registered;
+  }
   const dir = getToolchainInstallDir(KASPA_WASM_REFERENCE);
 
   const cached = managedModules.get(dir);

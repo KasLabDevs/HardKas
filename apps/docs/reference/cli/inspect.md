@@ -10,7 +10,7 @@ description: "Reference for the hardkas inspect command, with its arguments, opt
 
 ### Synopsis (Generated)
 
-**Purpose:** Inspect stream sizes and archive segments beta
+**Purpose:** Inspect stream sizes and archive segments stable
 
 #### Options
 

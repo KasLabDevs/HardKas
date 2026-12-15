@@ -1,0 +1,201 @@
+{
+  "source": "rusty-kaspad v2.1.0 simnet (kaspanet/rusty-kaspad:v2.1.0, Borsh RPC), isolated container",
+  "scenario": "packages/simulator/test/helpers/zk-r0-scenario.ts",
+  "log": [
+    {
+      "tag": "FUND",
+      "ok": true,
+      "id": "<FUND>"
+    },
+    {
+      "tag": "OK",
+      "ok": true,
+      "id": "<OK>"
+    },
+    {
+      "tag": "OK_BUDGET_EDGE",
+      "ok": true,
+      "id": "<OK_BUDGET_EDGE>"
+    },
+    {
+      "tag": "BUDGET_EDGE_LOW",
+      "ok": false,
+      "error": "Rejected transaction <BUDGET_EDGE_LOW>: failed to verify the signature script: script units exceeded the amount committed in the input: used=25000035, limit=24999999"
+    },
+    {
+      "tag": "V0_SIGOPS_EDGE",
+      "ok": true,
+      "id": "<V0_SIGOPS_EDGE>"
+    },
+    {
+      "tag": "V0_SIGOPS_LOW",
+      "ok": false,
+      "error": "Rejected transaction <V0_SIGOPS_LOW>: failed to verify the signature script: script units exceeded the amount committed in the input: used=25000035, limit=24909999"
+    },
+    {
+      "tag": "EXTRA_ITEM",
+      "ok": false,
+      "error": "Rejected transaction <EXTRA_ITEM>: failed to verify the signature script: stack contains 1 unexpected items"
+    },
+    {
+      "tag": "STACK_SHORT",
+      "ok": false,
+      "error": "Rejected transaction <STACK_SHORT>: failed to verify the signature script: ZK Integrity: Txscript error: opcode requires at least 8 but stack has only 7"
+    },
+    {
+      "tag": "CLAIM_LEN",
+      "ok": false,
+      "error": "Rejected transaction <CLAIM_LEN>: failed to verify the signature script: ZK Integrity: Invalid digest length: 31"
+    },
+    {
+      "tag": "JOURNAL_LEN",
+      "ok": false,
+      "error": "Rejected transaction <JOURNAL_LEN>: failed to verify the signature script: ZK Integrity: Invalid digest length: 31"
+    },
+    {
+      "tag": "IMAGE_LEN",
+      "ok": false,
+      "error": "Rejected transaction <IMAGE_LEN>: failed to verify the signature script: ZK Integrity: Invalid digest length: 31"
+    },
+    {
+      "tag": "CONTROL_ID_LEN",
+      "ok": false,
+      "error": "Rejected transaction <CONTROL_ID_LEN>: failed to verify the signature script: ZK Integrity: Invalid digest length: 31"
+    },
+    {
+      "tag": "HASHFN_EMPTY",
+      "ok": false,
+      "error": "Rejected transaction <HASHFN_EMPTY>: failed to verify the signature script: ZK Integrity: Invalid hash function encoding length: 0"
+    },
+    {
+      "tag": "HASHFN_LONG",
+      "ok": false,
+      "error": "Rejected transaction <HASHFN_LONG>: failed to verify the signature script: ZK Integrity: Invalid hash function encoding length: 2"
+    },
+    {
+      "tag": "HASHFN_UNKNOWN",
+      "ok": false,
+      "error": "Rejected transaction <HASHFN_UNKNOWN>: failed to verify the signature script: ZK Integrity: Invalid hash function id: 3"
+    },
+    {
+      "tag": "HASHFN_BLAKE2B",
+      "ok": false,
+      "error": "Rejected transaction <HASHFN_BLAKE2B>: failed to verify the signature script: ZK Integrity: Unsupported hash function: Blake2b"
+    },
+    {
+      "tag": "HASHFN_SHA256",
+      "ok": false,
+      "error": "Rejected transaction <HASHFN_SHA256>: failed to verify the signature script: ZK Integrity: Unsupported hash function: Sha256"
+    },
+    {
+      "tag": "SEAL_UNALIGNED",
+      "ok": false,
+      "error": "Rejected transaction <SEAL_UNALIGNED>: failed to verify the signature script: ZK Integrity: Invalid seal length: 222669"
+    },
+    {
+      "tag": "CONTROL_INDEX_LEN",
+      "ok": false,
+      "error": "Rejected transaction <CONTROL_INDEX_LEN>: failed to verify the signature script: ZK Integrity: Invalid merkle index length: 3"
+    },
+    {
+      "tag": "CONTROL_DIGESTS_LEN",
+      "ok": false,
+      "error": "Rejected transaction <CONTROL_DIGESTS_LEN>: failed to verify the signature script: ZK Integrity: Invalid digest list length: 257"
+    },
+    {
+      "tag": "CONTROL_PROOF_LONG",
+      "ok": false,
+      "error": "Rejected transaction <CONTROL_PROOF_LONG>: failed to verify the signature script: ZK Integrity: Control inclusion proof length 9 exceeds maximum 8"
+    },
+    {
+      "tag": "CLAIM_WRONG",
+      "ok": false,
+      "error": "Rejected transaction <CLAIM_WRONG>: failed to verify the signature script: ZK Integrity: R0: journal digest mismatch detected"
+    },
+    {
+      "tag": "IMAGE_WRONG",
+      "ok": false,
+      "error": "Rejected transaction <IMAGE_WRONG>: failed to verify the signature script: ZK Integrity: Verification failed"
+    },
+    {
+      "tag": "JOURNAL_WRONG",
+      "ok": false,
+      "error": "Rejected transaction <JOURNAL_WRONG>: failed to verify the signature script: ZK Integrity: Verification failed"
+    },
+    {
+      "tag": "CONTROL_ID_WRONG",
+      "ok": false,
+      "error": "Rejected transaction <CONTROL_ID_WRONG>: failed to verify the signature script: ZK Integrity: R0: control_id mismatch: 1ca3ca03030719064ba61b3125bdd326fc57f74e799ef860bdea6f3227381e16"
+    },
+    {
+      "tag": "CONTROL_INDEX_WRONG",
+      "ok": false,
+      "error": "Rejected transaction <CONTROL_INDEX_WRONG>: failed to verify the signature script: ZK Integrity: R0: control_id mismatch: 1ca3ca03030719064ba61b3125bdd326fc57f74e799ef860bdea6f3227381e16"
+    },
+    {
+      "tag": "CONTROL_PROOF_SHORT",
+      "ok": false,
+      "error": "Rejected transaction <CONTROL_PROOF_SHORT>: failed to verify the signature script: ZK Integrity: R0: control_id mismatch: 1ca3ca03030719064ba61b3125bdd326fc57f74e799ef860bdea6f3227381e16"
+    },
+    {
+      "tag": "SEAL_EMPTY",
+      "ok": false,
+      "error": "Rejected transaction <SEAL_EMPTY>: failed to verify the signature script: ZK Integrity: R0: invalid receipt format"
+    },
+    {
+      "tag": "SEAL_HALF",
+      "ok": false,
+      "error": "Rejected transaction <SEAL_HALF>: failed to verify the signature script: ZK Integrity: R0: invalid receipt format"
+    },
+    {
+      "tag": "SEAL_TRAILING_WORD",
+      "ok": false,
+      "error": "Rejected transaction <SEAL_TRAILING_WORD>: failed to verify the signature script: ZK Integrity: R0: invalid receipt format"
+    },
+    {
+      "tag": "SEAL_OUTPUT_AT_MODULUS",
+      "ok": false,
+      "error": "Rejected transaction <SEAL_OUTPUT_AT_MODULUS>: failed to verify the signature script: ZK Integrity: R0: invalid receipt format"
+    },
+    {
+      "tag": "SEAL_CORRUPT_MIDDLE",
+      "ok": false,
+      "error": "Rejected transaction <SEAL_CORRUPT_MIDDLE>: failed to verify the signature script: ZK Integrity: R0: verification indicates proof is invalid"
+    },
+    {
+      "tag": "SEAL_CORRUPT_LAST",
+      "ok": false,
+      "error": "Rejected transaction <SEAL_CORRUPT_LAST>: failed to verify the signature script: ZK Integrity: R0: verification indicates proof is invalid"
+    },
+    {
+      "tag": "TEMPLATE",
+      "count": 1,
+      "fromPool": true
+    },
+    {
+      "tag": "ENTRIES",
+      "ids": [
+        "<OK>",
+        "<OK_BUDGET_EDGE>",
+        "<V0_SIGOPS_EDGE>"
+      ]
+    },
+    {
+      "tag": "ENTRIES_AFTER",
+      "ids": []
+    },
+    {
+      "tag": "PAID",
+      "accepted": [
+        "OK",
+        "OK_BUDGET_EDGE",
+        "V0_SIGOPS_EDGE"
+      ],
+      "paid": [
+        "OK",
+        "OK_BUDGET_EDGE",
+        "V0_SIGOPS_EDGE"
+      ]
+    }
+  ]
+}

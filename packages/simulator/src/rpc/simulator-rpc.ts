@@ -2,8 +2,9 @@ import { EventEmitter } from "node:events";
 import { SIMULATOR_NODE_EXPECTATION } from "@hardkas/core";
 import { GENESIS_HASH } from "../ghostdag/ghostdag-types.js";
 import { UtxoLedger } from "../ledger/utxo-ledger.js";
-import { Mempool } from "../mempool/mempool.js";
-import { DagChain } from "../dag/dag-chain.js";
+import { Mempool, computeTransactionId, type Acceptance, type Rejection } from "../mempool/mempool.js";
+import { DagChain, BLOCK_HEADER_VERSION } from "../dag/dag-chain.js";
+import { hashMerkleRoot } from "../dag/header-hash.js";
 import type { DevAccount, SimulatorBlock } from "../types.js";
 import type {
   KaspaRpcTransaction,
@@ -151,16 +152,12 @@ export class SimulatorRpcClient extends EventEmitter {
    */
   public async submitTransaction(
     transactionOrWrapper: any,
-    _options?: any
+    options?: any
   ): Promise<{ transactionId: string }> {
     const transaction = normalizeRpcTransaction(transactionOrWrapper?.transaction ?? transactionOrWrapper);
-    const daaScore = this.dagChain.getVirtualDaaScore();
-    const result = this.mempool.submitTransaction(transaction, this.ledger, daaScore, { pastMedianTimeMs: this.dagChain.getPastMedianTimeMs() });
-
-    if (!result.ok) {
-      const txId = transaction.id ?? "";
-      throw new Error(`Rejected transaction ${txId}: [${result.code}] ${result.error}`);
-    }
+    // rpc/service submit_transaction_call: allowOrphan reaches the orphan pool only on an --unsaferpc node
+    const allowOrphan = Boolean(transactionOrWrapper?.allowOrphan ?? options?.allowOrphan);
+    const result = this.submitToMempool(transaction, { orphan: allowOrphan ? "allowed" : "forbidden", rbf: "forbidden" });
 
     // If automine is active, mine the transaction into the DAG immediately
     if (this.automine) {
@@ -177,6 +174,33 @@ export class SimulatorRpcClient extends EventEmitter {
   }
 
   /**
+   * Validates and inserts into the mempool as the node's RPC does; a rejection throws the node's error text
+   * (`Rejected transaction <id>: <rule>`, rpc/service service.rs) with the upstream variant as `code`.
+   */
+  private submitToMempool(transaction: KaspaRpcTransaction, opts: { orphan: "allowed" | "forbidden"; rbf: "forbidden" | "mandatory" }): Acceptance {
+    const daaScore = this.dagChain.getVirtualDaaScore();
+    const result: Acceptance | Rejection = this.mempool.submitTransaction(
+      transaction,
+      this.ledger,
+      daaScore,
+      { pastMedianTimeMs: this.dagChain.getPastMedianTimeMs(), seqCommit: this.dagChain.seqCommitAccessor(this.dagChain.getSink()) },
+      opts
+    );
+    if (!result.ok) {
+      let txId = transaction.id ?? "";
+      try {
+        txId = computeTransactionId(transaction);
+      } catch {
+        // keep the id the caller gave
+      }
+      const err = new Error(`Rejected transaction ${txId}: ${result.error}`);
+      (err as any).code = result.code;
+      throw err;
+    }
+    return result;
+  }
+
+  /**
    * Tells the simulator's own RPC server (in-process listeners) that a block was mined: the block, the new DAA score,
    * and the UTXOs the block created and spent. These are simulator events, not node notifications (see SIMULATOR_EVENTS).
    */
@@ -187,14 +211,18 @@ export class SimulatorRpcClient extends EventEmitter {
   }
 
   /**
-   * SIM-09: replace-by-fee is not implemented by the simulator, so the method refuses explicitly instead of behaving as
-   * a plain submit (which always failed with a double spend). rusty-kaspad 2.1.0 implements it; test RBF on simnet.
+   * Replace by fee (rpc/service submit_transaction_replacement_call): RbfPolicy::Mandatory, orphans forbidden. The
+   * transaction must double spend exactly one pool transaction and pay a strictly higher feerate (fee over the max of
+   * its compute, normalized transient and storage masses); the replaced transaction leaves with its redeemers.
    */
-  public async submitTransactionReplacement(_transactionOrWrapper: any): Promise<{ transactionId: string }> {
-    throw simulatorRpcError(
-      "SIMULATOR_RBF_UNSUPPORTED",
-      "submitTransactionReplacement (replace-by-fee) is not implemented by the HardKAS simulator; run it against rusty-kaspad on simnet"
-    );
+  public async submitTransactionReplacement(transactionOrWrapper: any): Promise<{ transactionId: string; replacedTransaction: KaspaRpcTransaction }> {
+    const transaction = normalizeRpcTransaction(transactionOrWrapper?.transaction ?? transactionOrWrapper);
+    const result = this.submitToMempool(transaction, { orphan: "forbidden", rbf: "mandatory" });
+    if (this.automine) {
+      const block = this.dagChain.mineBlock(this.minerAccount.address, this.minerAccount.scriptPublicKey, this.mempool, this.ledger);
+      this.notifyBlockMined(block);
+    }
+    return { transactionId: result.transactionId, replacedTransaction: result.removed!.transaction };
   }
 
   public async getUtxosByAddress(address: string): Promise<RpcUtxoEntry[]> {
@@ -282,7 +310,7 @@ export class SimulatorRpcClient extends EventEmitter {
       tipHashes: tips,
       difficulty: 1.0,
       pastMedianTime: this.dagChain.getPastMedianTimeMs(),
-      virtualParentHashes: tips,
+      virtualParentHashes: [...this.dagChain.getVirtualParents()],
       pruningPointHash: GENESIS_HASH,
       virtualDaaScore: daaScore,
       sink
@@ -302,9 +330,9 @@ export class SimulatorRpcClient extends EventEmitter {
   }
 
   /**
-   * CA-TX-07: only the node's shape, `{ estimate: { priorityBucket, normalBuckets, lowBuckets } }` with `feerate` in
-   * sompi per gram (kaspa-wasm 2.1.0 IGetFeeEstimateResponse). The simulator has no fee market: every bucket is the
-   * mempool's minimum relay feerate (100 sompi/gram by default, as rusty-kaspad 2.1.0).
+   * CA-TX-07: the node's shape, `{ estimate: { priorityBucket, normalBuckets, lowBuckets } }` with `feerate` in sompi
+   * per gram (kaspa-wasm 2.1.0 IGetFeeEstimateResponse), computed as the node computes it from the mempool's ready
+   * transactions (mining/src/feerate, frontier.rs build_feerate_estimator). The node caches its answer for 0.5–1 s.
    */
   public async getFeeEstimate(): Promise<{
     estimate: {
@@ -313,19 +341,25 @@ export class SimulatorRpcClient extends EventEmitter {
       lowBuckets: Array<{ feerate: number; estimatedSeconds: number }>;
     };
   }> {
-    const feerate = Number(this.mempool.getMinimumFeeRate());
-    const bucket = () => ({ feerate, estimatedSeconds: 1 });
-    return {
-      estimate: {
-        priorityBucket: bucket(),
-        normalBuckets: [bucket()],
-        lowBuckets: [bucket()]
-      }
-    };
+    return { estimate: this.mempool.feeEstimate() };
   }
 
-  public async getFeeEstimateExperimental(): Promise<any> {
-    return this.getFeeEstimate();
+  /** get_fee_estimate_experimental_call: the estimate, plus the verbose block when `verbose` is set. */
+  public async getFeeEstimateExperimental(request?: any): Promise<any> {
+    const verbose = Boolean(request?.verbose ?? request);
+    if (!verbose) return { estimate: this.mempool.feeEstimate() };
+    const v = this.mempool.feeEstimateVerbose();
+    return {
+      estimate: v.estimations,
+      verbose: {
+        mempoolReadyTransactionsCount: v.mempoolReadyTransactionsCount,
+        mempoolReadyTransactionsTotalMass: v.mempoolReadyTransactionsTotalMass,
+        networkMassPerSecond: v.networkMassPerSecond,
+        nextBlockTemplateFeerateMin: v.nextBlockTemplateFeerateMin,
+        nextBlockTemplateFeerateMedian: v.nextBlockTemplateFeerateMedian,
+        nextBlockTemplateFeerateMax: v.nextBlockTemplateFeerateMax
+      }
+    };
   }
 
   public async getCoinSupply(): Promise<{ maxSompi: bigint; circulatingSompi: bigint }> {
@@ -361,19 +395,22 @@ export class SimulatorRpcClient extends EventEmitter {
   }
 
   public async getBlockTemplate(params?: any): Promise<any> {
-    const tips = this.dagChain.getTipHashes();
+    // the virtual's parents (pick_virtual_parents), header version 2, the virtual's difficulty bits and sequencing
+    // commitment, as the node's template carries them; the coinbase, hash merkle root and UTXO commitment are not built
+    // (the simulator mines with mine(), a template is informational and not submittable)
+    const parents = [...this.dagChain.getVirtualParents()];
     const daaScore = this.dagChain.getVirtualDaaScore();
     const mempoolTxs = this.mempool.selectTransactionsForBlock();
     return {
       block: {
         header: {
-          version: 1,
-          parentsByLevel: [tips],
+          version: BLOCK_HEADER_VERSION,
+          parentsByLevel: [parents],
           hashMerkleRoot: "00".repeat(32),
-          acceptedIdMerkleRoot: "00".repeat(32),
+          acceptedIdMerkleRoot: this.dagChain.getVirtualSeqCommit() ?? "00".repeat(32),
           utxoCommitment: "00".repeat(32),
           timestamp: Date.now(),
-          bits: 0x1e7fffff,
+          bits: this.dagChain.getVirtualBits(),
           nonce: 0,
           daaScore,
           blueScore: this.dagChain.getBlueScore(),
@@ -386,12 +423,21 @@ export class SimulatorRpcClient extends EventEmitter {
     };
   }
 
-  public async getMempoolEntries(): Promise<{ mempoolEntries: any[]; entries: any[] }> {
-    const entries = this.mempool.getAllTransactions().map((m) => ({
-      fee: m.feeSompi,
-      mass: m.mass,
-      transaction: m.transaction
-    }));
+  /**
+   * get_mempool_entries_call: pool entries unless `filterTransactionPool`, orphans when `includeOrphanPool` (fee 0,
+   * is_orphan true: RpcMempoolEntry has no camelCase rename, rpc/core model/mempool.rs), as the node lists them. The node's order is its hash map's (unspecified); the simulator lists pool
+   * transactions in insertion order, then orphans.
+   */
+  public async getMempoolEntries(request?: any): Promise<{ mempoolEntries: any[]; entries: any[] }> {
+    const includeOrphanPool = Boolean(request?.includeOrphanPool);
+    const filterTransactionPool = Boolean(request?.filterTransactionPool);
+    const entries: any[] = [];
+    if (!filterTransactionPool) {
+      for (const m of this.mempool.getAllTransactions()) entries.push({ fee: m.feeSompi, mass: m.mass, transaction: m.transaction, is_orphan: false });
+    }
+    if (includeOrphanPool) {
+      for (const o of this.mempool.getAllOrphans()) entries.push({ fee: 0n, transaction: o.transaction, is_orphan: true });
+    }
     return { mempoolEntries: entries, entries };
   }
 
@@ -409,14 +455,13 @@ export class SimulatorRpcClient extends EventEmitter {
 
   public async getMempoolEntry(txId: string): Promise<{ mempoolEntry: any; entry: any }> {
     const m = this.mempool.getTransaction(txId);
-    if (!m) {
+    const o = m ? undefined : this.mempool.getOrphan(txId);
+    if (!m && !o) {
       throw new Error(`Transaction ${txId} not found in mempool`);
     }
-    const item = {
-      fee: m.feeSompi,
-      mass: m.mass,
-      transaction: m.transaction
-    };
+    const item = m
+      ? { fee: m.feeSompi, mass: m.mass, transaction: m.transaction, is_orphan: false }
+      : { fee: 0n, transaction: o!.transaction, is_orphan: true };
     return {
       mempoolEntry: item,
       entry: item
@@ -498,8 +543,11 @@ export class SimulatorRpcClient extends EventEmitter {
         hash: b.header.hash,
         version: b.header.version,
         parentsByLevel: b.header.parents && b.header.parents.length > 0 ? [b.header.parents] : [],
-        hashMerkleRoot: "00".repeat(32),
-        acceptedIdMerkleRoot: "00".repeat(32),
+        // merkle.rs calc_hash_merkle_root over the block's transactions (the node's value); the accepted id merkle root is
+        // the KIP-21 sequencing commitment (dag/seq-commit.ts; zero when unknown, e.g. a block restored without its
+        // acceptance data); the UTXO commitment (MuHash) is not computed by the simulator
+        hashMerkleRoot: hashMerkleRoot(b.transactions ?? []),
+        acceptedIdMerkleRoot: this.dagChain.getSeqCommit(b.header.hash) ?? "00".repeat(32),
         utxoCommitment: "00".repeat(32),
         timestamp: b.header.timestampMs,
         bits: b.header.bits,
@@ -521,10 +569,12 @@ export class SimulatorRpcClient extends EventEmitter {
         transactionIds: [...this.dagChain.containedTransactionIds(b)],
         isHeaderOnly: false,
         blueScore: b.header.blueScore,
-        childrenHashes: [],
-        mergeSetBluesHashes: [],
-        mergeSetRedsHashes: [],
-        isChainBlock: true
+        // rpc core convert/block.rs verbose data: children, GHOSTDAG mergeset (blues: selected parent first) and
+        // whether the block is on the virtual's selected chain
+        childrenHashes: this.dagChain.getAllBlocks().filter((c) => c.header.parents.includes(b.header.hash)).map((c) => c.header.hash),
+        mergeSetBluesHashes: [...(this.dagChain.getGhostdagData(b.header.hash)?.mergesetBlues ?? [])],
+        mergeSetRedsHashes: [...(this.dagChain.getGhostdagData(b.header.hash)?.mergesetReds ?? [])],
+        isChainBlock: this.dagChain.isChainBlock(b.header.hash)
       }
     };
   }
@@ -675,10 +725,11 @@ export class SimulatorRpcClient extends EventEmitter {
         return (await this.getBalancesByAddresses(addrs)) as TResponse;
       }
       case "getFeeEstimate":
-      case "getFeeEstimateExperimental":
         return (await this.getFeeEstimate()) as TResponse;
+      case "getFeeEstimateExperimental":
+        return (await this.getFeeEstimateExperimental({ verbose: Boolean(params?.verbose) })) as TResponse;
       case "getMempoolEntries":
-        return (await this.getMempoolEntries()) as TResponse;
+        return (await this.getMempoolEntries(params)) as TResponse;
       case "getMempoolEntriesByAddresses": {
         const addrs = Array.isArray(params) ? params : (params?.addresses ?? []);
         return (await this.getMempoolEntriesByAddresses(addrs)) as TResponse;

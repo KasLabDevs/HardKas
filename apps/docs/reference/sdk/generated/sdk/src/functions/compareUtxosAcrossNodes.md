@@ -6,9 +6,9 @@
 
 # Function: compareUtxosAcrossNodes()
 
-> **compareUtxosAcrossNodes**(`nodes`, `set`, `addresses`): `Promise`\<[`UtxoComparison`](../interfaces/UtxoComparison.md)\>
+> **compareUtxosAcrossNodes**(`nodes`, `set`, `addresses`, `options?`): `Promise`\<[`UtxoComparison`](../interfaces/UtxoComparison.md)\>
 
-Defined in: [packages/sdk/src/multinode-read.ts:278](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/multinode-read.ts#L278)
+Defined in: packages/sdk/src/multinode-read.ts:280
 
 The UTXOs of `addresses` at each comparable node (one read each, between two DAA scores), compared outpoint by
 outpoint: the same entry everywhere (agreed), a different entry for one outpoint (UTXO_ENTRY_CONFLICT: consensus has
@@ -29,6 +29,16 @@ readonly [`ReadNode`](../interfaces/ReadNode.md)[]
 ### addresses
 
 readonly `string`[]
+
+### options?
+
+#### clientForAddress?
+
+(`node`) => `KaspaRpcClient` \| `Promise`\<`KaspaRpcClient`\>
+
+#### isolateAddresses?
+
+`boolean`
 
 ## Returns
 

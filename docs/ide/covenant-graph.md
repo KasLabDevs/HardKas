@@ -7,15 +7,15 @@ description: The IDE's Covenant graph draws a compiled SilverScript contract, it
 
 ![The Covenant graph of an escrow contract](../../apps/docs/static/img/ide/covenant-graph.png)
 
-The life of one compiled SilverScript contract: its **deploys** (left), the **covenant** (the P2SH output, centre), one node per **entry**, and the **spends** that called each entry (right). Open it from the rail or right-click a `.sil` file → **Visualize in Covenant Graph**.
+The life of one compiled SilverScript contract: its **deploys** (left), the **covenant** (the P2SH output, centre), one node per **entry**, and the **spends** that called each entry (right). It opens as a tab in the editor area: from the rail, from **View → Covenant graph**, or with a right-click in an open `.sil` file → **Visualize in Covenant Graph**.
 
-Everything comes from HardKAS records in `.hardkas/artifacts/silver` (compile, deploy and spend records). What has not happened is not drawn.
+Everything comes from HardKAS records in `.hardkas/artifacts/silver` (compile, deploy and spend records). What has not happened is not drawn. When there is more than one contract to show, a picker at the top lists the contracts of the last compile ("compiled now") and every contract with a deploy record ("deployed"). Covenant chains and KCC-20 tokens are not drawn here: the Covenants tab of [Deploy & Run](./deploy-and-run.md) lists them.
 
-Click a node to see its values in the **inspector** (address, locking script, constructor, entries) with copy buttons and a link to its record.
+Click a node to see its values in the **inspector** (address, locking script, constructor, entries, transactions and outpoints) with copy buttons and a button that opens its record. **Source** and **Compile record** at the top open the contract and its compile record.
 
 ## Checking against the node
 
-Records say what the CLI did, not what the chain holds. On **Local node**, **Check on node** asks the node what is still at the contract's address:
+Records say what the CLI did, not what the chain holds. On **Local node**, with the node running, the view asks the node what is at the contract's address (`hardkas rpc utxos`): once per address, again after each deploy or spend made from the IDE, and when you press **Check on node** (**Check again** once it has an answer). The legend at the bottom left says what the check found and when.
 
 | Badge | Meaning |
 | --- | --- |

@@ -23,7 +23,7 @@ A client can be bound to a network: then a connection is refused unless the node
 
 ## Status
 
-From 1.0 the boundaries listed as stable follow semantic versioning; preview and experimental surfaces may change between minor releases. [Versioning](https://github.com/KasLabDevs/HardKas/blob/main/docs/status/versioning.md) says what is stable, preview and experimental. Mainnet is blocked by policy in this release.
+From 1.0 the boundaries listed as stable follow semantic versioning; preview and experimental surfaces may change between minor releases. [Versioning](https://github.com/KasLabDevs/HardKas/blob/main/docs/status/versioning.md) says what is stable, preview and experimental. Mainnet support is experimental and read-only: HardKAS 1.0.2 reads mainnet and signs and sends nothing there (1.0.1 and earlier refuse mainnet). These clients read mainnet but never submit to it (`MAINNET_DIRECT_SUBMIT_REFUSED`), and `hardkas tx send` and `sdk.tx.send` of `@hardkas/sdk` refuse a mainnet send in 1.0.2 (`MAINNET_BROADCAST_DISABLED`). The client `officialRpcFactory` builds is read-only on every network (`OFFICIAL_RPC_FACTORY_READ_ONLY`).
 
 ## License
 

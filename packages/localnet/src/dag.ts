@@ -4,7 +4,8 @@ import {
   GhostdagStore,
   genesisGhostdagData,
   findSelectedParent,
-  GENESIS_HASH as SIM_GENESIS_HASH
+  GENESIS_HASH as SIM_GENESIS_HASH,
+  DEFAULT_K
 } from "@hardkas/simulator";
 import type { SimBlock as GhostdagSimBlock, BlockHash } from "@hardkas/simulator";
 import { deterministicCompare } from "@hardkas/core";
@@ -59,7 +60,8 @@ function toGhostdagSimBlock(
  * Creates a fresh simulated DAG with a genesis block.
  */
 export function createSimulatedDag(options?: { k?: number }): SimulatedDag {
-  const k = options?.k ?? 18;
+  // the node's GHOSTDAG K (124 at 10 BPS) unless a scenario asks for another
+  const k = options?.k ?? DEFAULT_K;
   const engine = new ApproxGhostdagEngine(k);
 
   const genesis: SimulatedBlock = {

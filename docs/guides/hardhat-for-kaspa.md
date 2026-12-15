@@ -109,7 +109,8 @@ export default defineHardkasConfig({
 `npm install`; once `@hardkas/sdk` is installed, wrap it in `defineHardkasConfig` (as above) for editor types.
 `execution` names the targets a command can run on (the simulator by default); `networks` describes each network
 (`kind`: `simulated`, `kaspa-node`, `kaspa-rpc` or `igra`). A public testnet (`testnet-10`) needs `experimental: true` and
-`network.allowPublic: true`. Mainnet is locked down whatever the config says.
+`network.allowPublic: true`. Mainnet support is experimental and read-only: HardKAS 1.0.2 reads mainnet and signs and
+sends nothing there, whatever the config says ([security model](../concepts/security-model.md#mainnet)).
 
 ### 2. Local node and fast simulation
 
@@ -198,10 +199,10 @@ HardKAS focuses on the **Layer 1 foundation**: Kaspa's own primitives, not an EV
 - **Simulation is not consensus.** The simulator runs no Kaspa script and is not consensus-equivalent: a pass there says
   nothing about node acceptance. Test script and covenant logic on a simnet node; only the Kaspa network establishes
   ordering and DAG inclusion.
-- **No mainnet at all.** Mainnet is locked down in this release: no connection (reads included, even to an endpoint you
-  declare), no signing, no broadcast; no flag, option or configuration enables it (`MAINNET_CONNECTION_DISABLED`,
-  `MAINNET_SIGNING_DISABLED`, `MAINNET_BROADCAST_DISABLED`). The experimental `@hardkas/l2` package refuses L2 mainnet
-  writes too, whatever `allowMainnet` / `--allow-mainnet` say (`L2_MAINNET_WRITE_BLOCKED`).
+- **Mainnet is read-only, and experimental.** HardKAS 1.0.2 reads a mainnet node you name; it signs nothing, asks no
+  wallet to sign and sends nothing there (`MAINNET_SIGNING_DISABLED`, `MAINNET_BROADCAST_DISABLED`), and SilverScript
+  covenants, KCC-20, escrow, ZK and version-1 transactions stay refused. 1.0.1 and earlier refuse mainnet entirely. The experimental `@hardkas/l2`
+  package refuses L2 mainnet writes, whatever `allowMainnet` / `--allow-mainnet` say (`L2_MAINNET_WRITE_BLOCKED`).
 
 ---
 

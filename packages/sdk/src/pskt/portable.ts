@@ -1,5 +1,6 @@
 import {
   assertMainnetTransactionsDisabled,
+  assertNoHardkasKeyOnMainnet,
   base64ToBytes,
   PsktAdapterMismatchError,
   PsktCapabilitiesChangedError,
@@ -465,7 +466,7 @@ export async function signSession(
   context?: PsktSignContext,
   options?: PortableFallbackOptions
 ): Promise<PortableSigningSession> {
-  assertMainnetTransactionsDisabled("sign", [session.networkId], "pskt.signSession");
+  assertNoHardkasKeyOnMainnet([session.networkId, context?.networkId], "pskt.signSession");
   await assertSessionSignable(session, request.inputIndexes, context);
   const { adapter, nextRuntimeBinding } = await resolveSessionAdapter(session, options);
 

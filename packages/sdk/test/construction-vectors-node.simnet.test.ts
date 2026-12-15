@@ -282,7 +282,7 @@ beforeAll(async () => {
   fs.writeFileSync(path.join(ws, "hardkas.config.ts"), `export default ${JSON.stringify(config, null, 2)};\n`);
   // the funder as an encrypted account of the workspace (the project's fixture key, a test-only value)
   // (the import needs --address with --private-key-env: it does not derive it from the key)
-  const imp = spawnSync(process.execPath, [cliDist, "accounts", "real", "import", "--name", "alice", "--address", ALICE, "--private-key-env", "HK_INT9_VECTORS_KEY", "--password-env", PW_ENV, "--json"], {
+  const imp = spawnSync(process.execPath, [cliDist, "accounts", "real", "import", "--name", "alice", "--address", ALICE, "--private-key-env", "HK_INT9_VECTORS_KEY", "--password-env", PW_ENV, "--acknowledge-key-reuse", "--json"], {
     cwd: ws,
     encoding: "utf8",
     env: { ...process.env, HK_INT9_VECTORS_KEY: session.minerPrivateKey, [PW_ENV]: PASSWORD },

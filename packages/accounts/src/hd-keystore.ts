@@ -147,17 +147,24 @@ export function hdWalletKeystoreAad(file: Pick<EncryptedHdWalletKeystoreV1, "typ
   );
 }
 
+/**
+ * FINDINGS-CHECK 2026-12-02: the key comes back as bytes, copied into a Buffer the callers zero (`key.fill(0)`), and the
+ * KDF's own output is zeroed here. It used to come back as a hex string, an immutable copy of the key nobody could wipe.
+ * The same 32 bytes either way: existing wallets open unchanged.
+ */
 async function deriveKey(password: string, kdf: { memory: number; iterations: number; parallelism: number; salt: string }): Promise<Buffer> {
-  const hex = await argon2id({
+  const raw = await argon2id({
     password,
     salt: Buffer.from(kdf.salt, "base64"),
     parallelism: kdf.parallelism,
     iterations: kdf.iterations,
     memorySize: kdf.memory,
     hashLength: 32,
-    outputType: "hex"
+    outputType: "binary"
   });
-  return Buffer.from(hex, "hex");
+  const key = Buffer.from(raw);
+  raw.fill(0);
+  return key;
 }
 
 function initialState(header: HdWalletKeystoreHeader): HdWalletKeystoreState {
@@ -188,12 +195,16 @@ export async function encryptHdWalletKeystore(input: {
   const key = await deriveKey(password, kdf);
   let ciphertext: Buffer;
   let tag: Buffer;
+  // FINDINGS-CHECK 2026-12-02: the phrase goes to the cipher as a Buffer of ours, zeroed once it is encrypted (Node made
+  // its own copy of the string before). The caller's string itself cannot be wiped: JS strings are immutable.
+  const plain = Buffer.from(input.mnemonic, "utf8");
   try {
     const cipher = crypto.createCipheriv("aes-256-gcm", key, nonce);
     cipher.setAAD(hdWalletKeystoreAad(draft));
-    ciphertext = Buffer.concat([cipher.update(input.mnemonic, "utf8"), cipher.final()]);
+    ciphertext = Buffer.concat([cipher.update(plain), cipher.final()]);
     tag = cipher.getAuthTag();
   } finally {
+    plain.fill(0);
     key.fill(0);
   }
   return {
@@ -238,14 +249,24 @@ export async function decryptHdWalletKeystore(file: EncryptedHdWalletKeystoreV1,
   const tag = Buffer.from(String(file.cipher?.tag ?? ""), "base64");
   if (file.cipher?.algorithm !== "aes-256-gcm" || nonce.length !== 12 || tag.length !== 16 || typeof file.encryptedPayload !== "string") throw failed();
   const key = await deriveKey(password, kdf!);
+  // FINDINGS-CHECK 2026-12-02: every Buffer that held the phrase is zeroed before this returns or throws: the decipher's
+  // output (unauthenticated until final() checks the tag, so also on a wrong password) and the joined plaintext. Only the
+  // returned string remains, which JS cannot wipe.
+  const parts: Buffer[] = [];
+  let plain: Buffer | undefined;
   try {
     const decipher = crypto.createDecipheriv("aes-256-gcm", key, nonce);
     decipher.setAAD(hdWalletKeystoreAad(file));
     decipher.setAuthTag(tag);
-    return Buffer.concat([decipher.update(Buffer.from(file.encryptedPayload, "base64")), decipher.final()]).toString("utf8");
+    parts.push(decipher.update(Buffer.from(file.encryptedPayload, "base64")));
+    parts.push(decipher.final());
+    plain = Buffer.concat(parts);
+    return plain.toString("utf8");
   } catch {
     throw failed();
   } finally {
+    for (const p of parts) p.fill(0);
+    plain?.fill(0);
     key.fill(0);
   }
 }

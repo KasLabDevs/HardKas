@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { Hardkas } from "@hardkas/sdk";
+import { Hardkas, recordAuthoredPlan } from "@hardkas/sdk";
+import { finalizeTxPlanIdentity, HardkasSchemas } from "@hardkas/artifacts";
 import { buildHardkasProgram } from "../src/program.js";
 import { extractCliReference } from "../src/docs/generator.js";
 import { cliDist, childEnv } from "./first-contact-helpers.js";
@@ -95,7 +96,19 @@ describe("SURFACE-TRUTH-1B · contract · CLI", () => {
       code: "PSKT_OPERATION_UNSUPPORTED",
       written: false
     });
-    const ok = cli(["pskt", "export", "--plan", "pskt-plan.json", "--out", "pskt-session.json", "--json"], ws, { HARDKAS_EXPERIMENTAL: "1" });
+    // A18-1 (2026-12-12): a plan nobody planned here is not handed to a wallet on its own word
+    const authored = path.join(parent, "authored-plans");
+    const foreign = cli(["pskt", "export", "--plan", "pskt-plan.json", "--out", "pskt-session.json", "--json"], ws, { HARDKAS_EXPERIMENTAL: "1", HARDKAS_AUTHORED_PLANS_DIR: authored });
+    expect({ failed: foreign.status !== 0, code: codeOf(foreign), written: fs.existsSync(path.join(ws, "pskt-session.json")) }, foreign.all).toEqual({
+      failed: true,
+      code: "TX_PLAN_NOT_AUTHORED",
+      written: false
+    });
+    // one this user made here (sealed and recorded, as `hardkas tx plan` records its own) is exported, with no node
+    const own = finalizeTxPlanIdentity({ schema: HardkasSchemas.TxPlan, networkId: "simnet", mode: "rpc", inputs: [], outputs: [] } as any);
+    recordAuthoredPlan(own, authored);
+    fs.writeFileSync(path.join(ws, "pskt-own-plan.json"), JSON.stringify(own));
+    const ok = cli(["pskt", "export", "--plan", "pskt-own-plan.json", "--out", "pskt-session.json", "--json"], ws, { HARDKAS_EXPERIMENTAL: "1", HARDKAS_AUTHORED_PLANS_DIR: authored });
     expect({ status: ok.status, written: fs.existsSync(path.join(ws, "pskt-session.json")) }, ok.all).toEqual({
       status: 0,
       written: true

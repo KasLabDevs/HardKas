@@ -84,14 +84,15 @@ describe("P37 · zk toccata build-scripts builds no mainnet lock", { timeout: 30
     expectRefused(build(["--mode", "proof-and-output-bound", "--payout-address", MAINNET_ADDRESS, "--payout-amount", "100000000"]));
   });
 
-  it("control: simnet builds; testnet-10 keeps its HK-16 answer; devnet is a usage error; the help says mainnet is refused", () => {
-    const sim = build([]);
+  it("control: simnet builds (proof-and-output-bound by default, or explicit proof-only with ack); testnet-10 keeps its HK-16 answer; devnet is a usage error; the help says mainnet is refused", () => {
+    const sim = build(["--mode", "proof-only", "--ack-image-id-only-lock"]);
     expect(sim.status, brief(sim)).toBe(0);
     expect(sim.json.p2shAddresses.simnet).toMatch(/^kaspasim:p/);
-    const bound = build(["--mode", "proof-and-output-bound", "--payout-address", SIMNET_ADDRESS, "--payout-amount", "100000000"]);
+    const bound = build(["--payout-address", SIMNET_ADDRESS, "--payout-amount", "100000000"]);
     expect(bound.status, brief(bound)).toBe(0);
+    expect(bound.json.bindingMode).toBe("proof-and-output-bound");
     expect(bound.json.consensusEnforced).toBe(true);
-    const tn = build(["--address-network", "testnet-10", "--ack-image-id-only-lock"]);
+    const tn = build(["--mode", "proof-only", "--address-network", "testnet-10", "--ack-image-id-only-lock"]);
     expect(tn.status, brief(tn)).toBe(1);
     expect(tn.json.issues.map((i: any) => i.code)).toContain("ZK_PUBLIC_VECTOR_PUBLIC_NETWORK_REFUSED");
     const dev = build(["--address-network", "devnet"]);

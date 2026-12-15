@@ -10,7 +10,7 @@ description: "Reference for the hardkas doctor command, with its arguments, opti
 
 ### Synopsis (Generated)
 
-**Purpose:** Perform a full system diagnostic and health report: local configuration, then the workspace's node (connectivity, network identity, sync, capability for a flow); mainnet is never contacted stable
+**Purpose:** Perform a full system diagnostic and health report: local configuration, then the workspace's node (connectivity, network identity, sync, capability for a flow); a public network (a testnet or mainnet) only with the payments' opt-in stable
 
 #### Arguments
 
@@ -19,7 +19,7 @@ description: "Reference for the hardkas doctor command, with its arguments, opti
 #### Options
 
 - `--json` (Default: `false`): Output results as stable JSON schema
-- `--network &lt;name&gt;`: Check the node of this network of hardkas.config.ts (default: the workspace's network; mainnet is refused, a public testnet needs the payments' opt-in)
+- `--network &lt;name&gt;`: Check the node of this network of hardkas.config.ts (default: the workspace's network; a public network, a testnet or mainnet, needs the payments' opt-in)
 - `--url &lt;url&gt;`: Check the node at this endpoint, as the node of --network (default: the workspace's network)
 - `--flow &lt;flows&gt;`: Report the node's capability for these flows and fail when one is not ready: payment, silver, covenant (comma-separated)
 - `--timeout &lt;ms&gt;`: Bound the node check: connect and answer within this many milliseconds (default 8000)

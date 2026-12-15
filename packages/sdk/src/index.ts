@@ -45,6 +45,9 @@ export type { FundDevWalletsOptions } from "./node.js";
 // Curated explicit exports only. No `export *`
 export { HardkasAccounts } from "./accounts.js";
 export { HardkasTx } from "./tx.js";
+// TX-SEND-STAGE-1: where a failed send() stood (an error's code alone never says that nothing was sent)
+export { txSendFailureStage, TX_SEND_STAGE_KEY } from "./tx.js";
+export type { TxSendFailureStage } from "./tx.js";
 // FORENSIC 2026-11-27 · PLAN-AUTHORSHIP-1: plans this user made, recorded outside the workspace (tx.sign reads them)
 export { authoredPlansDir, isAuthoredPlan, recordAuthoredPlan } from "./plan-authorship.js";
 export { PAYMENT_PREFLIGHT_GUARANTEE, preflightPaymentSend } from "./payment-preflight.js";
@@ -53,6 +56,10 @@ export { PAYMENT_PREFLIGHT_GUARANTEE_ECDSA } from "./payment-preflight.js";
 // RC1 · D3: tx.send's synced-node rule (NODE_NOT_SYNCED) and its explicit local escape (allowUnsyncedNode)
 export { unsyncedSendAllowedOn, type SendNodeSyncOptions } from "./send-node-sync.js";
 export type { SendTxOptions } from "./tx.js";
+// MB-02 (review of the mainnet branch, R-2): the rule tx.plan applies before it plans a payment — refused while an
+// earlier submission of that same payment has an outcome nobody knows. Exported so that every planner applies the one
+// rule (the CLI's `tx plan` runner plans by itself and never applied it).
+export { assertNoUnresolvedPaymentConflict, type PaymentGuardRecipient, type UnresolvedPaymentCheckInput } from "./payment-guard.js";
 // R4-T · one recipient of tx.plan({ outputs }): several recipients paid by one transaction
 export type { TxPlanRecipient } from "./tx.js";
 // R3-C · browser wallets (KasWare, Kastle, Kaspire) sign, HardKAS builds, verifies, assembles, sends and records. The
@@ -64,11 +71,15 @@ export {
   addressNetworkFamily,
   checkWalletSignedTransaction,
   connectBrowserWallet,
+  deriveWalletSignSummary,
   describeBrowserWallet,
   detectBrowserWallets,
+  formatWalletSignSummary,
   isMainnetName,
   networkFamilyOf,
   normalizeWalletMessageSignature,
+  readWalletPaymentTransaction,
+  validateWalletSignSummary,
   verifyWalletMessageSignature,
   walletNetworkIdOf,
   type BrowserWalletKind,
@@ -78,21 +89,32 @@ export {
   type WalletMessageSignature,
   type WalletMessageSignatureShape,
   type WalletNetworkFamily,
+  type WalletPaymentReading,
+  type WalletPaymentReadingResult,
+  type WalletSignExpectation,
+  type WalletSignOptions,
   type WalletSignRequest,
+  type WalletSignSummary,
   type WalletSignatureCheck,
   type WalletSignedMessage,
-  type WalletSignedTransaction
+  type WalletSignedTransaction,
+  type WalletSummaryOutput
 } from "./wallets/index.js";
 export {
   completeWalletPayment,
   prepareWalletPayment,
   verifyWalletMessage,
   verifyWalletSignedTransaction,
+  walletPaymentRequestOf,
   walletPublicKeyOf,
   type UnsignedWalletTransaction,
   type WalletPaymentOptions
 } from "./wallets/wallet-payments.js";
 export { silverSpendSignatureFromWallet, silverSpendWalletRequest } from "./wallets/silver-spend-wallet.js";
+// MAINNET-ONE-DOOR-1 (R-14): the wallet route's review on mainnet (every output, the change, the fee), built from the
+// transaction and a plan checked by sdk.tx.checkMainnetWalletPlan
+export { mainnetWalletReviewText, reviewMainnetWalletPlan, type MainnetWalletReview } from "./mainnet-door/wallet-review.js";
+export type { MainnetReviewOutput } from "./mainnet-door/question.js";
 // WALLET-HD-1: recoverable BIP39/BIP32 HD wallets (the manager from @hardkas/accounts) and their spending (scan, plan, send)
 export {
   HardkasHdWallets,
@@ -453,9 +475,11 @@ export interface HardkasOptions {
   target?: string;
   /**
    * Explicit node wRPC endpoint URL override for non-simulated networks. Validated through `resolveNodeEndpoint`
-   * (and never overrides mainnet lockdown or simulator targets).
+   * (TLS `wss://` required for remote public endpoints unless `allowInsecureTransport` is true).
    */
   rpcUrl?: string;
+  /** MB-06: explicitly allow plaintext ws:// / http:// on remote public network hosts (default: wss:// TLS required). */
+  allowInsecureTransport?: boolean;
   autoBootstrap?: boolean;
   /**
    * INT9-A (I-3b): the default RPC client of a real Kaspa world also refuses (NODE_NOT_SYNCED) a node that does not say
@@ -515,8 +539,10 @@ export class Hardkas {
 
   public readonly wallet = {
     open: (name: string, opts?: Omit<WalletToolkitOptions, "rpc" | "signer">) => {
-      // MAINNET TOTAL LOCKDOWN: a wallet on a mainnet instance would only reach a mainnet node (balance, UTXOs, watch,
-      // fee estimate) or sign/broadcast there: refused at open, before anything is derived, resolved or read
+      // MAINNET POLICY: a wallet on a mainnet instance would only reach a mainnet node (balance, UTXOs, watch, fee
+      // estimate) or sign/broadcast there: refused at open, before anything is derived, resolved or read, while
+      // MAINNET_CONNECTIONS_ENABLED is off. It is on in this build: the wallet opens, and its synthetic identity refuses
+      // mainnet before any address is derived (WALLET_SYNTHETIC_NETWORK_BLOCKED, simnet only)
       assertSdkMayConnect(this, "sdk.wallet.open", opts?.networkId);
       const activeNetwork = this.network;
       const networkConfig = this.config.config.networks?.[activeNetwork];
@@ -582,6 +608,7 @@ export class Hardkas {
    */
   private readonly ownedRpc: KaspaRpcClient | undefined;
   private readonly explicitRpcUrl: string | undefined;
+  private readonly allowInsecureTransport: boolean;
 
   private constructor(
     public readonly config: LoadedConfig,
@@ -596,6 +623,7 @@ export class Hardkas {
     this.executionSource = resolvedExecution.source;
     this.activeNetwork = resolvedExecution.networkId;
     this.explicitRpcUrl = options?.rpcUrl;
+    this.allowInsecureTransport = options?.allowInsecureTransport === true;
 
     this.mode = options?.mode || "developer";
     this.policy = {
@@ -613,8 +641,10 @@ export class Hardkas {
     } else {
       // TESTNET-PORT-COLLISION-1: the endpoint by the shared authority; a public network with none chosen gets a client
       // that refuses every request (NETWORK_ENDPOINT_REQUIRED) and never connects — never an inferred node.
-      // MAINNET TOTAL LOCKDOWN: a mainnet network gets no endpoint (MAINNET_CONNECTION_DISABLED from the same authority):
-      // the instance opens offline, with a client that never connects and refuses every request (mainnet-lockdown.ts)
+      // MAINNET POLICY: while MAINNET_CONNECTIONS_ENABLED is off, a mainnet network gets no endpoint
+      // (MAINNET_CONNECTION_DISABLED from the same authority): the instance opens offline, with a client that never
+      // connects and refuses every request (mainnet-lockdown.ts). The switch is on in this build: a mainnet network gets
+      // the endpoint the user names (else the client above) and a client that holds the node to that network
       let rpcUrl: string | undefined;
       let mainnetLocked = false;
       try {
@@ -629,9 +659,13 @@ export class Hardkas {
           ? unresolvedEndpointRpc(this.activeNetwork)
           : new JsonWrpcKaspaClient({
               rpcUrl,
+              allowInsecureTransport: this.allowInsecureTransport || Boolean((this.config.config.networks?.[this.activeNetwork] as { allowInsecureTransport?: unknown } | undefined)?.allowInsecureTransport),
               // NODE-NETWORK-IDENTITY-1: a real Kaspa world uses its node only once the node says it serves that network
               ...(this.execution.mode !== "simulator" && this.execution.domain === "kaspa-l1"
-                ? { expectedNetworkId: this.activeNetwork, ...(options?.requireSyncedNode === true ? { requireSynced: true } : {}) }
+                ? {
+                    expectedNetworkId: declaredNetworkIdOf(this.config.config, this.activeNetwork) ?? this.activeNetwork,
+                    ...(options?.requireSyncedNode === true ? { requireSynced: true } : {})
+                  }
                 : {})
             });
       this.ownedRpc = this.rpc;
@@ -667,7 +701,8 @@ export class Hardkas {
     return resolveNodeEndpoint({
       config: this.config.config,
       networkId: this.activeNetwork,
-      ...(this.explicitRpcUrl !== undefined ? { explicitUrl: this.explicitRpcUrl } : {})
+      ...(this.explicitRpcUrl !== undefined ? { explicitUrl: this.explicitRpcUrl } : {}),
+      ...(this.allowInsecureTransport ? { allowInsecureTransport: true } : {})
     }).url;
   }
 

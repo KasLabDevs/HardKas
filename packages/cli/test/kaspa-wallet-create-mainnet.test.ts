@@ -81,7 +81,7 @@ describe("route (a) · the built CLI: kaspa wallet create makes no mainnet key w
   const expectRefused = (r: ReturnType<typeof run>, before: ReturnType<typeof snapshot>) => {
     expect(r.status, brief(r)).not.toBe(0);
     if (/^\s*\{/.test(r.stdout)) expect(JSON.parse(r.stdout.trim()), brief(r)).toMatchObject({ ok: false, code: "MAINNET_SIGNING_DISABLED" });
-    else expect(r.all, brief(r)).toMatch(/Mainnet signing is disabled in HardKAS \(kaspa wallet create: no mainnet key is made while mainnet is locked down\)/);
+    else expect(r.all, brief(r)).toMatch(/HardKAS never generates, imports, unlocks, or signs on mainnet with locally managed keys \(kaspa wallet create: HardKAS never generates local mainnet private keys\)/);
     expect(r.all, "no private key printed").not.toMatch(HEX64);
     expect(r.all, "no address printed: nothing was generated").not.toMatch(ADDRESS);
     expect(r.all, "no config snippet").not.toMatch(/privateKeyEnv|_PRIVATE_KEY=/);

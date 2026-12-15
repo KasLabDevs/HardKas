@@ -233,7 +233,7 @@ describe("TX-SEND-IDEMPOTENT-3 · a payment with no record here is not broadcast
   it("I3-1 · in the chain, its record lost, a plain send (no preflight): ALREADY_SUBMITTED, state IN_CHAIN with the listed output as evidence; nothing sent or recorded", async () => {
     applied();
     const sdk = await openSdk();
-    const r = await outcome(sdk.tx.send(signed, LOOPBACK));
+    const r = await outcome(sdk.tx.send(signed, { url: LOOPBACK, resolveOnFailure: true }));
     expect(r.error?.code, String(r.error?.message ?? JSON.stringify(r.result?.nodeCheck))).toBe("ALREADY_SUBMITTED");
     expect(r.error?.metadata).toMatchObject({ txId: official.txId, state: "IN_CHAIN", recorded: false });
     const evidence = r.error?.metadata?.evidence;
@@ -257,7 +257,7 @@ describe("TX-SEND-IDEMPOTENT-3 · a payment with no record here is not broadcast
     expect(seen.derived.status).toBe("CONFIRMED");
     const stored = observations().length;
     const sdk = await openSdk();
-    const r = await outcome(sdk.tx.send(signed, LOOPBACK));
+    const r = await outcome(sdk.tx.send(signed, { url: LOOPBACK, resolveOnFailure: true }));
     expect(r.error?.code, String(r.error?.message ?? JSON.stringify(r.result?.nodeCheck))).toBe("ALREADY_SUBMITTED");
     expect(r.error?.metadata).toMatchObject({ txId: official.txId, state: "CONFIRMED", recorded: false });
     expect(r.error?.metadata?.evidence).toMatchObject({ kind: "virtual-chain", acceptingBlockHash: H(2), confirmations: { blue: "490", unit: "blue-score" } });
@@ -268,7 +268,7 @@ describe("TX-SEND-IDEMPOTENT-3 · a payment with no record here is not broadcast
 
   it("I3-3 · nothing of it anywhere (mempool, looks, outputs): NOT_OBSERVED — one broadcast, one submission, and the result names the check", async () => {
     const sdk = await openSdk();
-    const r = await outcome(sdk.tx.send(signed, LOOPBACK));
+    const r = await outcome(sdk.tx.send(signed, { url: LOOPBACK, resolveOnFailure: true }));
     expect(r.error, String(r.error?.message)).toBeUndefined();
     expect(node.submits).toEqual([official.txId]);
     expect(submissions()).toHaveLength(1);
@@ -279,7 +279,7 @@ describe("TX-SEND-IDEMPOTENT-3 · a payment with no record here is not broadcast
   it("I3-4 · a read the node cannot answer (no UTXO index): UNKNOWN — the broadcast goes ahead (documented policy), and the result says which read failed", async () => {
     node.failUtxoReads = true;
     const sdk = await openSdk();
-    const r = await outcome(sdk.tx.send(signed, LOOPBACK));
+    const r = await outcome(sdk.tx.send(signed, { url: LOOPBACK, resolveOnFailure: true }));
     expect(r.error, String(r.error?.message)).toBeUndefined();
     expect(node.submits).toEqual([official.txId]);
     expect(r.result?.nodeCheck?.state).toBe("UNKNOWN");
@@ -291,7 +291,7 @@ describe("TX-SEND-IDEMPOTENT-3 · a payment with no record here is not broadcast
     node.utxosAt = (address) =>
       address === TO ? [{ outpoint: { transactionId: official.txId, index: 0 }, address: TO, amountSompi: 1n, scriptPublicKey: script(TO), blockDaaScore: 5n, isCoinbase: false }] : withoutSpentInputs(address);
     const sdk = await openSdk();
-    const r = await outcome(sdk.tx.send(signed, LOOPBACK));
+    const r = await outcome(sdk.tx.send(signed, { url: LOOPBACK, resolveOnFailure: true }));
     expect(r.error?.code).not.toBe("ALREADY_SUBMITTED");
     expect(node.submits).toEqual([official.txId]);
     expect(r.result?.nodeCheck?.state).toBe("UNKNOWN");
@@ -302,7 +302,7 @@ describe("TX-SEND-IDEMPOTENT-3 · a payment with no record here is not broadcast
     node.inChain.add(official.txId);
     node.utxosAt = withoutSpentInputs;
     const sdk = await openSdk();
-    const r = await outcome(sdk.tx.send(signed, LOOPBACK));
+    const r = await outcome(sdk.tx.send(signed, { url: LOOPBACK, resolveOnFailure: true }));
     expect(node.submits).toEqual([official.txId]);
     expect(submissions()).toHaveLength(1);
     expect(r.result?.submitted).toBe(false);
@@ -319,7 +319,7 @@ describe("TX-SEND-IDEMPOTENT-3 · a payment with no record here is not broadcast
     expect((await look.tx.observe(official.txId, { since: H(1) })).derived.status).toBe("CONFIRMED");
     node.mempool.add(official.txId);
     const sdk = await openSdk();
-    const r = await outcome(sdk.tx.send(signed, LOOPBACK));
+    const r = await outcome(sdk.tx.send(signed, { url: LOOPBACK, resolveOnFailure: true }));
     expect(r.error?.code, String(r.error?.message)).toBe("ALREADY_SUBMITTED");
     expect(r.error?.metadata).toMatchObject({ state: "CONFIRMED", evidence: { kind: "virtual-chain", acceptingBlockHash: H(2) } });
     expect(r.error?.metadata?.checks?.[0]).toMatchObject({ check: "mempool", result: "found" });
@@ -329,7 +329,7 @@ describe("TX-SEND-IDEMPOTENT-3 · a payment with no record here is not broadcast
   it("I3-7 · (control) already in the mempool: MEMPOOL as before, and only the mempool was asked", async () => {
     node.mempool.add(official.txId);
     const sdk = await openSdk();
-    const r = await outcome(sdk.tx.send(signed, LOOPBACK));
+    const r = await outcome(sdk.tx.send(signed, { url: LOOPBACK, resolveOnFailure: true }));
     expect(r.error?.code).toBe("ALREADY_SUBMITTED");
     expect(r.error?.metadata).toMatchObject({ state: "MEMPOOL", recorded: false, evidence: { kind: "mempool-entry", isOrphan: false } });
     expect(node.reads.filter((m) => m === "getUtxosByAddresses")).toEqual([]);

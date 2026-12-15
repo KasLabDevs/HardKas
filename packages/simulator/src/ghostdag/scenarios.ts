@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import type { BlockHash, SimBlock } from "./ghostdag-types.js";
 import { GENESIS_HASH } from "./ghostdag-types.js";
 import { GhostdagStore, genesisGhostdagData } from "./ghostdag-store.js";
-import { ApproxGhostdagEngine } from "./ghostdag-engine.js";
+import { ApproxGhostdagEngine, DEFAULT_K } from "./ghostdag-engine.js";
 import type { DagMetrics } from "./metrics.js";
 import { computeDagMetrics } from "./metrics.js";
 
@@ -55,7 +55,7 @@ export function runLinearChain(config: ScenarioConfig): ScenarioResult {
   const start = performance.now();
   const blocks = new Map<BlockHash, SimBlock>();
   const store = new GhostdagStore();
-  const engine = new ApproxGhostdagEngine(config.k ?? 18);
+  const engine = new ApproxGhostdagEngine(config.k ?? DEFAULT_K);
   const bits = config.bits ?? 1000;
 
   // Genesis
@@ -87,7 +87,7 @@ export function runWideDag(config: ScenarioConfig): ScenarioResult {
   const start = performance.now();
   const blocks = new Map<BlockHash, SimBlock>();
   const store = new GhostdagStore();
-  const engine = new ApproxGhostdagEngine(config.k ?? 18);
+  const engine = new ApproxGhostdagEngine(config.k ?? DEFAULT_K);
   const bits = config.bits ?? 1000;
 
   // Genesis
@@ -127,7 +127,7 @@ export function runForkResolution(
   const start = performance.now();
   const blocks = new Map<BlockHash, SimBlock>();
   const store = new GhostdagStore();
-  const engine = new ApproxGhostdagEngine(config.k ?? 18);
+  const engine = new ApproxGhostdagEngine(config.k ?? DEFAULT_K);
   const bits = config.bits ?? 1000;
 
   // Genesis
@@ -183,7 +183,7 @@ export function runDiamondDag(config: ScenarioConfig): ScenarioResult {
   const start = performance.now();
   const blocks = new Map<BlockHash, SimBlock>();
   const store = new GhostdagStore();
-  const engine = new ApproxGhostdagEngine(config.k ?? 18);
+  const engine = new ApproxGhostdagEngine(config.k ?? DEFAULT_K);
   const bits = config.bits ?? 1000;
 
   // Genesis

@@ -140,9 +140,9 @@ the warning `ZK_LOCK_BINDS_IMAGE_ID_ONLY`. A testnet-10 address needs `--address
 the official vector and HardKAS's own fixture receipt, matched on the image id): such a lock would be anyone-can-spend
 (`ZK_PUBLIC_VECTOR_PUBLIC_NETWORK_REFUSED`). A proof-and-output-bound lock of such a program is built, with the warning
 `ZK_PUBLIC_PROGRAM_PAYOUT_TRIGGERABLE`: its funds can only reach the bound outputs, but anyone can trigger that payout.
-Mainnet, in any spelling (or a bound payout or change address of mainnet), is refused while mainnet is locked down:
-`MAINNET_SIGNING_DISABLED`, with no address and no signature script, because the signature script is the authorization
-of the spend.
+Mainnet, in any spelling (or a bound payout or change address of mainnet), is refused: ZK stays off mainnet, where
+HardKAS 1.0.2 only reads (`MAINNET_SIGNING_DISABLED`, with no address and no signature script, because the signature
+script is the authorization of the spend).
 
 ### `proof-and-output-bound`: `IMAGE_ID_AND_OUTPUTS`
 
@@ -201,8 +201,8 @@ if (scripts.ok) {
 `buildR0Groth16Transaction({ scripts, utxo, destinationAddress, networkId })` builds the version-1 spend (compute budget
 1600 by default, fee capped by `feeOptions.maxFeeSompi`). A ZK spend needs no signature: the signature script is its
 authorization, so the built transaction is complete. For that reason `buildR0Groth16Transaction` and
-`buildR0Groth16Plan` refuse mainnet (any spelling) with `MAINNET_SIGNING_DISABLED`, before anything is read (MAINNET
-TOTAL LOCKDOWN).
+`buildR0Groth16Plan` refuse mainnet (any spelling) with `MAINNET_SIGNING_DISABLED`, before anything is read: ZK stays
+off mainnet.
 
 ### Checking a lock before funding it (`verify-scripts`)
 

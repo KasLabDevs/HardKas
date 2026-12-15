@@ -161,6 +161,7 @@ describe("Audit Hardening Suite (0.13.0-rc.3)", () => {
         ];
       };
       realSdk.rpc.getBlockDagInfo = async () => ({ virtualDaaScore: 0n }) as any;
+      realSdk.rpc.getFeeEstimate = async () => ({ priorityBucket: { feerate: 1, estimatedSeconds: 1 } }) as any;
       // planning refuses without current mempool evidence (a pending spend could be selected twice): an empty mempool
       (realSdk.rpc as any).getMempoolEntriesByAddresses = async () => ({ entries: [] });
 

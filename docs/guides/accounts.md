@@ -16,8 +16,8 @@ key in another.
 | Real accounts | `simnet`, `testnet-10` | random, in an encrypted keystore | `hardkas accounts real generate` or `import` |
 | An external address | any | held outside HardKAS | an address given instead of an account name |
 
-Mainnet is locked down: no mainnet key is generated or imported (`MAINNET_SIGNING_DISABLED`), and nothing connects to
-mainnet.
+HardKAS never generates or imports a mainnet key (`MAINNET_SIGNING_DISABLED`), and HardKAS 1.0.2 asks no wallet to sign
+on mainnet either: it only reads there ([security model](../concepts/security-model.md#mainnet)).
 
 ```bash
 hardkas accounts list
@@ -76,12 +76,18 @@ line (`--private-key` is deprecated: it can leak through the shell history):
 
 ```bash
 export PK=<private key hex>
-hardkas accounts real import --name payer --address <address> --network simnet --private-key-env PK --password-env PW
+hardkas accounts real import --name payer --address <address> --network simnet --private-key-env PK --password-env PW --acknowledge-key-reuse
 ```
 
 `--network` defaults to the address's own (`kaspasim:` is simnet, `kaspadev:` devnet); a `kaspatest:` address needs
 `--network testnet-<n>` (or a workspace that names the testnet). A mainnet network or address is refused
 (`MAINNET_SIGNING_DISABLED`).
+
+`--acknowledge-key-reuse` is required. A key controls the same address on every network, and a Kaspa signature does
+not name its network: a transaction HardKAS signs with an imported key on a test network can also be valid on mainnet.
+Import only a key that holds no mainnet funds; without the flag the import stops before the key is read
+(`KEY_REUSE_ACK_REQUIRED`). `--fixture` imports, which use HardKAS's published test keys, do not need it. `hardkas
+wallet hd import` asks for the same flag for a recovery phrase.
 
 ### Plaintext keys (local nodes only)
 

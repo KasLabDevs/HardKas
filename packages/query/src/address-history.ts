@@ -22,7 +22,8 @@
 //
 // Bounded: one deadline for the whole read (`timeoutMs`); at most `maxChainBlocks` chain blocks walked back to find the
 // start and at most `maxChainBlocks` read forward per call; at most `limit` entries per page. Read-only: nothing is ever
-// written to a node. Mainnet is refused before anything is asked (MAINNET TOTAL LOCKDOWN); the simulator has no chain.
+// written to a node. Mainnet is refused before anything is asked only while MAINNET_CONNECTIONS_ENABLED is off (MAINNET
+// POLICY; on in this build); the simulator has no chain.
 
 import {
   HardkasError,
@@ -30,6 +31,7 @@ import {
   addressPrefixNetworkHint,
   assertMainnetConnectionsDisabled,
   isMainnetNetworkId,
+  isPrunedCursorError,
   networkFamilyOf
 } from "@hardkas/core";
 import {
@@ -61,7 +63,10 @@ const WORKSPACE_HEADER_READS = 100;
 
 export interface AddressHistoryOptions {
   readonly address: string;
-  /** The network the caller reads as (declared; never adopted from the node). Mainnet is refused before any read. */
+  /**
+   * The network the caller reads as (declared; never adopted from the node). Mainnet is refused before any read only
+   * while MAINNET_CONNECTIONS_ENABLED is off (it is on in this build).
+   */
   readonly networkId: string;
   /**
    * Where the window starts: a chain block hash (64 hex: the transactions accepted by the chain blocks after it), or a
@@ -217,7 +222,7 @@ const NO_BLOCK = new Set(["", "0".repeat(64), "f".repeat(64), "fe".repeat(32)]);
 // bech32 charset (no 1, b, i, o)
 const KASPA_ADDRESS = /^[a-z]+:[02-9ac-hj-np-z]{40,}$/;
 /** Errors that are decisions, never "a read failed": they pass through unchanged. */
-const DECISION_CODE = /^(MAINNET_(CONNECTION|SIGNING|BROADCAST)_DISABLED|NODE_NETWORK_\w+|NODE_NOT_SYNCED|NETWORK_ENDPOINT_REQUIRED|ADDRESS_HISTORY_\w+)$/;
+const DECISION_CODE = /^(MAINNET_(CONNECTION|SIGNING|BROADCAST)_DISABLED|INSECURE_TRANSPORT_FORBIDDEN|NODE_NETWORK_\w+|NODE_NOT_SYNCED|NETWORK_ENDPOINT_REQUIRED|ADDRESS_HISTORY_\w+)$/;
 
 function usage(message: string, metadata?: Record<string, unknown>): HardkasError {
   return new HardkasError("ADDRESS_HISTORY_USAGE", `${message} Nothing was read.`, metadata ? { metadata } : undefined);
@@ -281,15 +286,20 @@ export function parseAddressHistorySince(raw: unknown): Since | undefined {
   return daa === undefined ? undefined : { kind: "daaScore", daaScore: daa };
 }
 
-/** Validates the declaration before anything is read: network (mainnet refused first), address, options. */
+/**
+ * Validates the declaration before anything is read: network (mainnet refused first while MAINNET_CONNECTIONS_ENABLED is
+ * off), address, options.
+ */
 function validate(options: AddressHistoryOptions) {
   const networkId = typeof options?.networkId === "string" ? options.networkId.trim() : "";
-  // MAINNET TOTAL LOCKDOWN: refused first, whatever else is wrong, before any read
+  // MAINNET POLICY: while MAINNET_CONNECTIONS_ENABLED is off (on in this build), refused first, whatever else is wrong,
+  // before any read
   assertMainnetConnectionsDisabled([networkId], "address history: reading it would contact a mainnet node");
   const address = typeof options?.address === "string" ? options.address.trim() : "";
   const hint = addressPrefixNetworkHint(address);
   if (hint === "mainnet") assertMainnetConnectionsDisabled(["mainnet"], `address history: ${address} is a mainnet address; nothing was contacted`);
-  const family = networkFamilyOf(networkId);
+  const canonicalMainnetKey = networkKey(networkId) === "kaspa" ? "mainnet" : networkKey(networkId);
+  const family = networkFamilyOf(networkId) ?? (isMainnetNetworkId(networkId) ? networkFamilyOf(canonicalMainnetKey) : undefined);
   if (!family) throw usage(`'${networkId}' is not a Kaspa network id (simnet, devnet, testnet-<n>).`);
   if (family === "simulated") {
     throw new HardkasError(
@@ -434,8 +444,9 @@ interface Scan {
 
 /**
  * The window and every entry in it (and the workspace's records), before paging. Throws only before the window is
- * known (usage, mainnet, a node that cannot serve it, a start it does not hold); once reading, the deadline, the read
- * bound or a failed later batch ends the window early, and the coverage says where.
+ * known (usage, mainnet while MAINNET_CONNECTIONS_ENABLED is off, a node that cannot serve it, a start it does not
+ * hold); once reading, the deadline, the read bound or a failed later batch ends the window early, and the coverage
+ * says where.
  */
 async function scanAddressHistory(rpc: AddressHistoryRpc, options: AddressHistoryOptions): Promise<Scan> {
   const opts = validate(options);
@@ -656,7 +667,7 @@ async function scanAddressHistory(rpc: AddressHistoryRpc, options: AddressHistor
       const m = messageOf(e);
       // a missing method or verbosity first ("method not found" would read as an unknown block below)
       if (first && /method not found|unknown variant|not implemented|unknown method/i.test(m)) throw nodeUnsupported("it does not serve getVirtualChainFromBlockV2 at verbosity High", e);
-      if (first && /cannot find|not found|unknown block|prun|data is missing|source on its chain/i.test(m)) throw sinceUnavailable(cursorHash, m.slice(0, 200));
+      if (first && isPrunedCursorError(e)) throw sinceUnavailable(cursorHash, m.slice(0, 200));
       if (first) throw readFailed(`the history's first chain read from ${cursorHash}`, e);
       // a later batch failed: the window ends at the last chain block read, and says so
       stoppedBy = "read-failed";

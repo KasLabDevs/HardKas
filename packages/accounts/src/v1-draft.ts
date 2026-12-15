@@ -1,4 +1,4 @@
-import { assertMainnetTransactionsDisabled, kaspaSighashInputsFromWasm, loadManagedKaspaWasmSync, silverSigFromInputSignature, verifyKaspaInputSignature } from "@hardkas/core";
+import { assertMainnetTransactionsDisabled, assertNoHardkasKeyOnMainnet, kaspaSighashInputsFromWasm, loadManagedKaspaWasmSync, silverSigFromInputSignature, verifyKaspaInputSignature } from "@hardkas/core";
 import { calculateContentHash, checkArtifactIdentity, CURRENT_HASH_VERSION, HARDKAS_VERSION } from "@hardkas/artifacts";
 import { buildV1WasmTransaction, resolveV1PlanFacts, v1ContractUnlock, v1EngineError, v1SignedArtifact, type V1EngineFacts, type V1EngineNode } from "./v1-engine.js";
 import { validateV1Transition, type V1ValidationResult } from "./v1-validate.js";
@@ -126,10 +126,10 @@ export async function prepareV1Draft(input: {
   readonly facts: V1EngineFacts;
   readonly publicKeyOf: (account: string) => string | undefined;
 }): Promise<V1TxDraft> {
+  assertNoHardkasKeyOnMainnet([input?.plan?.networkId, input?.node?.networkId], "v1 draft");
   const plan = JSON.parse(JSON.stringify(input.plan));
   const identity = checkArtifactIdentity(plan);
   if (!identity.ok) throw fail("V1_PLAN_IDENTITY_INVALID", `the plan's identity does not verify (${identity.issues.map((i) => i.code).join(", ")})`);
-  assertMainnetTransactionsDisabled("sign", [plan.networkId, input.node.networkId], "v1 draft");
   const validation = await validateFor(plan, input.node, input.facts, input.publicKeyOf);
   const slots = slotsOf(validation);
   const k = loadManagedKaspaWasmSync();
@@ -149,8 +149,7 @@ export async function prepareV1Draft(input: {
  * must be the one each slot is checked against (SIGNER_SLOT_KEY_MISMATCH, nothing signed otherwise).
  */
 export function signV1Draft(input: { readonly draft: V1TxDraft; readonly plan: Record<string, any>; readonly account: string; readonly privateKey: string }): V1TxDraft {
-  assertMainnetTransactionsDisabled(
-    "sign",
+  assertNoHardkasKeyOnMainnet(
     [input.draft?.networkId, input.plan?.networkId, input.plan?.execution?.network],
     "signV1Draft"
   );

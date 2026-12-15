@@ -25,7 +25,7 @@ healthRoutes.get("/", async (c) => {
   };
   let l2Status = { status: "not-configured" as string };
 
-  // MAINNET TOTAL LOCKDOWN: a workspace whose network is (or declares) mainnet is never contacted, whatever rpcUrl says
+  // MAINNET POLICY: a workspace whose network is (or declares) mainnet is never contacted, whatever rpcUrl says
   const declaredL1 = declaredNetworkIdOf(config, defaultNet) ?? defaultNet;
   const mainnetL1 = isMainnetNetworkId(defaultNet) || isMainnetNetworkId(declaredL1);
 
@@ -35,7 +35,8 @@ healthRoutes.get("/", async (c) => {
   } else if (mainnetL1) {
     l1Status = { status: MAINNET_CONNECTION_DISABLED, daaScore: undefined, network: declaredL1 };
   } else if (l1Url) {
-    // a node that answers mainnet here is refused by the transport after its one identity answer
+    // a node that answers mainnet here is refused by the transport after its one identity answer only while
+    // MAINNET_CONNECTIONS_ENABLED is off; on in this build, it is read like any other node (this client expects no network)
     const client = new KaspaWrpcClient(l1Url);
     try {
       await client.connect(800);

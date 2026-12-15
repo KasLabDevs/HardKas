@@ -8,9 +8,10 @@
 
 > **findHardkasConfigFile**(`startDir`, `stopAt?`): `string`
 
-Defined in: [packages/config/src/workspace-root.ts:19](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/config/src/workspace-root.ts#L19)
+Defined in: packages/config/src/workspace-root.ts:48
 
-The nearest `hardkas.config.*` at or above `startDir` (stopping after `stopAt` when given), or undefined.
+The nearest `hardkas.config.*` at or above `startDir` within the walk's bounds (see above; stopping after `stopAt` when
+given), or undefined. Throws CONFIG_UNTRUSTED (POSIX) for a config another account can have written.
 
 ## Parameters
 

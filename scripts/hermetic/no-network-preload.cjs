@@ -21,6 +21,33 @@ const DENY_PORTS = new Set(
     .filter((p) => Number.isInteger(p) && p > 0)
 );
 
+// HARDKAS_HERMETIC_SPAWN_LOG=<file> (set by scripts/gate-hermetic.mjs only) records, in a file of its own, every child
+// process a process starts and the test that was running then. With it the gate can name the test behind an attempt
+// made by a child process (a CLI a test started), which has no test of its own. It is a separate file because tests
+// read HARDKAS_HERMETIC_LOG line by line and expect only connection attempts there.
+const SPAWN_LOG = process.env.HARDKAS_HERMETIC_SPAWN_LOG;
+
+const oneLine = (value, max) => String(value ?? "").replace(/[\t\r\n]+/g, " ").slice(0, max);
+
+// In a vitest worker: the test file being run and, when vitest exposes it, the test. Empty anywhere else.
+function currentTest() {
+  try {
+    const worker = globalThis.__vitest_worker__;
+    if (!worker) return "";
+    const file = worker.filepath ?? worker.current?.file?.filepath ?? "";
+    const name = worker.current?.name ?? "";
+    return oneLine(file ? `${file}${name ? ` > ${name}` : ""}` : "", 400);
+  } catch {
+    return "";
+  }
+}
+
+// Who made the attempt: this process, its parent, the test (in a vitest worker) and what the process was started as.
+// Appended after the first four fields, which keep their place (time, kind, target, pid).
+function who() {
+  return `\tppid=${process.ppid}\ttest=${currentTest()}\targv=${oneLine(process.argv.slice(1, 5).join(" "), 300)}`;
+}
+
 function record(kind, target) {
   if (!LOG) return;
   try {
@@ -34,9 +61,46 @@ function record(kind, target) {
         .map((line) => line.trim());
       where = `\t${frames.join(" <- ")}`;
     }
-    fs.appendFileSync(LOG, `${new Date().toISOString()}\t${kind}\t${target}\tpid=${process.pid}${where}\n`);
+    fs.appendFileSync(LOG, `${new Date().toISOString()}\t${kind}\t${target}\tpid=${process.pid}${who()}${where}\n`);
   } catch {
     // Recording must never break the process under test.
+  }
+}
+
+function recordSpawn(file, childPid) {
+  try {
+    fs.appendFileSync(
+      SPAWN_LOG,
+      `${new Date().toISOString()}\tSPAWN\t${oneLine(file, 200)}\tpid=${process.pid}\tchild=${childPid ?? ""}${who()}\n`
+    );
+  } catch {
+    // Recording must never break the process under test.
+  }
+}
+
+if (SPAWN_LOG) {
+  // Recording only: every call goes on to the original with the same arguments and returns what it returned.
+  const childProcess = require("node:child_process");
+  // spawn, exec, execFile and fork all start their child through ChildProcess.prototype.spawn.
+  const originalChildSpawn = childProcess.ChildProcess.prototype.spawn;
+  childProcess.ChildProcess.prototype.spawn = function hermeticChildSpawn(...args) {
+    const result = originalChildSpawn.apply(this, args);
+    recordSpawn(args[0] && args[0].file, this.pid);
+    return result;
+  };
+  // The synchronous ones have no such common point: each is recorded as it is called (the child's pid is not known).
+  for (const name of ["spawnSync", "execSync", "execFileSync"]) {
+    const original = childProcess[name];
+    if (typeof original !== "function") continue;
+    childProcess[name] = function hermeticSyncSpawn(...args) {
+      recordSpawn(args[0], undefined);
+      return original.apply(this, args);
+    };
+  }
+  try {
+    require("node:module").syncBuiltinESMExports();
+  } catch {
+    // Older Node: `import { spawnSync }` keeps the original; the attempt is still recorded, only its test may be missing.
   }
 }
 

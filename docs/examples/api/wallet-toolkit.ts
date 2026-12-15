@@ -16,9 +16,10 @@ async function run() {
     const address = await wallet.receive();
     console.log(`Wallet address: ${address}`);
 
-    // 4. Check balance and UTXOs
+    // 4. Check the balance: a bigint in sompi. It is read through `rpc` (a node client) or `provider` given to open();
+    //    this wallet has neither, so it reads 0n. A node or provider that fails throws WALLET_QUERY_PROVIDER_UNAVAILABLE.
     const balance = await wallet.balance();
-    console.log(`Balance: ${balance}`);
+    console.log(`Balance: ${balance} sompi`);
 
     // 5. Spending needs an injected signer and real simnet UTXOs (send / payMany); `sendSimulated()` is a deprecated
     //    stub that returns a fake id and is not a transaction.

@@ -12,8 +12,8 @@ Requirements: Node.js 24.22.1 exactly (`engines` pins it; `hardkas doctor` warns
 
 ```bash
 mkdir my-kaspa-app && cd my-kaspa-app
-npx @hardkas/cli@1.0.1 init .
-npm install --save-dev @hardkas/cli@1.0.1
+npx @hardkas/cli@1.0.2 init .
+npm install --save-dev @hardkas/cli@1.0.2
 ```
 
 `init` writes a `package.json` (an ES module project, with `@hardkas/sdk` and `@hardkas/testing` pinned to this CLI's version), `hardkas.config.ts`, a first test in `test/payment.test.ts` and a local simulator whose accounts (`alice`, `bob`, …) start with 1000 KAS each. Installing `@hardkas/cli` in the project makes `npx hardkas` run this CLI.
@@ -47,7 +47,7 @@ npx hardkas why <receipt artifact id printed by tx send>
 
 In the simulator HardKAS executes the payment itself; nothing is broadcast to a network.
 
-Every command that broadcasts a transaction (`tx send`, `tx batch`, `wallet hd send`, `escrow fund`, `escrow release`, `kcc20 deploy`, `kcc20 transfer`, `zk toccata spend`, the Silver on-chain commands and `silver test --on-node`) needs `--yes` on any network other than `simulated` and `simnet`: without it the command is refused before anything is read, signed or sent (exit 3, `TX_SEND_CONFIRMATION_REQUIRED`; `zk toccata spend` keeps its own `ZK_SPEND_CONFIRMATION_REQUIRED`). `accounts consolidate --execute` needs `--yes` on every network. Mainnet is refused whatever `--yes` says.
+Every command that broadcasts a transaction (`tx send`, `tx batch`, `wallet hd send`, `escrow fund`, `escrow release`, `kcc20 deploy`, `kcc20 transfer`, `zk toccata spend`, the Silver on-chain commands and `silver test --on-node`) needs `--yes` on any network other than `simulated` and `simnet`: without it the command is refused before anything is read, signed or sent (exit 3, `TX_SEND_CONFIRMATION_REQUIRED`; `zk toccata spend` keeps its own `ZK_SPEND_CONFIRMATION_REQUIRED`). `accounts consolidate --execute` needs `--yes` on every network. On mainnet `--yes` confirms nothing: HardKAS 1.0.2 reads mainnet only (experimental), so `tx send` and every other command that signs or sends refuse mainnet (`MAINNET_SIGNING_DISABLED`, `MAINNET_BROADCAST_DISABLED`).
 
 ### Against a local node
 

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { HardkasError, getNetworkPrefix, loadManagedKaspaWasmSync } from "@hardkas/core";
-import { JsonWrpcKaspaClient } from "@hardkas/kaspa-rpc";
+import { JsonWrpcKaspaClient, markRequestNotSent } from "@hardkas/kaspa-rpc";
 import { v1ContractFactsAtState } from "@hardkas/accounts";
 import {
   openCanonicalSilverSdk,
@@ -136,7 +136,9 @@ describe("V1-ENGINE-2 · the silver commands' runner = the SDK's v1 engine", () 
     expect(await codeOf(run(() => ({ submitted: true, txId: "cd".repeat(32) })))).toBe("SILVER_SUBMIT_OUTCOME_UNKNOWN");
     expect(await codeOf(run(() => { throw new HardkasError("SUBMIT_NOT_SENT", "the request never left this process"); }))).toBe("SILVER_SUBMIT_NOT_SENT");
     expect(await codeOf(run(() => { throw new HardkasError("INPUT_NOT_UNSPENT", "nothing was sent"); }))).toBe("INPUT_NOT_UNSPENT");
-    expect(sends).toBe(8);
+    // P4 (review of MAINNET-ONE-DOOR-1): a mainnet policy refusal marked as not sent keeps its own code
+    expect(await codeOf(run(() => { throw markRequestNotSent(new HardkasError("MAINNET_BROADCAST_DISABLED", "Nothing was sent.")); }))).toBe("MAINNET_BROADCAST_DISABLED");
+    expect(sends).toBe(9);
   });
 
   it("SE-2 genesis → transition 7 → 12: the corpus covenant id, the floor fees (208,300 and 71,900), the continuation keeps the rest and is the compiled successor", async () => {

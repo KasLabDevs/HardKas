@@ -214,12 +214,33 @@ describe("HardKAS ZK Consensus Binding — L1 Introspection & Policy Enforcer", 
       expect(journal.journalHash).toMatch(/^[0-9a-f]{64}$/);
     });
 
-    it("preserves proof-only mode as an explicit non-enforced alternative with security warning", () => {
-      const scripts = buildR0Groth16Scripts({
+    it("defaults to proof-and-output-bound when bindingPolicy is omitted and blocks proof-only without acknowledgeImageIdOnlyLock", () => {
+      const omitted = buildR0Groth16Scripts({
+        imageId: officialImageId,
+        journalHash: officialJournalHash,
+        receiptHex: officialReceiptHex
+      });
+      expect(omitted.ok).toBe(false);
+      expect(omitted.bindingMode).toBe("proof-and-output-bound");
+      expect(omitted.issues.some((i) => i.code === "ZK_BINDING_POLICY_INVALID")).toBe(true);
+
+      const unackedProofOnly = buildR0Groth16Scripts({
         imageId: officialImageId,
         journalHash: officialJournalHash,
         receiptHex: officialReceiptHex,
         bindingPolicy: { mode: "proof-only" }
+      });
+      expect(unackedProofOnly.ok).toBe(false);
+      expect(unackedProofOnly.issues.some((i) => i.code === "ZK_IMAGE_ID_ONLY_LOCK_NOT_ACKNOWLEDGED")).toBe(true);
+    });
+
+    it("preserves proof-only mode only as an explicitly acknowledged alternative with security warning", () => {
+      const scripts = buildR0Groth16Scripts({
+        imageId: officialImageId,
+        journalHash: officialJournalHash,
+        receiptHex: officialReceiptHex,
+        bindingPolicy: { mode: "proof-only" },
+        acknowledgeImageIdOnlyLock: true
       });
 
       expect(scripts.ok).toBe(true);

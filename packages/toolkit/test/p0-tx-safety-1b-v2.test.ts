@@ -10,9 +10,34 @@ import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { loadManagedKaspaWasmSync } from "@hardkas/core";
 import { WalletToolkit } from "../src/index.js";
 
-const SIGNED = "e".repeat(64);
+const kaspa = loadManagedKaspaWasmSync();
+const TEST_SRC = String(new kaspa.PrivateKey("11".repeat(32)).toAddress("testnet-10").toString());
+const TEST_DEST = String(new kaspa.PrivateKey("22".repeat(32)).toAddress("testnet-10").toString());
+function buildTxFromPlan(planArtifact: any) {
+  const tx = new kaspa.Transaction({
+    version: 0,
+    inputs: (planArtifact.inputs ?? []).map((inp: any) => ({
+      previousOutpoint: inp.outpoint,
+      signatureScript: "41" + "00".repeat(65),
+      sequence: 0n,
+      sigOpCount: 1,
+      utxo: { outpoint: inp.outpoint, amount: BigInt(inp.amountSompi), scriptPublicKey: kaspa.payToAddressScript(inp.address || TEST_SRC), blockDaaScore: 1n, isCoinbase: false }
+    })),
+    outputs: [...(planArtifact.outputs ?? []), ...(planArtifact.change ? [planArtifact.change] : [])].map((o: any) => ({
+      value: BigInt(o.amountSompi),
+      scriptPublicKey: kaspa.payToAddressScript(o.address)
+    })),
+    lockTime: 0n, subnetworkId: "00".repeat(20), gas: 0n, payload: ""
+  });
+  return tx;
+}
+const SIGNED = String(buildTxFromPlan({
+  inputs: [{ outpoint: { transactionId: "aa".repeat(32), index: 0 }, address: TEST_SRC, amountSompi: 10_000_000n }],
+  outputs: [{ address: TEST_DEST, amountSompi: 1_000n }]
+}).id);
 let tmp: string;
 beforeAll(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), "p0-1b-v2-")); });
 afterAll(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
@@ -28,21 +53,26 @@ function wallet(decl: { network?: string; networkId?: string }, node: { net: str
   };
   const signer: any = {
     signs: 0,
-    async signTxPlan() { signer.signs++; log.push("sign"); return { txId: SIGNED, signedTransaction: { payload: "{}" } }; }
+    async signTxPlan({ planArtifact }: any) {
+      signer.signs++;
+      log.push("sign");
+      const tx = buildTxFromPlan(planArtifact);
+      return { txId: String(tx.id), signedTransaction: { format: "hex", payload: tx.serializeToSafeJSON() } };
+    }
   };
   const w = WalletToolkit.open(`v${++n}`, { storePath: path.join(tmp, `v${n}.json`), ...(decl as any), rpc, signer, coinbaseMaturity: 100n });
   return { w, rpc, signer, log };
 }
 
 function stubSpendPath(ctx: ReturnType<typeof wallet>) {
-  vi.spyOn(ctx.w, "receive").mockResolvedValue("kaspatest:qsource");
+  vi.spyOn(ctx.w, "receive").mockResolvedValue(TEST_SRC);
   vi.spyOn(ctx.w.utxos, "list").mockResolvedValue([{ transactionId: "aa".repeat(32), outputIndex: 0, amountSompi: 10_000_000n, scriptPublicKey: "00", blockDaaScore: 1n, isCoinbase: false }] as any);
-  const plan = { inputs: [], outputs: [{ address: "kaspatest:qdest", amountSompi: 1_000n }], estimatedMass: 1000n, estimatedFeeSompi: 2000n };
+  const plan = { inputs: [{ outpoint: { transactionId: "aa".repeat(32), index: 0 }, address: TEST_SRC, amountSompi: 10_000_000n }], outputs: [{ address: TEST_DEST, amountSompi: 1_000n }], estimatedMass: 1000n, estimatedFeeSompi: 2000n };
   vi.spyOn(ctx.w as any, "planUpstream").mockResolvedValue({ plan });
   return ctx;
 }
 
-const send = (w: WalletToolkit) => w.send({ to: "kaspatest:qdest", amount: 1_000n, feeRate: 1n });
+const send = (w: WalletToolkit) => w.send({ to: TEST_DEST, amount: 1_000n, feeRate: 1n });
 
 describe("P0-TX-SAFETY-1B v2 · addresses follow the declared network", () => {
   // WALLET-HD-0 (2026-10-20): 1B v2 asked this case for a kaspatest: address; the toolkit's identity is synthetic
@@ -74,12 +104,12 @@ describe("P0-TX-SAFETY-1B v2 · addresses follow the declared network", () => {
     const ctx = wallet({ networkId: "testnet-10" }, { net: "testnet-10" });
     // WALLET-HD-0: the synthetic identity no longer exists on testnet-10, so (as stubSpendPath does) the wallet's address
     // is a stand-in here; under test is that the planner receives the DECLARED network and that address as the change.
-    vi.spyOn(ctx.w, "receive").mockResolvedValue("kaspatest:qsource");
+    vi.spyOn(ctx.w, "receive").mockResolvedValue(TEST_SRC);
     vi.spyOn(ctx.w.utxos, "list").mockResolvedValue([{ transactionId: "aa".repeat(32), outputIndex: 0, amountSompi: 10_000_000n, scriptPublicKey: "00", blockDaaScore: 1n, isCoinbase: false }] as any);
     const seen: any[] = [];
     vi.spyOn(ctx.w as any, "planUpstream").mockImplementation(async (p: any) => {
       seen.push(p);
-      return { plan: { inputs: [], outputs: [{ address: "kaspatest:qdest", amountSompi: 1_000n }], estimatedMass: 1000n, estimatedFeeSompi: 2000n } };
+      return { plan: { inputs: [{ outpoint: { transactionId: "aa".repeat(32), index: 0 }, address: TEST_SRC, amountSompi: 10_000_000n }], outputs: [{ address: TEST_DEST, amountSompi: 1_000n }], estimatedMass: 1000n, estimatedFeeSompi: 2000n } };
     });
     await send(ctx.w);
     expect(seen[0].fromAddress).toMatch(/^kaspatest:/);

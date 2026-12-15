@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { assertMainnetTransactionsDisabled, loadManagedKaspaWasmSync, systemRuntimeContext } from "@hardkas/core";
+import { assertMainnetFeatureDisabled, loadManagedKaspaWasmSync, systemRuntimeContext } from "@hardkas/core";
 import { rpcEndpointOf, type KaspaRpcClient } from "@hardkas/kaspa-rpc";
 import {
   HardkasSchemas,
@@ -347,13 +347,13 @@ export interface R0Groth16ScriptParams {
    * only when listed here (a proof-only lock also needs acknowledgeImageIdOnlyLock: true), never for a proof-only lock
    * of a public test program (PUBLIC_R0_TEST_VECTORS, matched on the image id), which anyone can spend (HK-16, C-1);
    * an output-bound lock of such a program gets ZK_PUBLIC_PROGRAM_PAYOUT_TRIGGERABLE. "mainnet" (any spelling) throws
-   * MAINNET_SIGNING_DISABLED while mainnet is locked down (P37): nothing is built.
+   * MAINNET_SIGNING_DISABLED (P37, a permanent rule: ZK stays off mainnet): nothing is built.
    */
   addressNetworks?: ZkAddressNetwork[];
   /**
-   * Explicit confirmation of the proof-only authorization model: the lock binds ONLY the image id, so whoever
+   * Required explicit opt-in for `bindingPolicy: { mode: "proof-only" }`: the lock binds ONLY the image id, so whoever
    * holds a valid receipt of that program spends the UTXO, to any outputs, on any network, and can replay or
-   * front-run a spend seen in the mempool. Not needed in proof-and-output-bound mode.
+   * front-run a spend seen in the mempool. Blocked on all networks without this opt-in. Not needed in the default proof-and-output-bound mode.
    */
   acknowledgeImageIdOnlyLock?: boolean;
 }
@@ -372,7 +372,7 @@ export interface R0Groth16ScriptsResult {
     version: number;
     script: string;
   };
-  /** testnet10 is present only on explicit, acknowledged request (see R0Groth16ScriptParams); mainnet never while locked down. */
+  /** testnet10 is present only on explicit, acknowledged request (see R0Groth16ScriptParams); mainnet never (P37: ZK stays off mainnet). */
   p2shAddresses: {
     simnet: string;
     testnet10?: string;
@@ -706,7 +706,7 @@ function emptyScriptsResult(
   issues: ZkIssue[],
   bindingPolicy?: ZkOutputBindingPolicy
 ): R0Groth16ScriptsResult {
-  const mode = bindingPolicy?.mode ?? "proof-only";
+  const mode = bindingPolicy?.mode ?? "proof-and-output-bound";
   return {
     ok: false,
     schema: HardkasSchemas.ZkToccataScriptsV1,
@@ -871,19 +871,18 @@ function scriptsRequestNetworks(params: R0Groth16ScriptParams | undefined): unkn
 
 /**
  * Builds the Kaspa Toccata P2SH redeem script (locking) and signature script (unlocking) for a
- * RISC Zero Groth16 receipt, through kaspa-wasm's ZkScriptBuilder (upstream minimal flow:
- * commitToGroth16(imageId) + finalizeWithGroth16Proof(receipt, journalHash)).
+ * RISC Zero Groth16 receipt, through kaspa-wasm's ZkScriptBuilder.
  *
- * Authorization model, proof-only (the default; HK-16, by upstream design): the lock binds the image id only.
- * "Whoever holds a valid receipt of that program spends." The journal is supplied by the unlocking script;
- * outputs, outpoint and network are not bound, so replay across UTXOs/networks and front-running of a mempool
- * spend are properties of the design. Every result carries the warning ZK_LOCK_BINDS_IMAGE_ID_ONLY.
+ * Authorization model, proof-and-output-bound (default; `bindingPolicy`): after the Groth16 verifier, the redeem script
+ * checks by output introspection the output count and the payout's (and change's) script public key and amount, then
+ * requires exactly one input and an input of at most the bound outputs plus `maxFeeSompi`. A valid receipt can only send
+ * the funds to those outputs. The spent outpoint is never bound (circular: `utxoBinding` is refused). Results carry
+ * ZK_LOCK_BINDS_IMAGE_ID_AND_OUTPUTS.
  *
- * proof-and-output-bound (`bindingPolicy`): after the Groth16 verifier, the redeem script checks by output
- * introspection the output count and the payout's (and change's) script public key and amount, then requires exactly
- * one input and an input of at most the bound outputs plus `maxFeeSompi`. A valid receipt can only send the funds to
- * those outputs. The spent outpoint is never bound (circular: `utxoBinding` is refused). The bound script public key is
- * the version-prefixed encoding OpTxOutputSpk pushes. Results carry ZK_LOCK_BINDS_IMAGE_ID_AND_OUTPUTS.
+ * proof-only (`bindingPolicy: { mode: "proof-only" }` with `acknowledgeImageIdOnlyLock: true`; HK-16, upstream minimal
+ * flow): the lock binds the image id only. "Whoever holds a valid receipt of that program spends." Blocked unless both
+ * explicitly selected and acknowledged because outputs, outpoint and network are not bound, allowing replay and
+ * front-running of a mempool spend. Results carry ZK_LOCK_BINDS_IMAGE_ID_ONLY.
  *
  * Storage mass (G1): the spend of an output-bound lock is measured as it will be funded (one input of
  * requiredFundingSompi, the bound outputs, the default compute budget; fee never below the node's relay floor). If its
@@ -897,7 +896,7 @@ function scriptsRequestNetworks(params: R0Groth16ScriptParams | undefined): unkn
  * public test program (its image id is in PUBLIC_R0_TEST_VECTORS); an output-bound lock of one is built with the warning
  * ZK_PUBLIC_PROGRAM_PAYOUT_TRIGGERABLE (C-1).
  *
- * Mainnet (MAINNET TOTAL LOCKDOWN, P37): a lock's signature script IS the authorization of its spend (a ZK spend
+ * Mainnet (MAINNET POLICY, P37): a lock's signature script IS the authorization of its spend (a ZK spend
  * carries no signature), so no lock is built for mainnet. A mainnet entry in `addressNetworks`, in any spelling
  * (`mainnet`, `mainnet-<n>`, `kaspa`, `kaspa-mainnet`, any case), or a bound payout or change address of mainnet
  * (`kaspa:`) throws MAINNET_SIGNING_DISABLED before the receipt is read: no mainnet P2SH address and no signature script.
@@ -908,16 +907,16 @@ function scriptsRequestNetworks(params: R0Groth16ScriptParams | undefined): unkn
  * journal would make the unlocking script fail.
  */
 export function buildR0Groth16Scripts(params: R0Groth16ScriptParams): R0Groth16ScriptsResult {
-  // ESCALÓN 4 · P37 · MAINNET TOTAL LOCKDOWN: refused like a signature, first (see above).
-  assertMainnetTransactionsDisabled("sign", scriptsRequestNetworks(params), "buildR0Groth16Scripts");
+  // ZK / Toccata R0 is unsupported on mainnet in Option B: refused like a signature before reading inputs.
+  assertMainnetFeatureDisabled("sign", scriptsRequestNetworks(params), "buildR0Groth16Scripts");
   const issues: ZkIssue[] = [];
-  const bindingMode: ZkBindingMode = params.bindingPolicy?.mode ?? "proof-only";
+  const bindingMode: ZkBindingMode = params.bindingPolicy?.mode ?? "proof-and-output-bound";
   const warnings: ZkIssue[] = [{ ...zkLockAuthorizationWarning(bindingMode, params.bindingPolicy) }];
   const imageId = typeof params.imageId === "string" ? params.imageId.trim().toLowerCase() : "";
   const journalHash = typeof params.journalHash === "string" ? params.journalHash.trim().toLowerCase() : "";
   const receiptHex = typeof params.receiptHex === "string" ? params.receiptHex.trim() : "";
 
-  if (params.bindingPolicy?.mode === "proof-only") {
+  if (bindingMode === "proof-only") {
     warnings.push({
       code: "ZK_UNBOUND_OUTPUTS_POLICY",
       message:
@@ -949,11 +948,15 @@ export function buildR0Groth16Scripts(params: R0Groth16ScriptParams): R0Groth16S
       issues.push({ code: "ZK_ADDRESS_NETWORK_UNSUPPORTED", message: `Unsupported address network '${String(net)}' (simnet, testnet-10, mainnet).` });
     }
   }
-  // The acknowledgement covers the image-id-only lock; an output-bound lock sends the funds only to the bound outputs.
-  if (publicNetworks.length > 0 && bindingMode !== "proof-and-output-bound" && params.acknowledgeImageIdOnlyLock !== true) {
+  // Safe-by-default: proof-only leaves outputs unbound (replay / front-running risk) and is blocked on every network
+  // unless explicitly requested (bindingPolicy: { mode: "proof-only" }) AND acknowledged (acknowledgeImageIdOnlyLock: true).
+  if (bindingMode !== "proof-and-output-bound" && params.acknowledgeImageIdOnlyLock !== true) {
     issues.push({
       code: "ZK_IMAGE_ID_ONLY_LOCK_NOT_ACKNOWLEDGED",
-      message: `Addresses for ${publicNetworks.join(", ")} were requested without acknowledgeImageIdOnlyLock: the lock binds only the image id, so anyone with a valid receipt of this program can spend it. Nothing was built.`
+      message:
+        `proof-only mode${publicNetworks.length > 0 ? ` (for ${publicNetworks.join(", ")})` : ""} is blocked without explicit opt-in ` +
+        "(acknowledgeImageIdOnlyLock / --ack-image-id-only-lock): the lock binds only the image id, so anyone with a valid receipt of this program can spend or front-run it. " +
+        "Use proof-and-output-bound (default) or opt in explicitly. Nothing was built."
     });
   }
   // C-1 · a program with a published receipt (matched on the image id: a proof-only lock binds nothing else). A proof-only
@@ -1029,47 +1032,56 @@ export function buildR0Groth16Scripts(params: R0Groth16ScriptParams): R0Groth16S
   const kaspa = loadManagedKaspaWasmSync();
 
   if (bindingMode === "proof-and-output-bound") {
-    const policy = params.bindingPolicy!;
-    if (!policy.payout?.address) {
+    const policy = params.bindingPolicy;
+    if (!policy) {
       issues.push({
         code: "ZK_BINDING_POLICY_INVALID",
-        message: "bindingPolicy.payout.address is required in proof-and-output-bound mode"
-      });
-    } else if (!kaspa.Address.validate(policy.payout.address)) {
-      issues.push({
-        code: "ZK_INVALID_DESTINATION_ADDRESS",
-        message: `Invalid payout address in binding policy: '${policy.payout.address}'`
-      });
-    }
-    if (typeof policy.payout?.amountSompi !== "bigint" || policy.payout.amountSompi <= 0n) {
-      issues.push({
-        code: "ZK_BINDING_POLICY_INVALID",
-        message: "bindingPolicy.payout.amountSompi must be a positive bigint"
-      });
-    }
-    if (policy.change) {
-      if (!policy.change.address || !kaspa.Address.validate(policy.change.address)) {
-        issues.push({
-          code: "ZK_BINDING_POLICY_INVALID",
-          message: `Invalid change address in binding policy: '${policy.change?.address}'`
-        });
-      }
-      if (typeof policy.change.amountSompi !== "bigint" || policy.change.amountSompi <= 0n) {
-        issues.push({
-          code: "ZK_BINDING_POLICY_INVALID",
-          message: "bindingPolicy.change.amountSompi must be a positive bigint"
-        });
-      }
-    }
-    if (policy.utxoBinding !== undefined) {
-      issues.push({
-        code: "ZK_UTXO_BINDING_UNSATISFIABLE",
         message:
-          "bindingPolicy.utxoBinding is refused: binding the spent outpoint is circular (the funding transaction's id commits to this P2SH), so the lock could never be spent. Nothing was built."
+          "proof-and-output-bound is the default mode and requires bindingPolicy with payout { address, amountSompi }. " +
+          "To opt in to an unbound lock, pass bindingPolicy: { mode: 'proof-only' } and acknowledgeImageIdOnlyLock: true."
       });
-    }
-    if (policy.maxFeeSompi !== undefined && (typeof policy.maxFeeSompi !== "bigint" || policy.maxFeeSompi <= 0n)) {
-      issues.push({ code: "ZK_BINDING_POLICY_INVALID", message: "bindingPolicy.maxFeeSompi must be a positive bigint" });
+    } else {
+      if (!policy.payout?.address) {
+        issues.push({
+          code: "ZK_BINDING_POLICY_INVALID",
+          message: "bindingPolicy.payout.address is required in proof-and-output-bound mode"
+        });
+      } else if (!kaspa.Address.validate(policy.payout.address)) {
+        issues.push({
+          code: "ZK_INVALID_DESTINATION_ADDRESS",
+          message: `Invalid payout address in binding policy: '${policy.payout.address}'`
+        });
+      }
+      if (typeof policy.payout?.amountSompi !== "bigint" || policy.payout.amountSompi <= 0n) {
+        issues.push({
+          code: "ZK_BINDING_POLICY_INVALID",
+          message: "bindingPolicy.payout.amountSompi must be a positive bigint"
+        });
+      }
+      if (policy.change) {
+        if (!policy.change.address || !kaspa.Address.validate(policy.change.address)) {
+          issues.push({
+            code: "ZK_BINDING_POLICY_INVALID",
+            message: `Invalid change address in binding policy: '${policy.change?.address}'`
+          });
+        }
+        if (typeof policy.change.amountSompi !== "bigint" || policy.change.amountSompi <= 0n) {
+          issues.push({
+            code: "ZK_BINDING_POLICY_INVALID",
+            message: "bindingPolicy.change.amountSompi must be a positive bigint"
+          });
+        }
+      }
+      if (policy.utxoBinding !== undefined) {
+        issues.push({
+          code: "ZK_UTXO_BINDING_UNSATISFIABLE",
+          message:
+            "bindingPolicy.utxoBinding is refused: binding the spent outpoint is circular (the funding transaction's id commits to this P2SH), so the lock could never be spent. Nothing was built."
+        });
+      }
+      if (policy.maxFeeSompi !== undefined && (typeof policy.maxFeeSompi !== "bigint" || policy.maxFeeSompi <= 0n)) {
+        issues.push({ code: "ZK_BINDING_POLICY_INVALID", message: "bindingPolicy.maxFeeSompi must be a positive bigint" });
+      }
     }
   }
 
@@ -1275,7 +1287,7 @@ function emptyTxResult(
   networkId: "simnet" | "testnet-10" | "mainnet",
   warnings: ZkIssue[],
   issues: ZkIssue[],
-  bindingMode: ZkBindingMode = "proof-only"
+  bindingMode: ZkBindingMode = "proof-and-output-bound"
 ): R0Groth16TxResult {
   return {
     ok: false,
@@ -1540,9 +1552,8 @@ function sompiText(v: bigint): string {
  * `MAINNET_SIGNING_DISABLED` for mainnet, before anything is read (see buildR0Groth16Transaction).
  */
 export function buildR0Groth16Plan(params: BuildR0Groth16TxParams): TxPlanArtifact {
-  // MAINNET TOTAL LOCKDOWN (crypto review H5): the caller already holds this spend's signature script, so the plan
-  // describes a complete, authorized mainnet transaction. Refused like a signature, first.
-  assertMainnetTransactionsDisabled("sign", [params?.networkId], "buildR0Groth16Plan");
+  // ZK / Toccata R0 spends remain disabled on mainnet in Option B.
+  assertMainnetFeatureDisabled("sign", [params?.networkId], "buildR0Groth16Plan");
   const computeBudget = params.computeBudget ?? DEFAULT_ZK_COMPUTE_BUDGET;
   const netKey = (params.networkId ?? "simnet") as "simnet" | "testnet-10" | "mainnet";
   const p2shAddress = p2shAddressFor(params.scripts, netKey);
@@ -1625,21 +1636,21 @@ export function buildR0Groth16Plan(params: BuildR0Groth16TxParams): TxPlanArtifa
  * clock (HK-20); verifiedOffChain is true only with a genuine verifyR0Groth16ReceiptLocal result (HK-17).
  *
  * Mainnet (any spelling: `mainnet`, `mainnet-<n>`, `kaspa`, `kaspa-mainnet`, any case) throws MAINNET_SIGNING_DISABLED
- * before anything is read or built (MAINNET TOTAL LOCKDOWN, crypto review H5): a ZK spend carries no signature, its
+ * before anything is read or built (MAINNET POLICY, crypto review H5): a ZK spend carries no signature, its
  * signature script (journal hash, proof, redeem script) IS the authorization, so the transaction this returns is complete
  * and any tool could broadcast it. The guard decides from the declared network (a Kaspa transaction does not commit to one).
  */
 export function buildR0Groth16Transaction(params: BuildR0Groth16TxParams): R0Groth16TxResult {
-  assertMainnetTransactionsDisabled("sign", [params?.networkId], "buildR0Groth16Transaction");
+  assertMainnetFeatureDisabled("sign", [params?.networkId], "buildR0Groth16Transaction");
   const issues: ZkIssue[] = [];
-  const bindingMode = params.scripts?.bindingMode ?? "proof-only";
+  const bindingMode = params.scripts?.bindingMode ?? "proof-and-output-bound";
   const bindingPolicy = params.scripts?.bindingPolicy;
   const warnings: ZkIssue[] = [{ ...zkLockAuthorizationWarning(bindingMode, bindingPolicy) }];
   const networkId = params.networkId ?? "simnet";
   const computeBudget = params.computeBudget ?? DEFAULT_ZK_COMPUTE_BUDGET;
   const destinationAddress = String(params.destinationAddress ?? "").trim();
 
-  if (params.scripts?.bindingPolicy?.mode === "proof-only") {
+  if (bindingMode === "proof-only") {
     warnings.push({
       code: "ZK_TRANSACTION_OUTPUTS_UNBOUND",
       message:

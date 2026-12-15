@@ -48,7 +48,7 @@ export function localIndexerPlugin(options?: LocalIndexerOptions): HardkasPlugin
   return {
     name: "@hardkas/plugin-local-indexer",
     version: "1.0.0",
-    hardkasVersion: "1.0.1",
+    hardkasVersion: "1.0.2",
     capabilities: {
       requiresNetwork: false,
       requiresMutation: false

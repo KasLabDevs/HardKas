@@ -6,7 +6,7 @@
 
 # Class: HardkasTx
 
-Defined in: [packages/sdk/src/tx.ts:591](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L591)
+Defined in: [packages/sdk/src/tx.ts:904](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L904)
 
 ## Constructors
 
@@ -14,7 +14,7 @@ Defined in: [packages/sdk/src/tx.ts:591](https://github.com/KasLabDevs/HardKas/b
 
 > **new HardkasTx**(`sdk`): `HardkasTx`
 
-Defined in: [packages/sdk/src/tx.ts:592](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L592)
+Defined in: [packages/sdk/src/tx.ts:905](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L905)
 
 #### Parameters
 
@@ -32,7 +32,7 @@ Defined in: [packages/sdk/src/tx.ts:592](https://github.com/KasLabDevs/HardKas/b
 
 > **appendSignature**(`plan`, `account?`): `Promise`\<[`SignedTxArtifact`](../interfaces/SignedTxArtifact.md)\>
 
-Defined in: [packages/sdk/src/tx.ts:3378](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L3378)
+Defined in: [packages/sdk/src/tx.ts:4274](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L4274)
 
 Explicitly appends a signature to a partially signed transaction.
 
@@ -52,11 +52,44 @@ Explicitly appends a signature to a partially signed transaction.
 
 ***
 
+### checkMainnetWalletPlan()
+
+> **checkMainnetWalletPlan**(`contentHash`): `Promise`\<[`TxPlanArtifact`](../interfaces/TxPlanArtifact.md)\>
+
+Defined in: [packages/sdk/src/tx.ts:1747](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L1747)
+
+MAINNET-ONE-DOOR-1 (R-14) · the plan a wallet is handed on mainnet (`hardkas pskt export`, `hardkas pskt sign
+--external-signed`). It is read from this workspace's store by its contentHash, with a current, fully authenticated
+identity, and verified strictly. Then, before anything is exported or imported, it is checked as a mainnet send
+checks it:
+ - a payment of version 0, with no covenant binding or covenant UTXO it declares (MAINNET_V1_SEND_REFUSED,
+   COVENANT_UTXO_NOT_PAYMENT_INPUT);
+ - the fee limit in force, and freshness;
+ - its network (this instance's, declared mainnet), its header against its outputs with canonical amounts, its
+   change back to the address its inputs are spent from, and that this user planned it on this computer
+   (MAINNET_FOREIGN_PLAN_REFUSED; no option lifts it): the send's own function, assertMainnetPlanChecks;
+ - no input spends from a key HardKAS manages (MAINNET_HARDKAS_KEY_REFUSED).
+Returns a deep-frozen copy of the stored plan: what was checked is what the caller exports. Reads no key and asks no
+node; the send checks it all again, with the node (the preflight). Mainnet only (PSKT_NETWORK_MISMATCH elsewhere).
+Nothing is exported, imported or written.
+
+#### Parameters
+
+##### contentHash
+
+`string`
+
+#### Returns
+
+`Promise`\<[`TxPlanArtifact`](../interfaces/TxPlanArtifact.md)\>
+
+***
+
 ### createConsolidationPlan()
 
 > **createConsolidationPlan**(`options`): `Promise`\<[`TxPlanArtifact`](../interfaces/TxPlanArtifact.md)\>
 
-Defined in: [packages/sdk/src/tx.ts:1227](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L1227)
+Defined in: [packages/sdk/src/tx.ts:1588](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L1588)
 
 Creates a transaction plan explicitly for consolidation.
 This overrides normal selection logic and uses precisely the provided UTXOs.
@@ -103,9 +136,9 @@ TX-FEE-GUARD-1: see `plan({ maxFeeSompi })`.
 
 ### observe()
 
-> **observe**(`txId`, `options?`): `Promise`\<\{ `derived`: `DerivedTxStatus`; `observation`: \{ `assumptionLevel?`: `string`; `contentHash?`: `string`; `createdAt`: `string`; `evidence`: `object`[]; `execution?`: \{ `domain`: `"kaspa-l1"` \| `"evm-l2"`; `mode`: `"rpc"` \| `"simulator"` \| `"localnet"` \| `"l2-rpc"`; `network`: `string`; \}; `finding?`: \{ `feeSompi?`: `string`; `isOrphan`: `boolean`; `scanComplete?`: `boolean`; `scannedChainBlocks?`: `number`; `scannedFrom?`: `string`; `scannedTo?`: `string`; `type`: `"mempool_entry"`; \} \| \{ `type`: `"mempool_absent"`; \} \| \{ `acceptingBlockHash`: `string`; `acceptingBlueScore`: `string`; `acceptingDaaScore?`: `string`; `confirmationsBlue`: `string`; `confirmationsDaa?`: `string`; `removedAcceptingBlockHash?`: `string`; `type`: `"chain_accepted"`; \} \| \{ `acceptingBlockHash`: `string`; `type`: `"chain_removed"`; \} \| \{ `acceptingBlockHash`: `string`; `acceptingBlueScore`: `string`; `confirmationsBlue`: `string`; `finalityDepth`: `string`; `type`: `"finality_reached"`; \} \| \{ `reason`: `string`; `type`: `"pruned_unobservable"`; \} \| \{ `scannedChainBlocks?`: `number`; `scannedFrom?`: `string`; `scannedTo?`: `string`; `type`: `"not_found"`; \} \| \{ `receiptArtifactId`: `string`; `type`: `"synthetic_executed"`; \}; `hardkasVersion`: `string`; `hashVersion?`: `string` \| `number`; `lineage?`: \{ `artifactId`: `string`; `lineageId?`: `string`; `parentArtifactId?`: `string`; `rootArtifactId?`: `string`; `sequence?`: `number`; \}; `lineageDepth?`: `number`; `metadata?`: `any`; `mode`: `"rpc"` \| `"simulator"` \| `"localnet"`; `networkId`: `"simnet"` \| `"mainnet"` \| `"testnet-10"` \| `"testnet-11"` \| `"testnet-12"` \| `"simnet-1"` \| `"devnet"` \| `"simulated"` \| `"igra"`; `observedAt`: `string`; `observer`: \{ `capabilities`: \{ `prunedBelowBlueScore?`: `string`; `reorgAware`: `boolean`; \}; `description`: `string`; `kind`: `"rpc"` \| `"synthetic"`; `networkId`: `"simnet"` \| `"mainnet"` \| `"testnet-10"` \| `"testnet-11"` \| `"testnet-12"` \| `"simnet-1"` \| `"devnet"` \| `"simulated"` \| `"igra"`; `observerId`: `string`; `serverVersion?`: `string`; \}; `parents?`: `string`[]; `point`: \{ `pruningPointHash?`: `string`; `sinkBlueScore`: `string`; `sinkHash`: `string`; `virtualDaaScore`: `string`; \}; `rpcUrl?`: `string`; `schema`: `"hardkas.txObservation.v1"`; `schemaVersion?`: `string`; `scriptCapabilities?`: (`"p2pk"` \| `"multisig"` \| `"timelock"` \| `"covenant-experimental"` \| `"silverscript-experimental"` \| `"tockata-experimental"`)[]; `scriptMetadata?`: \{ `consensusImpact?`: `"experimental"` \| `"none"`; `experimental`: `boolean`; `language?`: `"native"` \| `"silverscript"` \| `"tockata"`; `notes?`: `string`[]; `version?`: `string`; \}; `scriptProfile?`: `"standard"` \| `"experimental"`; `subject`: \{ `submissionArtifactId?`: `string`; `txId`: `string`; \}; `version`: `"1.0.0-alpha"`; `workflowId?`: `string`; \}; `observationPath?`: `string`; \}\>
+> **observe**(`txId`, `options?`): `Promise`\<\{ `derived`: `DerivedTxStatus`; `observation`: \{ `assumptionLevel?`: `string`; `contentHash?`: `string`; `createdAt`: `string`; `evidence`: `object`[]; `execution?`: \{ `domain`: `"kaspa-l1"` \| `"evm-l2"`; `mode`: `"rpc"` \| `"simulator"` \| `"localnet"` \| `"l2-rpc"`; `network`: `string`; \}; `finding?`: \{ `feeSompi?`: `string`; `isOrphan`: `boolean`; `scanComplete?`: `boolean`; `scannedChainBlocks?`: `number`; `scannedFrom?`: `string`; `scannedTo?`: `string`; `type`: `"mempool_entry"`; \} \| \{ `type`: `"mempool_absent"`; \} \| \{ `acceptingBlockHash`: `string`; `acceptingBlueScore`: `string`; `acceptingDaaScore?`: `string`; `confirmationsBlue`: `string`; `confirmationsDaa?`: `string`; `removedAcceptingBlockHash?`: `string`; `type`: `"chain_accepted"`; \} \| \{ `acceptingBlockHash`: `string`; `type`: `"chain_removed"`; \} \| \{ `acceptingBlockHash`: `string`; `acceptingBlueScore`: `string`; `confirmationsBlue`: `string`; `finalityDepth`: `string`; `type`: `"finality_reached"`; \} \| \{ `reason`: `string`; `type`: `"pruned_unobservable"`; \} \| \{ `scannedChainBlocks?`: `number`; `scannedFrom?`: `string`; `scannedTo?`: `string`; `type`: `"not_found"`; \} \| \{ `receiptArtifactId`: `string`; `type`: `"synthetic_executed"`; \}; `hardkasVersion`: `string`; `hashVersion?`: `string` \| `number`; `lineage?`: \{ `artifactId`: `string`; `lineageId?`: `string`; `parentArtifactId?`: `string`; `rootArtifactId?`: `string`; `sequence?`: `number`; \}; `lineageDepth?`: `number`; `metadata?`: `any`; `mode`: `"rpc"` \| `"simulator"` \| `"localnet"`; `networkId`: `"simnet"` \| `"mainnet"` \| `"testnet-10"` \| `"testnet-11"` \| `"testnet-12"` \| `"simnet-1"` \| `"devnet"` \| `"simulated"` \| `"igra"`; `observedAt`: `string`; `observer`: \{ `capabilities`: \{ `prunedBelowBlueScore?`: `string`; `reorgAware`: `boolean`; \}; `description`: `string`; `isSynced?`: `boolean`; `kind`: `"rpc"` \| `"synthetic"`; `networkId`: `"simnet"` \| `"mainnet"` \| `"testnet-10"` \| `"testnet-11"` \| `"testnet-12"` \| `"simnet-1"` \| `"devnet"` \| `"simulated"` \| `"igra"`; `observerId`: `string`; `serverVersion?`: `string`; `transport?`: `"tls"` \| `"plaintext"`; \}; `parents?`: `string`[]; `point`: \{ `pruningPointHash?`: `string`; `sinkBlueScore`: `string`; `sinkHash`: `string`; `virtualDaaScore`: `string`; \}; `rpcUrl?`: `string`; `schema`: `"hardkas.txObservation.v1"`; `schemaVersion?`: `string`; `scriptCapabilities?`: (`"p2pk"` \| `"multisig"` \| `"timelock"` \| `"covenant-experimental"` \| `"silverscript-experimental"` \| `"tockata-experimental"`)[]; `scriptMetadata?`: \{ `consensusImpact?`: `"experimental"` \| `"none"`; `experimental`: `boolean`; `language?`: `"native"` \| `"silverscript"` \| `"tockata"`; `notes?`: `string`[]; `version?`: `string`; \}; `scriptProfile?`: `"standard"` \| `"experimental"`; `subject`: \{ `submissionArtifactId?`: `string`; `txId`: `string`; \}; `version`: `"1.0.0-alpha"`; `workflowId?`: `string`; \}; `observationPath?`: `string`; \}\>
 
-Defined in: [packages/sdk/src/tx.ts:604](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L604)
+Defined in: [packages/sdk/src/tx.ts:917](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L917)
 
 Wave 2(a) · Q4 / IC-2′: ONE look at the configured node about `txId`, sealed and
 (by default) persisted as `hardkas.txObservation.v1`. The observer's cursor is,
@@ -146,7 +179,7 @@ receipt. When the node cannot serve the chain from it, `OBSERVE_SINCE_UNAVAILABL
 
 #### Returns
 
-`Promise`\<\{ `derived`: `DerivedTxStatus`; `observation`: \{ `assumptionLevel?`: `string`; `contentHash?`: `string`; `createdAt`: `string`; `evidence`: `object`[]; `execution?`: \{ `domain`: `"kaspa-l1"` \| `"evm-l2"`; `mode`: `"rpc"` \| `"simulator"` \| `"localnet"` \| `"l2-rpc"`; `network`: `string`; \}; `finding?`: \{ `feeSompi?`: `string`; `isOrphan`: `boolean`; `scanComplete?`: `boolean`; `scannedChainBlocks?`: `number`; `scannedFrom?`: `string`; `scannedTo?`: `string`; `type`: `"mempool_entry"`; \} \| \{ `type`: `"mempool_absent"`; \} \| \{ `acceptingBlockHash`: `string`; `acceptingBlueScore`: `string`; `acceptingDaaScore?`: `string`; `confirmationsBlue`: `string`; `confirmationsDaa?`: `string`; `removedAcceptingBlockHash?`: `string`; `type`: `"chain_accepted"`; \} \| \{ `acceptingBlockHash`: `string`; `type`: `"chain_removed"`; \} \| \{ `acceptingBlockHash`: `string`; `acceptingBlueScore`: `string`; `confirmationsBlue`: `string`; `finalityDepth`: `string`; `type`: `"finality_reached"`; \} \| \{ `reason`: `string`; `type`: `"pruned_unobservable"`; \} \| \{ `scannedChainBlocks?`: `number`; `scannedFrom?`: `string`; `scannedTo?`: `string`; `type`: `"not_found"`; \} \| \{ `receiptArtifactId`: `string`; `type`: `"synthetic_executed"`; \}; `hardkasVersion`: `string`; `hashVersion?`: `string` \| `number`; `lineage?`: \{ `artifactId`: `string`; `lineageId?`: `string`; `parentArtifactId?`: `string`; `rootArtifactId?`: `string`; `sequence?`: `number`; \}; `lineageDepth?`: `number`; `metadata?`: `any`; `mode`: `"rpc"` \| `"simulator"` \| `"localnet"`; `networkId`: `"simnet"` \| `"mainnet"` \| `"testnet-10"` \| `"testnet-11"` \| `"testnet-12"` \| `"simnet-1"` \| `"devnet"` \| `"simulated"` \| `"igra"`; `observedAt`: `string`; `observer`: \{ `capabilities`: \{ `prunedBelowBlueScore?`: `string`; `reorgAware`: `boolean`; \}; `description`: `string`; `kind`: `"rpc"` \| `"synthetic"`; `networkId`: `"simnet"` \| `"mainnet"` \| `"testnet-10"` \| `"testnet-11"` \| `"testnet-12"` \| `"simnet-1"` \| `"devnet"` \| `"simulated"` \| `"igra"`; `observerId`: `string`; `serverVersion?`: `string`; \}; `parents?`: `string`[]; `point`: \{ `pruningPointHash?`: `string`; `sinkBlueScore`: `string`; `sinkHash`: `string`; `virtualDaaScore`: `string`; \}; `rpcUrl?`: `string`; `schema`: `"hardkas.txObservation.v1"`; `schemaVersion?`: `string`; `scriptCapabilities?`: (`"p2pk"` \| `"multisig"` \| `"timelock"` \| `"covenant-experimental"` \| `"silverscript-experimental"` \| `"tockata-experimental"`)[]; `scriptMetadata?`: \{ `consensusImpact?`: `"experimental"` \| `"none"`; `experimental`: `boolean`; `language?`: `"native"` \| `"silverscript"` \| `"tockata"`; `notes?`: `string`[]; `version?`: `string`; \}; `scriptProfile?`: `"standard"` \| `"experimental"`; `subject`: \{ `submissionArtifactId?`: `string`; `txId`: `string`; \}; `version`: `"1.0.0-alpha"`; `workflowId?`: `string`; \}; `observationPath?`: `string`; \}\>
+`Promise`\<\{ `derived`: `DerivedTxStatus`; `observation`: \{ `assumptionLevel?`: `string`; `contentHash?`: `string`; `createdAt`: `string`; `evidence`: `object`[]; `execution?`: \{ `domain`: `"kaspa-l1"` \| `"evm-l2"`; `mode`: `"rpc"` \| `"simulator"` \| `"localnet"` \| `"l2-rpc"`; `network`: `string`; \}; `finding?`: \{ `feeSompi?`: `string`; `isOrphan`: `boolean`; `scanComplete?`: `boolean`; `scannedChainBlocks?`: `number`; `scannedFrom?`: `string`; `scannedTo?`: `string`; `type`: `"mempool_entry"`; \} \| \{ `type`: `"mempool_absent"`; \} \| \{ `acceptingBlockHash`: `string`; `acceptingBlueScore`: `string`; `acceptingDaaScore?`: `string`; `confirmationsBlue`: `string`; `confirmationsDaa?`: `string`; `removedAcceptingBlockHash?`: `string`; `type`: `"chain_accepted"`; \} \| \{ `acceptingBlockHash`: `string`; `type`: `"chain_removed"`; \} \| \{ `acceptingBlockHash`: `string`; `acceptingBlueScore`: `string`; `confirmationsBlue`: `string`; `finalityDepth`: `string`; `type`: `"finality_reached"`; \} \| \{ `reason`: `string`; `type`: `"pruned_unobservable"`; \} \| \{ `scannedChainBlocks?`: `number`; `scannedFrom?`: `string`; `scannedTo?`: `string`; `type`: `"not_found"`; \} \| \{ `receiptArtifactId`: `string`; `type`: `"synthetic_executed"`; \}; `hardkasVersion`: `string`; `hashVersion?`: `string` \| `number`; `lineage?`: \{ `artifactId`: `string`; `lineageId?`: `string`; `parentArtifactId?`: `string`; `rootArtifactId?`: `string`; `sequence?`: `number`; \}; `lineageDepth?`: `number`; `metadata?`: `any`; `mode`: `"rpc"` \| `"simulator"` \| `"localnet"`; `networkId`: `"simnet"` \| `"mainnet"` \| `"testnet-10"` \| `"testnet-11"` \| `"testnet-12"` \| `"simnet-1"` \| `"devnet"` \| `"simulated"` \| `"igra"`; `observedAt`: `string`; `observer`: \{ `capabilities`: \{ `prunedBelowBlueScore?`: `string`; `reorgAware`: `boolean`; \}; `description`: `string`; `isSynced?`: `boolean`; `kind`: `"rpc"` \| `"synthetic"`; `networkId`: `"simnet"` \| `"mainnet"` \| `"testnet-10"` \| `"testnet-11"` \| `"testnet-12"` \| `"simnet-1"` \| `"devnet"` \| `"simulated"` \| `"igra"`; `observerId`: `string`; `serverVersion?`: `string`; `transport?`: `"tls"` \| `"plaintext"`; \}; `parents?`: `string`[]; `point`: \{ `pruningPointHash?`: `string`; `sinkBlueScore`: `string`; `sinkHash`: `string`; `virtualDaaScore`: `string`; \}; `rpcUrl?`: `string`; `schema`: `"hardkas.txObservation.v1"`; `schemaVersion?`: `string`; `scriptCapabilities?`: (`"p2pk"` \| `"multisig"` \| `"timelock"` \| `"covenant-experimental"` \| `"silverscript-experimental"` \| `"tockata-experimental"`)[]; `scriptMetadata?`: \{ `consensusImpact?`: `"experimental"` \| `"none"`; `experimental`: `boolean`; `language?`: `"native"` \| `"silverscript"` \| `"tockata"`; `notes?`: `string`[]; `version?`: `string`; \}; `scriptProfile?`: `"standard"` \| `"experimental"`; `subject`: \{ `submissionArtifactId?`: `string`; `txId`: `string`; \}; `version`: `"1.0.0-alpha"`; `workflowId?`: `string`; \}; `observationPath?`: `string`; \}\>
 
 ***
 
@@ -154,7 +187,7 @@ receipt. When the node cannot serve the chain from it, `OBSERVE_SINCE_UNAVAILABL
 
 > **observerId**(): `string`
 
-Defined in: [packages/sdk/src/tx.ts:690](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L690)
+Defined in: [packages/sdk/src/tx.ts:1004](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L1004)
 
 The opaque, stable identity of THIS SDK instance's RPC observer: a digest of the
 configured target and its raw locator (never exposed). Same configuration ⇒ same
@@ -170,13 +203,21 @@ observer ⇒ one history; a different node configuration is a different observer
 
 > **plan**(`options`): `Promise`\<[`TxPlanArtifact`](../interfaces/TxPlanArtifact.md)\>
 
-Defined in: [packages/sdk/src/tx.ts:798](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L798)
+Defined in: [packages/sdk/src/tx.ts:1124](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L1124)
 
 Plans a transaction: one recipient (`to` + `amount`), or several recipients in ONE transaction (`outputs`; R4-T).
 
 #### Parameters
 
 ##### options
+
+###### allowNewPaymentAfterUnknown?
+
+`boolean`
+
+MB-02 · Explicitly acknowledge creating a new payment after an earlier payment with the same `(network, from, to,
+amount)` ended in an unresolved `unknown` submit outcome. Without `true`, planning the duplicate fails closed
+(`PAYMENT_OUTCOME_UNRESOLVED`).
 
 ###### amount?
 
@@ -234,6 +275,9 @@ default limit applies (`DEFAULT_MAX_FEE_SOMPI`, 10,000,000 sompi = 0.1 KAS; TX-0
 
 `string`
 
+A reference to a `hardkas.networkProfile.v1` artifact (a contained path or its 64-hex artifactId), recorded as the
+plan's `networkProfileRef`. Not a network: a plan is always for this instance's network.
+
 ###### outputs?
 
 readonly [`TxPlanRecipient`](../interfaces/TxPlanRecipient.md)[]
@@ -271,7 +315,7 @@ The recipient (one-recipient form). Required unless `outputs` is given; never to
 
 > **send**(`signedArtifact`, `urlOrOptions?`): `Promise`\<\{ `alreadySubmitted?`: `boolean`; `artifactId?`: `string`; `derived?`: `DerivedTxStatus`; `mode?`: `string`; `nodeCheck?`: `SendNodeCheck`; `receipt`: [`TxReceiptArtifact`](../interfaces/TxReceiptArtifact.md) \| `TxSubmissionArtifact`; `receiptPath?`: `string`; `rejection?`: `NodeRejection`; `simulated?`: `boolean`; `submission?`: `TxSubmissionArtifact`; `submitted?`: `boolean`; `txId?`: `string`; \}\>
 
-Defined in: [packages/sdk/src/tx.ts:2306](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L2306)
+Defined in: [packages/sdk/src/tx.ts:2882](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L2882)
 
 Sends a signed transaction to the real RPC network.
 
@@ -297,7 +341,7 @@ Sends a signed transaction to the real RPC network.
 
 > **sign**(`plan`, `options?`): `Promise`\<[`SignedTxArtifact`](../interfaces/SignedTxArtifact.md)\>
 
-Defined in: [packages/sdk/src/tx.ts:1365](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L1365)
+Defined in: [packages/sdk/src/tx.ts:1854](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L1854)
 
 Signs a transaction plan.
 
@@ -319,7 +363,7 @@ Signs a transaction plan.
 
 > **sign**(`plan`, `account`, `options?`): `Promise`\<[`SignedTxArtifact`](../interfaces/SignedTxArtifact.md)\>
 
-Defined in: [packages/sdk/src/tx.ts:1373](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L1373)
+Defined in: [packages/sdk/src/tx.ts:1862](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L1862)
 
 ##### Parameters
 
@@ -349,7 +393,7 @@ Pass options as the second argument instead.
 
 > **simulate**(`target`, `options?`): `Promise`\<\{ `alreadyApplied?`: `true`; `receipt`: [`TxReceiptArtifact`](../interfaces/TxReceiptArtifact.md); `receiptPath?`: `string`; `tracePath?`: `string`; \}\>
 
-Defined in: [packages/sdk/src/tx.ts:2027](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L2027)
+Defined in: [packages/sdk/src/tx.ts:2603](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L2603)
 
 #### Parameters
 
@@ -377,7 +421,7 @@ Defined in: [packages/sdk/src/tx.ts:2027](https://github.com/KasLabDevs/HardKas/
 
 > **status**(`txId`, `policy?`): `Promise`\<`DerivedTxStatus`\>
 
-Defined in: [packages/sdk/src/tx.ts:3394](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L3394)
+Defined in: [packages/sdk/src/tx.ts:4290](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L4290)
 
 Wave 2(a) · Q4: the DERIVED state of `txId` from the evidence in this workspace
 (the submission or simulator receipt plus every verified observation), under
@@ -404,7 +448,7 @@ Wave 2(a) · Q4: the DERIVED state of `txId` from the evidence in this workspace
 
 > **waitForAccepted**(`options`): `Promise`\<\{ `acceptingBlockHash`: `string`; `confirmations`: `number`; `derived`: `DerivedTxStatus`; `status`: `string`; `txId`: `string`; \}\>
 
-Defined in: [packages/sdk/src/tx.ts:713](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L713)
+Defined in: [packages/sdk/src/tx.ts:1027](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L1027)
 
 Waits until the derived state is `ACCEPTED` (or deeper): observed acceptance by a
 chain block. Each poll persists ONE observation; the state is derived, never stored.
@@ -439,7 +483,7 @@ chain block. Each poll persists ONE observation; the state is derived, never sto
 
 > **waitForConfirmations**(`options`): `Promise`\<\{ `acceptingBlockHash`: `string`; `confirmations`: `number`; `confirmationUnit`: `string`; `derived`: `DerivedTxStatus`; `observedAtDaaScore`: `string`; `status`: `string`; \}\>
 
-Defined in: [packages/sdk/src/tx.ts:748](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L748)
+Defined in: [packages/sdk/src/tx.ts:1073](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/tx.ts#L1073)
 
 Waits until the observed blue-score depth of the accepting block reaches
 `minConfirmations` (Q4 point 3: `sinkBlueScore − acceptingBlueScore`, the node's

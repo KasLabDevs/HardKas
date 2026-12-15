@@ -235,13 +235,25 @@ describe("CLI ZK commands and truth in advertising", () => {
     expect(parsed.computeBudgetGramsEquivalent).toBeUndefined();
   });
 
-  it("zk toccata build-scripts builds valid scripts from official RISC Zero receipt file", () => {
+  it("zk toccata build-scripts defaults to proof-and-output-bound and blocks proof-only without --ack-image-id-only-lock", () => {
     const fixtureDir = resolve(repoRoot(), "fixtures", "toccata-v2", "zk", "r0-groth16-official");
     const receiptPath = resolve(fixtureDir, "receipt.hex");
     const imageId = "75641a540ee2ad9ee5902bcdcdb8b55c0bef4a28287309b858f97b1356c6c2e0";
     const journalHash = "5df6e0e2761359d30a8275058e299fcc0381534545f55cf43e41983f5d4c9456";
-    const res = runHardkas(
+    // Safe default: omitting --mode selects proof-and-output-bound and refuses without payout options
+    const missingPayout = runHardkas(
       `zk toccata build-scripts --image-id ${imageId} --journal-hash ${journalHash} --receipt "${receiptPath}" --json`
+    );
+    expect(missingPayout.status).toBe(1);
+    expect(JSON.parse(missingPayout.stdout).code).toBe("ZK_BINDING_POLICY_INCOMPLETE");
+    // Explicit proof-only is also blocked unless acknowledged with --ack-image-id-only-lock
+    const blockedSimnet = runHardkas(
+      `zk toccata build-scripts --mode proof-only --image-id ${imageId} --journal-hash ${journalHash} --receipt "${receiptPath}" --json`
+    );
+    expect(blockedSimnet.status).toBe(1);
+    expect(JSON.parse(blockedSimnet.stdout).issues.some((i: any) => i.code === "ZK_IMAGE_ID_ONLY_LOCK_NOT_ACKNOWLEDGED")).toBe(true);
+    const res = runHardkas(
+      `zk toccata build-scripts --mode proof-only --ack-image-id-only-lock --image-id ${imageId} --journal-hash ${journalHash} --receipt "${receiptPath}" --json`
     );
     expect(res.ok).toBe(true);
     const parsed = JSON.parse(res.stdout);
@@ -257,22 +269,22 @@ describe("CLI ZK commands and truth in advertising", () => {
     expect(parsed.receiptClaimCrossCheck).toBe("MATCH");
     // ESCALÓN 4 · P37: mainnet is MAINNET_SIGNING_DISABLED before these checks (zk-build-scripts-mainnet-p37.test.ts)
     const noAck = runHardkas(
-      `zk toccata build-scripts --image-id ${imageId} --journal-hash ${journalHash} --receipt "${receiptPath}" --address-network testnet-10 --json`
+      `zk toccata build-scripts --mode proof-only --image-id ${imageId} --journal-hash ${journalHash} --receipt "${receiptPath}" --address-network testnet-10 --json`
     );
     expect(noAck.status).toBe(1);
     expect(JSON.parse(noAck.stdout).issues.some((i: any) => i.code === "ZK_IMAGE_ID_ONLY_LOCK_NOT_ACKNOWLEDGED")).toBe(true);
     const publicVector = runHardkas(
-      `zk toccata build-scripts --image-id ${imageId} --journal-hash ${journalHash} --receipt "${receiptPath}" --address-network testnet-10 --ack-image-id-only-lock --json`
+      `zk toccata build-scripts --mode proof-only --image-id ${imageId} --journal-hash ${journalHash} --receipt "${receiptPath}" --address-network testnet-10 --ack-image-id-only-lock --json`
     );
     expect(publicVector.status).toBe(1);
     expect(JSON.parse(publicVector.stdout).issues.some((i: any) => i.code === "ZK_PUBLIC_VECTOR_PUBLIC_NETWORK_REFUSED")).toBe(true);
     expect(publicVector.stdout).not.toContain("kaspa:prr6mc7");
     const badNet = runHardkas(
-      `zk toccata build-scripts --image-id ${imageId} --journal-hash ${journalHash} --receipt "${receiptPath}" --address-network devnet --json`
+      `zk toccata build-scripts --mode proof-only --ack-image-id-only-lock --image-id ${imageId} --journal-hash ${journalHash} --receipt "${receiptPath}" --address-network devnet --json`
     );
     expect(badNet.status).toBe(2);
     const wrongImage = runHardkas(
-      `zk toccata build-scripts --image-id ${"11".repeat(32)} --journal-hash ${journalHash} --receipt "${receiptPath}" --json`
+      `zk toccata build-scripts --mode proof-only --ack-image-id-only-lock --image-id ${"11".repeat(32)} --journal-hash ${journalHash} --receipt "${receiptPath}" --json`
     );
     expect(wrongImage.status).toBe(1);
     expect(JSON.parse(wrongImage.stdout).issues.some((i: any) => i.code === "ZK_RECEIPT_CLAIM_MISMATCH")).toBe(true);

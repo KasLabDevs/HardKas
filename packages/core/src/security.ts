@@ -33,6 +33,9 @@ function redactPlainText(text: string, redact: (plain: string) => string): strin
  */
 export const EXTENDED_PRIVATE_KEY_PATTERN = /\b(?:[a-z]{1,3}prv|ktrv)[1-9A-HJ-NP-Za-km-z]{95,120}\b/g;
 
+/** A name compared without case and without "_" or "-": `access_token` = `accessToken` = `ACCESS-TOKEN`. */
+const normalizeSecretName = (name: string) => name.toLowerCase().replace(/[_-]/g, "");
+
 /**
  * Redacts sensitive information from strings and objects recursively.
  * Masks Kaspa private keys (64 hex chars), extended private keys (kprv/ktrv/xprv…), mnemonics and the credentials of URLs.
@@ -79,8 +82,11 @@ export function maskSecrets(data: any): any {
     const redactedObj: any = {};
     for (const key in data) {
       if (Object.prototype.hasOwnProperty.call(data, key)) {
-        // Redact common sensitive keys immediately (extended private keys included — WALLET-HD-0)
-        const lower = key.toLowerCase();
+        // Redact common sensitive keys immediately (extended private keys included — WALLET-HD-0).
+        // FOLLOWUP-CHECK 2026-12-02 (4d): the name is folded as everywhere else (no case, no "_" or "-"): `private_key`,
+        // `api-key` or `ACCESS_TOKEN` passed through as `privatekey`-less names. A bare "token" is not a secret name here
+        // (token ids, token amounts); the credential forms are.
+        const lower = normalizeSecretName(key);
         if (
           lower.includes("secret") ||
           lower.includes("privatekey") ||
@@ -90,6 +96,9 @@ export function maskSecrets(data: any): any {
           lower.includes("xprv") ||
           lower.includes("kprv") ||
           lower.includes("ktrv") ||
+          lower.includes("apikey") ||
+          lower.includes("accesstoken") ||
+          lower.includes("authtoken") ||
           // WALLET-HD-1: a BIP39 passphrase and any recovery/seed/mnemonic phrase field (kaspa-wasm's Mnemonic.toJSON is
           // `{ phrase, entropy }`), and the BIP39 entropy, which IS the recovery phrase in another encoding — when the
           // value is text (a flag such as `passphraseRequired: true` is not secret material)
@@ -150,13 +159,14 @@ const SECRET_FIELD_NAMES: ReadonlySet<string> = new Set([
   "authtoken"
 ]);
 
-/** Whether a field of that name holds secret material (see SECRET_FIELD_NAMES). */
+/**
+ * Whether a field of that name holds secret material (see SECRET_FIELD_NAMES). FOLLOWUP-CHECK 2026-12-02 (4d): compared
+ * folded (no case, no "_" or "-"), as redactSecretFields and the URL parameters compare: `private_key` and `seed-hex` are
+ * the same secret fields as `privateKey` and `seedHex` (the evidence diff and replay comparisons asked by raw name).
+ */
 export function isSecretFieldName(name: string): boolean {
-  return SECRET_FIELD_NAMES.has(name.toLowerCase());
+  return SECRET_FIELD_NAMES.has(normalizeSecretName(name));
 }
-
-/** A name compared without case and without "_" or "-": `access_token` = `accessToken` = `ACCESS-TOKEN`. */
-const normalizeSecretName = (name: string) => name.toLowerCase().replace(/[_-]/g, "");
 
 /**
  * EVIDENCE-TRUST-1 (D6): the query-parameter names that carry a credential in a URL, compared without case and without

@@ -6,8 +6,9 @@
  *   wallet decrypts the phrase AND recomputes every account's extended public key from phrase + passphrase: the header
  *   is authenticated by AES-GCM, and a wrong passphrase is caught because it derives another key
  *   (HD_WALLET_PASSPHRASE_MISMATCH). Only `revealMnemonic` returns the phrase.
- * - Mainnet: no wallet is created, imported or opened for mainnet while mainnet is locked down (MAINNET_SIGNING_DISABLED
- *   for a wallet with keys, MAINNET_CONNECTION_DISABLED for a watch-only one), before any secret is read or written.
+ * - Mainnet: a wallet with keys is never created, imported or opened for mainnet (MAINNET_SIGNING_DISABLED: HardKAS's
+ *   own keys, a permanent ban), before any secret is read or written; a watch-only import is refused
+ *   (MAINNET_CONNECTION_DISABLED) only while MAINNET_CONNECTIONS_ENABLED is off (it is on in this build).
  * - Reads without the password (list, describe, watch) see the header as written: `verified: false`. A command that
  *   shows an address to RECEIVE on opens the wallet first (the CLI asks for the password), so an edited file cannot
  *   hand out someone else's address.
@@ -16,7 +17,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { HardkasError, assertMainnetConnectionsDisabled, assertMainnetTransactionsDisabled } from "@hardkas/core";
+import { HardkasError, assertMainnetConnectionsDisabled, assertNoHardkasKeyOnMainnet } from "@hardkas/core";
 import {
   HD_DEFAULT_MNEMONIC_WORDS,
   HdSigningKeyring,
@@ -223,7 +224,7 @@ export class HdWalletManager {
   }
 
   private static refuseMainnetKeys(network: string, context: string): void {
-    assertMainnetTransactionsDisabled("sign", [network], `${context}: no mainnet key is made or opened while mainnet is locked down`);
+    assertNoHardkasKeyOnMainnet([network], `${context}: HardKAS own HD keys are permanently prohibited on mainnet`);
   }
 
   private async writeNew(header: HdWalletKeystoreHeader, mnemonic: string | undefined, password: string | undefined): Promise<HdWalletDescriptor> {

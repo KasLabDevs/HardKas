@@ -7,7 +7,7 @@ import { handleError, UI } from "../ui.js";
 import { loadHardkasConfig } from "@hardkas/config";
 import { execa } from "execa";
 import { HARDKAS_VERSION } from "@hardkas/artifacts";
-import { HardkasSchemas, eventLedgerPath, legacyEventLedgerPath } from "@hardkas/core";
+import { HardkasSchemas, eventLedgerPath, legacyEventLedgerPath, workspaceLockFiles } from "@hardkas/core";
 import readline from "node:readline";
 import fsSync from "node:fs";
 import { invocationWorkspaceRoot } from "../workspace-root.js";
@@ -19,10 +19,10 @@ export function registerDoctorCommand(program: Command, extensions: ExtensionReg
   program
     .command("doctor [module]")
     .description(
-      `Perform a full system diagnostic and health report: local configuration, then the workspace's node (connectivity, network identity, sync, capability for a flow); mainnet is never contacted ${UI.maturity("stable")}`
+      `Perform a full system diagnostic and health report: local configuration, then the workspace's node (connectivity, network identity, sync, capability for a flow); a public network (a testnet or mainnet) only with the payments' opt-in ${UI.maturity("stable")}`
     )
     .option("--json", "Output results as stable JSON schema", false)
-    .option("--network <name>", "Check the node of this network of hardkas.config.ts (default: the workspace's network; mainnet is refused, a public testnet needs the payments' opt-in)")
+    .option("--network <name>", "Check the node of this network of hardkas.config.ts (default: the workspace's network; a public network, a testnet or mainnet, needs the payments' opt-in)")
     .option("--url <url>", "Check the node at this endpoint, as the node of --network (default: the workspace's network)")
     .option("--flow <flows>", "Report the node's capability for these flows and fail when one is not ready: payment, silver, covenant (comma-separated)")
     .option("--timeout <ms>", "Bound the node check: connect and answer within this many milliseconds (default 8000)")
@@ -307,10 +307,10 @@ export async function runDoctorChecks(
       });
     }
 
-    // Locks
+    // Locks · FOLLOWUP-CHECK 2026-12-02 (4f): the workspace locks are in .hardkas/locks (this looked at .hardkas/*.lock
+    // only, where just the keystore and query-store rebuild locks live), each judged by its process
     try {
-      const files = await fs.readdir(hardkasDir);
-      const locks = files.filter((f) => f.endsWith(".lock"));
+      const locks = workspaceLockFiles(root);
       if (locks.length === 0) {
         addCheck({
           name: "Workspace locks",
@@ -325,8 +325,12 @@ export async function runDoctorChecks(
           category: "persistence",
           code: "LOCKS_FOUND",
           status: "warn",
-          message: `${locks.length} lock(s) found`,
-          suggestion: "Use 'hardkas lock doctor' to diagnose if they are stale."
+          message: `${locks.length} lock(s) found: ${(["held", "stale", "remote", "unreadable"] as const)
+            .map((s) => [s, locks.filter((l) => l.state === s).length] as const)
+            .filter(([, n]) => n > 0)
+            .map(([s, n]) => `${n} ${s === "held" ? "held by a running process" : s === "remote" ? "from another host" : s}`)
+            .join(", ")}`,
+          suggestion: "Use 'hardkas lock doctor' to diagnose them; 'hardkas repair --force' clears only the stale ones (their process gone on this host)."
         });
       }
     } catch {
@@ -867,8 +871,9 @@ export async function runDoctorChecks(
   // --- 6. The node: connectivity, network identity, sync, capability (RC1-R2 · D4) ---
   // It replaces HARDKAS-NETWORK-PORTABILITY-1 C6 (the public endpoint only) and the canonical localnet's RPC probe that
   // ran in every workspace: now the workspace's own node (or --url/--network), whatever its network, with a bounded
-  // timeout; mainnet and a public testnet without the payments' opt-in are never contacted; the canonical localnet only
-  // when it is the workspace's node and Docker reports it running.
+  // timeout; a public network (a testnet, mainnet) without the payments' opt-in is never contacted (mainnet not at all
+  // while MAINNET_CONNECTIONS_ENABLED is off; it is on in this build); the canonical localnet only when it is the
+  // workspace's node and Docker reports it running.
   const diagnosis = await node.diagnoseNode({
     root,
     url: opts.url,

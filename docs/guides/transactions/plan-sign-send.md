@@ -141,9 +141,16 @@ Rules that hold on every network:
 
 - `--network` and `--target` must match the artifact; they never redirect it (`EXECUTION_NETWORK_MISMATCH`,
   `EXECUTION_TARGET_MISMATCH`).
-- On a network other than `simulated` and `simnet`, `--yes` is required: without it nothing is sent
+- On a network other than `simulated`, `simnet` and mainnet, `--yes` is required: without it nothing is sent
   (`TX_SEND_CONFIRMATION_REQUIRED`, exit 3).
-- Mainnet is refused before anything connects (`MAINNET_BROADCAST_DISABLED`).
+- On mainnet (experimental) HardKAS 1.0.2 sends nothing: `tx send` is refused before a node is sent anything
+  (`MAINNET_BROADCAST_DISABLED`), and no flag or setting turns it on. The code of the mainnet send is in the release,
+  switched off. When it is on, the signed transaction comes from an external wallet, and its plan must be one
+  `hardkas tx plan` made on this computer (`MAINNET_FOREIGN_PLAN_REFUSED`); `tx send` runs the preflight, then shows
+  the review at this computer's console (the network and node, the plan, the txId, the inputs as the node lists them,
+  every output with its role and the fee) and sends only after the code the review shows is typed back there; `--yes`,
+  `--json` or a terminal that is not interactive refuse the send (`MAINNET_CONFIRMATION_REQUIRED`, exit 3), and
+  `--allow-unplanned` is never accepted (`MAINNET_UNPLANNED_SEND_REFUSED`).
 - Sending the same signed transaction again sends nothing (`--json` reports `ALREADY_SUBMITTED`).
 
 A receipt proves that the simulator applied the transaction, or that the node accepted the submit request. It does
@@ -164,6 +171,8 @@ hardkas artifact verify signed.json --network simnet --require consensus
 - `tx wait` returns at `ACCEPTED` or `CONFIRMED` (`--until`), then waits until the node's UTXO view reflects the
   transaction, so the balance you read next is current.
 - `tx status` shows the state derived from the recorded observations plus one new look (`--no-observe` takes none).
+  A `FINALIZED` state that one node reported is marked "one node's view, not corroborated by another node" (also by
+  `tx wait`), and `tx status --json` carries `trust` (`scope`, `observerCount`, `corroboratedFinality`).
 - `explain --tx <txId>` resolves the submission recorded for that txId. A bare txId is not an artifact locator:
   `hardkas explain <txId>` is refused (`NAMESPACE_REQUIRED`).
 

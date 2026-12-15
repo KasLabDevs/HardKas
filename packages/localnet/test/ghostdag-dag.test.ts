@@ -59,7 +59,7 @@ describe("GHOSTDAG DAG ordering", () => {
   });
 
   it("blocks in red set are marked isBlue=false", () => {
-    // We can't easily force red blocks with DEFAULT_K=18 in a small test
+    // We can't easily force red blocks with DEFAULT_K=124 in a small test
     // but we can verify the isBlue field exists and is true for simple chains
     const a: SimulatedBlock = {
       id: "A",

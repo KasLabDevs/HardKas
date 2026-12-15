@@ -65,6 +65,7 @@ description: "Reference for the hardkas tx commands (profile, batch, plan, sign,
 - `--lock-time-daa &lt;n&gt;`: Absolute lock time as a DAA score (below 500000000000): the transaction is valid only once the node's virtual DAA score is above it; `tx send` refuses to broadcast it earlier (LOCK_TIME_NOT_REACHED, nothing sent). Not with --lock-time-ms; not on the simulator
 - `--lock-time-ms &lt;t&gt;`: Absolute lock time as milliseconds since the epoch (at or above 500000000000): valid only once the node's past median time is above it; `tx send` refuses to broadcast it earlier. Not with --lock-time-daa; not on the simulator
 - `--confirm-distant-lock-time` (Default: `false`): Plan a lock time more than about a day past the node's position (864000 DAA, or 86400000 ms); refused without it (LOCK_TIME_DISTANT_UNCONFIRMED)
+- `--allow-new-payment-after-unknown` (Default: `false`): Plan this payment although an earlier submission of the same payment (same sender, recipient and amount) recorded in this workspace has an unknown outcome: you state that a separate second payment is intended. Without it such a plan is refused (PAYMENT_OUTCOME_UNRESOLVED), because the node may hold the first transaction: check `hardkas tx status &lt;txId&gt;` first. Node networks only
 - `--provider &lt;type&gt;` (Default: `auto`): Provider mode (auto, rpc, simulated)
 - `--url &lt;url&gt;`: Node wRPC URL (default: the network's rpcUrl in hardkas.config.ts; without one, ws://127.0.0.1:18210 for simnet and ws://127.0.0.1:18610 for devnet)
 - `--out &lt;path&gt;`: Save plan as artifact JSON
@@ -154,6 +155,7 @@ description: "Reference for the hardkas tx commands (profile, batch, plan, sign,
 - `--since &lt;chainBlockHash&gt;`: Scan the node's virtual chain from this chain block (64 hex; it must precede the tx's acceptance) — for a tx sent outside this workspace
 - `--address &lt;address&gt;`: Locate the transaction first through the history of an address it pays or spends from (a bounded window of the node's selected chain: from --since, else the last --lookback chain blocks); found, the new look scans from the chain block before its acceptance (also when its outputs were spent since)
 - `--lookback &lt;chainBlocks&gt;`: With --address and no --since: the history's window, in chain blocks back from the node's sink (default 1000, at most 100000)
+- `--insecure-transport` (Default: `false`): Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE)
 - `--json` (Default: `false`): Output as JSON
 
 ---
@@ -248,6 +250,7 @@ description: "Reference for the hardkas tx commands (profile, batch, plan, sign,
 - `--since &lt;chainBlockHash&gt;`: Scan the node's virtual chain from this chain block (64 hex; it must precede the tx's acceptance) on the first look — for a tx sent outside this workspace
 - `--address &lt;address&gt;`: An address the tx pays (repeatable), for a tx sent outside this workspace with no --since: the scan starts at the node's sink when the wait starts; an output of the tx listed there before that point makes the wait walk back along the node's selected chain (--lookback) and scan from there, else it ends (TX_WAIT_ACCEPTED_BEFORE_CURSOR); the UTXO view is checked there
 - `--lookback &lt;chainBlocks&gt;`: With --address: chain blocks the wait may walk back from the node's sink (getBlock, selected parent) to find a tx accepted before it started (default 1000, at most 10000, 0 = never); the acceptance is the node's own virtual-chain answer from there. Given explicitly, the wait starts at the sink even when this workspace stored looks at the txId
+- `--insecure-transport` (Default: `false`): Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE)
 - `--json` (Default: `false`): Output as JSON
 
 ---

@@ -110,7 +110,7 @@ const flipFirstByte = (hex: string) => ((parseInt(hex.slice(0, 2), 16) ^ 0x01).t
 /** alpha := the G1 generator (x = 1, y = 2; arkworks compressed: x little-endian, no flag): alpha's trapdoor is 1. */
 const TRAPDOOR_VK = "01" + "00".repeat(31) + VK.slice(64);
 
-const official = buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT });
+const official = buildR0Groth16Scripts({ imageId: IMAGE, journalHash: JOURNAL, receiptHex: RECEIPT, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
 const OFFICIAL_REDEEM = official.redeemScript;
 const PROOF = official.preparedProof;
 const boundPolicy = (change?: { address: string; amount: bigint }) => ({

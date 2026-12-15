@@ -151,13 +151,18 @@ describe("WALLET-HD-1 · CLI · create, list, address, reveal, import, change-pa
     const ws2 = workspace("b");
     const conflict = await cli(["wallet", "hd", "import", "--name", "r", "--mnemonic-stdin", "--password-stdin", "--json"], ws2, {}, "x\n");
     expect(failCode(conflict), brief(conflict)).toBe("HD_WALLET_STDIN_CONFLICT");
-    const missing = await cli(["wallet", "hd", "import", "--name", "r", "--password-env", "HK_HD_PW", "--json"], ws2);
+    // MA-01 (2026-12-02): the phrase derives the same keys on mainnet; without the acknowledgement nothing is read or written
+    const noAck = await cli(["wallet", "hd", "import", "--name", "r", "--mnemonic-env", "HK_HD_PHRASE", "--password-env", "HK_HD_PW", "--json"], ws2, { HK_HD_PHRASE: phrase });
+    expect(failCode(noAck), brief(noAck)).toBe("KEY_REUSE_ACK_REQUIRED");
+    expect(noAck.exit).toBe(2);
+    expect(walletFiles(ws2)).toEqual([]);
+    const missing = await cli(["wallet", "hd", "import", "--name", "r", "--password-env", "HK_HD_PW", "--acknowledge-key-reuse", "--json"], ws2);
     expect(failCode(missing), brief(missing)).toBe("HD_WALLET_MNEMONIC_REQUIRED");
-    const imp = await cli(["wallet", "hd", "import", "--name", "recovered", "--mnemonic-env", "HK_HD_PHRASE", "--password-env", "HK_HD_PW", "--json"], ws2, { HK_HD_PHRASE: phrase });
+    const imp = await cli(["wallet", "hd", "import", "--name", "recovered", "--mnemonic-env", "HK_HD_PHRASE", "--password-env", "HK_HD_PW", "--acknowledge-key-reuse", "--json"], ws2, { HK_HD_PHRASE: phrase });
     expect(imp.exit, "import exit").toBe(0);
     expect(ok(imp).firstReceiveAddress === w.firstReceiveAddress).toBe(true);
     expect(ok(imp).accounts[0].xpub === w.accounts[0].xpub).toBe(true);
-    const bad = await cli(["wallet", "hd", "import", "--name", "bad", "--mnemonic-env", "HK_HD_PHRASE", "--password-env", "HK_HD_PW", "--json"], ws2, { HK_HD_PHRASE: "zoo zoo zoo" });
+    const bad = await cli(["wallet", "hd", "import", "--name", "bad", "--mnemonic-env", "HK_HD_PHRASE", "--password-env", "HK_HD_PW", "--acknowledge-key-reuse", "--json"], ws2, { HK_HD_PHRASE: "zoo zoo zoo" });
     expect(failCode(bad), brief(bad)).toBe("HD_WALLET_MNEMONIC_INVALID");
     expect(PHRASE_SHAPE.test(bad.stdout + bad.stderr)).toBe(false);
   });
@@ -184,16 +189,17 @@ describe("WALLET-HD-1 · CLI · create, list, address, reveal, import, change-pa
   });
 });
 
-describe("WALLET-HD-1 · CLI · mainnet refused first, nothing written, nothing contacted", () => {
-  it.each(["mainnet", "kaspa", "mainnet-1", "prod"])("create / import / import-watch-only --network %s", async (network) => {
+describe("WALLET-HD-1 · CLI · Phase 1 watch-only allowed on mainnet, while HardKAS own HD keys/sends stay permanently refused", () => {
+  it.each(["mainnet", "kaspa", "mainnet-1", "prod"])("create / import --network %s permanently MAINNET_SIGNING_DISABLED; import-watch-only allowed with valid xpub", async (network) => {
     const ws = workspace("m");
     const c = await cli(["wallet", "hd", "create", "--name", "m", "--network", network, "--password-env", "HK_UNSET", "--json"], ws);
     expect(failCode(c), brief(c)).toBe("MAINNET_SIGNING_DISABLED");
     const i = await cli(["wallet", "hd", "import", "--name", "m", "--network", network, "--mnemonic-env", "HK_UNSET", "--password-env", "HK_UNSET", "--json"], ws);
     expect(failCode(i), brief(i)).toBe("MAINNET_SIGNING_DISABLED");
-    const wo = await cli(["wallet", "hd", "import-watch-only", "--name", "m", "--network", network, "--xpub", "kpubx", "--json"], ws);
-    expect(failCode(wo), brief(wo)).toBe("MAINNET_CONNECTION_DISABLED");
-    expect(walletFiles(ws)).toEqual([]);
+    const sim = await cli(["wallet", "hd", "create", "--name", "src", "--password-env", "HK_HD_PW", "--json"], ws);
+    expect(sim.exit, brief(sim)).toBe(0);
+    const wo = await cli(["wallet", "hd", "import-watch-only", "--name", "wo-main", "--network", network, "--xpub", ok(sim).accounts[0].xpub, "--json"], ws);
+    expect(wo.exit, brief(wo)).toBe(0);
     for (const r of [c, i, wo]) {
       expect(attemptsIn(r.log, decoy.port).toPort).toBe(0);
       expect(attemptsIn(r.log).refused).toEqual([]);
@@ -201,14 +207,14 @@ describe("WALLET-HD-1 · CLI · mainnet refused first, nothing written, nothing 
     expect(decoy.connections).toBe(0);
   });
 
-  it.each(["mainnet", "prod"])("balance / send of a simnet wallet with --network %s: refused before the password is read", async (network) => {
+  it.each(["mainnet", "prod"])("balance / send of a simnet wallet with --network %s: balance checks wallet mismatch; send is permanently MAINNET_SIGNING_DISABLED", async (network) => {
     const ws = workspace("ms");
     const c = await cli(["wallet", "hd", "create", "--name", "sim", "--password-env", "HK_HD_PW", "--json"], ws);
     expect(c.exit, brief(c)).toBe(0);
     const b = await cli(["wallet", "hd", "balance", "sim", "--network", network, "--password-env", "HK_UNSET", "--json"], ws);
-    expect(failCode(b), brief(b)).toBe("MAINNET_CONNECTION_DISABLED");
+    expect(failCode(b), brief(b)).toBe("HD_WALLET_NETWORK_MISMATCH");
     const s = await cli(["wallet", "hd", "send", "sim", "--network", network, "--to", ok(c).firstReceiveAddress, "--amount", "1", "--password-env", "HK_UNSET", "--json"], ws);
-    expect(failCode(s), brief(s)).toBe("MAINNET_BROADCAST_DISABLED");
+    expect(failCode(s), brief(s)).toBe("MAINNET_SIGNING_DISABLED");
     for (const r of [b, s]) {
       expect(attemptsIn(r.log, decoy.port).toPort).toBe(0);
       expect(attemptsIn(r.log).refused).toEqual([]);

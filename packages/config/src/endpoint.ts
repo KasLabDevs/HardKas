@@ -1,4 +1,4 @@
-import { HardkasError, nodeRpcUrl, assertValidNodeEndpoint, assertMainnetConnectionsDisabled } from "@hardkas/core";
+import { HardkasError, nodeRpcUrl, assertValidNodeEndpoint, assertSecureEndpointTransport, assertMainnetConnectionsDisabled } from "@hardkas/core";
 import { DEFAULT_HARDKAS_CONFIG } from "./defaults";
 import type { HardkasConfig } from "./types";
 
@@ -63,22 +63,38 @@ export function networkEndpointRequiredError(networkId: string): HardkasError {
 
 /**
  * The node endpoint for a network, by the rules above; throws NETWORK_ENDPOINT_REQUIRED instead of guessing.
- * MAINNET TOTAL LOCKDOWN: first of all, a network of the mainnet type — the name asked for or the network its config
- * entry declares (an alias such as "prod" declaring `network: "mainnet"`, `kaspa`, `mainnet-1`, `kaspa-mainnet`) — gets
- * NO endpoint: MAINNET_CONNECTION_DISABLED, before an explicit `--url`, a declared `rpcUrl` or a default is even read.
- * Every client path that asks this authority for a node (CLI and SDK) is refused here, before any connection.
+ * MAINNET POLICY: while MAINNET_CONNECTIONS_ENABLED is off, first of all, a network of the mainnet type — the name asked
+ * for or the network its config entry declares (an alias such as "prod" declaring `network: "mainnet"`, `kaspa`,
+ * `mainnet-1`, `kaspa-mainnet`) — gets NO endpoint: MAINNET_CONNECTION_DISABLED, before an explicit `--url`, a declared
+ * `rpcUrl` or a default is even read, so every client path that asks this authority for a node (CLI and SDK) is refused
+ * here, before any connection. The switch is on in this build: a mainnet network follows the rules above like any
+ * public network (`--url`, else a declared `rpcUrl`, `wss://` for a remote node unless insecure transport is allowed;
+ * never a default).
  */
-export function resolveNodeEndpoint(options: { config: HardkasConfig; networkId: string; explicitUrl?: string | undefined }): ResolvedNodeEndpoint {
-  assertMainnetConnectionsDisabled([options.networkId, entryNetwork(options.config, options.networkId)], `the node endpoint of '${options.networkId}'`);
-  // ENDPOINT-VALIDATION-1: an endpoint given or declared must be well formed, or nothing connects (NETWORK_ENDPOINT_INVALID)
+export function resolveNodeEndpoint(options: {
+  config: HardkasConfig;
+  networkId: string;
+  explicitUrl?: string | undefined;
+  allowInsecureTransport?: boolean | undefined;
+}): ResolvedNodeEndpoint {
+  const network = entryNetwork(options.config, options.networkId);
+  assertMainnetConnectionsDisabled([options.networkId, network], `the node endpoint of '${options.networkId}'`);
+  const allowInsecure =
+    options.allowInsecureTransport === true ||
+    Boolean((options.config.networks?.[options.networkId] as { allowInsecureTransport?: unknown } | undefined)?.allowInsecureTransport);
+  // ENDPOINT-VALIDATION-1 + MB-06: well-formed endpoint, and TLS (`wss://`) required on remote public networks
   if (typeof options.explicitUrl === "string" && options.explicitUrl !== "") {
-    return { url: assertValidNodeEndpoint(options.explicitUrl, "--url"), source: "explicit" };
+    const valid = assertValidNodeEndpoint(options.explicitUrl, "--url");
+    assertSecureEndpointTransport(valid, { networkId: network, allowInsecureTransport: allowInsecure, context: "--url" });
+    return { url: valid, source: "explicit" };
   }
   const declared = declaredNodeEndpoint(options.config, options.networkId);
   if (declared !== undefined) {
-    return { url: assertValidNodeEndpoint(declared, `networks['${options.networkId}'].rpcUrl`), source: "declared" };
+    const context = `networks['${options.networkId}'].rpcUrl`;
+    const valid = assertValidNodeEndpoint(declared, context);
+    assertSecureEndpointTransport(valid, { networkId: network, allowInsecureTransport: allowInsecure, context });
+    return { url: valid, source: "declared" };
   }
-  const network = entryNetwork(options.config, options.networkId);
   const local = isPublicKaspaNetwork(network) ? undefined : localDefault(network);
   if (local !== undefined) return { url: local, source: "local-default" };
   throw networkEndpointRequiredError(options.networkId);

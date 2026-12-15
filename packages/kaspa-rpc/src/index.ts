@@ -1,5 +1,5 @@
 import type { NetworkId } from "@hardkas/core";
-import { RpcError, RpcNotFoundError, acceptedTxIdOf, classifySubmitFailure } from "./errors.js";
+import { RpcError, RpcNotFoundError, acceptedTxIdOf, classifySubmitFailure, isNotFoundRpcError } from "./errors.js";
 import { submitTxIdOf } from "./expected-txid.js";
 import { OfficialRpcSession, type OfficialRpcFactory } from "./upstream/session.js";
 
@@ -99,6 +99,8 @@ export interface JsonWrpcKaspaClientOptions {
    * is synced — for the operations that need the current chain state (plan, send, wait). Diagnostics leave it off.
    */
   requireSynced?: boolean | undefined;
+  /** MB-06: allow plaintext ws:// / http:// on remote public network hosts (default: wss:// required). */
+  allowInsecureTransport?: boolean | undefined;
 }
 
 export interface BlockDagInfo {
@@ -178,7 +180,9 @@ export interface KaspaRpcClient {
  * errors and result shapes on top of it.
  */
 export class JsonWrpcKaspaClient implements KaspaRpcClient {
-  private readonly session: OfficialRpcSession;
+  // MAINNET-ONE-DOOR-1: a runtime-private field — nothing outside this class reaches the session (and through it the
+  // official client) by property access. Not a security boundary against code in the same process.
+  readonly #session: OfficialRpcSession;
   private readonly rpcUrl: string;
 
   public readonly capabilities = {
@@ -187,12 +191,13 @@ export class JsonWrpcKaspaClient implements KaspaRpcClient {
 
   constructor(options: JsonWrpcKaspaClientOptions) {
     this.rpcUrl = options.rpcUrl;
-    this.session = new OfficialRpcSession(
+    this.#session = new OfficialRpcSession(
       options.rpcUrl,
       options.timeoutMs ?? 30000,
       options.rpcFactory,
       options.expectedNetworkId,
-      options.requireSynced === true
+      options.requireSynced === true,
+      options.allowInsecureTransport === true
     );
   }
 
@@ -202,11 +207,11 @@ export class JsonWrpcKaspaClient implements KaspaRpcClient {
   }
 
   async call<TResponse = unknown>(method: string, params: any = {}): Promise<TResponse> {
-    return this.session.request<TResponse>(method, params);
+    return this.#session.request<TResponse>(method, params);
   }
 
   async getInfo(): Promise<KaspaNodeInfo> {
-    const response = await this.session.request("getInfo");
+    const response = await this.#session.request("getInfo");
     const info = mapKaspaNodeInfo(response);
 
     // QF-004: Enrich networkId authoritatively from getServerInfo if missing natively
@@ -256,14 +261,14 @@ export class JsonWrpcKaspaClient implements KaspaRpcClient {
   }
 
   async getBalanceByAddress(address: string): Promise<KaspaAddressBalance> {
-    const response = await this.session.request("getBalancesByAddresses", { addresses: [address] });
+    const response = await this.#session.request("getBalancesByAddresses", { addresses: [address] });
     return mapKaspaAddressBalance(response, address);
   }
 
   async getUtxosByAddress(address: string): Promise<KaspaRpcUtxo[]> {
     let response: any;
     try {
-      response = await this.session.request("getUtxosByAddresses", { addresses: [address] });
+      response = await this.#session.request("getUtxosByAddresses", { addresses: [address] });
     } catch (e) {
       if (e instanceof RpcNotFoundError) return [];
       throw e;
@@ -277,20 +282,23 @@ export class JsonWrpcKaspaClient implements KaspaRpcClient {
   }
 
   async getUtxosByAddresses(addresses: string[]): Promise<any> {
-    return this.session.request("getUtxosByAddresses", { addresses });
+    return this.#session.request("getUtxosByAddresses", { addresses });
   }
 
   async getBlocks(options: { includeBlocks?: boolean; includeTransactions?: boolean } = {}): Promise<any> {
-    return this.session.request("getBlocks", { includeBlocks: false, includeTransactions: false, ...options });
+    return this.#session.request("getBlocks", { includeBlocks: false, includeTransactions: false, ...options });
   }
 
   async submitTransaction(transaction: KaspaRpcTransaction, options?: SubmitTransactionOptions): Promise<KaspaSubmitTransactionResult> {
+    // MAINNET-ONE-DOOR-1: used as a mainnet network, refused first, whatever the call carries (nothing sent)
+    this.#session.refuseBroadcastIfMainnet("submitTransaction");
     // The storage mass commitment is checked before anything is sent (see upstream/wire.ts).
     // EXPECTED-TXID-1: options.expectedTxId, checked against the transaction before anything is sent
     const expected = submitTxIdOf(transaction, options);
     let response: unknown;
     try {
-      response = await this.session.request("submitTransaction", {
+      // MAINNET-ONE-DOOR-1: never to mainnet (the session refuses it, nothing sent)
+      response = await this.#session.request("submitTransaction", {
         transaction,
         allowOrphan: options?.allowOrphan ?? false
       });
@@ -310,7 +318,7 @@ export class JsonWrpcKaspaClient implements KaspaRpcClient {
 
   async getMempoolEntry(txId: string): Promise<MempoolEntry | null> {
     try {
-      const response = await this.session.request("getMempoolEntry", {
+      const response = await this.#session.request("getMempoolEntry", {
         transactionId: txId,
         includeOrphanPool: true,
         filterTransactionPool: false
@@ -322,7 +330,9 @@ export class JsonWrpcKaspaClient implements KaspaRpcClient {
         acceptedAt: (resObj.acceptedAt || resObj.accepted_at) as string | undefined
       };
     } catch (e) {
-      return null;
+      // MB-11: return null ONLY when the node definitively reports not found; transport/timeout errors propagate
+      if (isNotFoundRpcError(e)) return null;
+      throw e;
     }
   }
 
@@ -338,7 +348,7 @@ export class JsonWrpcKaspaClient implements KaspaRpcClient {
    */
   async checkMempoolPresence(txId: string): Promise<{ status: 'present' } | { status: 'absent' }> {
     try {
-      await this.session.request("getMempoolEntry", {
+      await this.#session.request("getMempoolEntry", {
         transactionId: txId,
         includeOrphanPool: true,
         filterTransactionPool: false
@@ -357,7 +367,7 @@ export class JsonWrpcKaspaClient implements KaspaRpcClient {
 
   async getTransaction(txId: string): Promise<unknown | null> {
     try {
-      return await this.session.request("getTransaction", { transactionId: txId });
+      return await this.#session.request("getTransaction", { transactionId: txId });
     } catch (e) {
       // The node serves no transaction lookup without a transaction index.
       if (e instanceof RpcNotFoundError) return null;
@@ -366,7 +376,7 @@ export class JsonWrpcKaspaClient implements KaspaRpcClient {
   }
 
   async getBlockDagInfo(): Promise<BlockDagInfo> {
-    const dagData: any = await this.session.request("getBlockDagInfo");
+    const dagData: any = await this.#session.request("getBlockDagInfo");
     return {
       networkId: (dagData?.networkName || dagData?.network || "unknown") as NetworkId,
       virtualDaaScore: dagData?.virtualDaaScore !== undefined ? BigInt(dagData.virtualDaaScore) : 0n,
@@ -378,7 +388,7 @@ export class JsonWrpcKaspaClient implements KaspaRpcClient {
 
   async getServerInfo(): Promise<ServerInfo> {
     try {
-      const response: any = await this.session.request("getServerInfo");
+      const response: any = await this.#session.request("getServerInfo");
       const result: any = {
         networkId: (response?.networkId || "unknown") as NetworkId
       };
@@ -394,7 +404,7 @@ export class JsonWrpcKaspaClient implements KaspaRpcClient {
       // Fallback to the node's own getInfo answer. INT9-A: ONE read, never getInfo() — its networkId enrichment asks
       // getServerInfo again, and an endpoint whose getServerInfo cannot be decoded looped here forever (every identity
       // probe hung while hammering it). getInfo carries no network: the answer says "unknown", never a guess.
-      const info: any = mapKaspaNodeInfo(await this.session.request("getInfo"));
+      const info: any = mapKaspaNodeInfo(await this.#session.request("getInfo"));
       const result: any = {
         networkId: (info.networkId as NetworkId) || "unknown"
       };
@@ -405,31 +415,31 @@ export class JsonWrpcKaspaClient implements KaspaRpcClient {
   }
 
   async getMempoolEntries(options?: any): Promise<any> {
-    return this.session.request("getMempoolEntries", { includeOrphanPool: false, filterTransactionPool: false, ...(options || {}) });
+    return this.#session.request("getMempoolEntries", { includeOrphanPool: false, filterTransactionPool: false, ...(options || {}) });
   }
   async getMempoolEntriesByAddresses(options: any): Promise<any> {
-    return this.session.request("getMempoolEntriesByAddresses", options);
+    return this.#session.request("getMempoolEntriesByAddresses", options);
   }
 
   async getFeeEstimate(): Promise<any> {
-    return this.session.request("getFeeEstimate", {});
+    return this.#session.request("getFeeEstimate", {});
   }
 
   async getFeeEstimateExperimental(): Promise<any> {
-    return this.session.request("getFeeEstimateExperimental", { verbose: false });
+    return this.#session.request("getFeeEstimateExperimental", { verbose: false });
   }
 
   async getCurrentNetwork(): Promise<any> {
-    return this.session.request("getCurrentNetwork", {});
+    return this.#session.request("getCurrentNetwork", {});
   }
 
   async getSyncStatus(): Promise<any> {
-    return this.session.request("getSyncStatus", {});
+    return this.#session.request("getSyncStatus", {});
   }
 
   async getVirtualSelectedParentBlueScore(): Promise<any> {
     // The node serves the selected parent's blue score as the sink blue score.
-    return this.session.request("getVirtualSelectedParentBlueScore", {});
+    return this.#session.request("getVirtualSelectedParentBlueScore", {});
   }
 
   async getVirtualChainFromBlockV2(options: { startHash: string; dataVerbosityLevel?: RpcDataVerbosityLevel; minConfirmationCount?: string }): Promise<any> {
@@ -439,19 +449,19 @@ export class JsonWrpcKaspaClient implements KaspaRpcClient {
     if (options.minConfirmationCount !== undefined && options.minConfirmationCount !== "0") {
       throw new RpcError("minConfirmationCount is not supported by the current transport binding", "RPC_CAPABILITY_UNSUPPORTED");
     }
-    return this.session.request("getVirtualChainFromBlockV2", { startHash: options.startHash });
+    return this.#session.request("getVirtualChainFromBlockV2", { startHash: options.startHash });
   }
 
   async getSinkBlueScore(): Promise<any> {
-    return this.session.request("getSinkBlueScore", {});
+    return this.#session.request("getSinkBlueScore", {});
   }
 
   async getHeaders(): Promise<any> {
-    return this.session.request("getHeaders", {});
+    return this.#session.request("getHeaders", {});
   }
 
   async close(): Promise<void> {
-    await this.session.close();
+    await this.#session.close();
   }
 }
 
@@ -685,6 +695,7 @@ export class MockKaspaRpcClient implements KaspaRpcClient {
 
 export * from "./json-rpc-client.js";
 export { KaspaWrpcClient } from "./wrpc-client.js";
+export { rawWrpcJsonCall, RawWrpcCallError, RAW_RPC_METHOD_NAME, type RawWrpcCallResult } from "./raw-call.js";
 export { officialTxIdOf, officialTransactionWithUtxos, submitTxIdOf } from "./expected-txid.js";
 export * from "./health.js";
 
@@ -693,8 +704,15 @@ export { assertBroadcastNodeIdentity, decideBroadcastIdentity, canonicalNetworkI
 // RC1 · D3: the node's sync before a broadcast (SDK tx.send, wallet toolkit) and the networks of its explicit escape
 export { assertBroadcastNodeSynced, unsyncedBroadcastAllowedOn, type BroadcastNodeSync } from "./broadcast-identity.js";
 export { canonicalRpcEndpoint, sameRpcEndpoint, rpcEndpointOf } from "./endpoint.js";
-// The transport: the official kaspa-wasm RpcClient, and the factory seam tests use to stand in for it.
+// The transport: the official kaspa-wasm RpcClient (officialRpcFactory builds a read-only one: MAINNET-ONE-DOOR-1), and
+// the factory seam tests use to stand in for it.
 export { officialRpcFactory, toWrpcUrl, type OfficialRpcClientLike, type OfficialRpcFactory } from "./upstream/session.js";
+// MAINNET-ONE-DOOR-1: the pure pieces the SDK's mainnet send is built from (it opens its own official client; this
+// transport never sends to mainnet): the transaction read once into plain data, the process's `ws` WebSocket for the
+// official SDK, a failure typed as the session types it, and the refusal every HardKAS RPC client gives a mainnet submit.
+export { mainnetDirectSubmitRefused, typedOfficialFailure } from "./upstream/session.js";
+export { toPlainOfficialTransaction } from "./upstream/wire.js";
+export { useWsWebSocketForSdk } from "./upstream/node-websocket-compat.js";
 // RPC-RESPONSE-TOO-LARGE-1: the largest node answer HardKAS reads in one RPC message (100 MiB)
 export { SDK_WEBSOCKET_MAX_PAYLOAD_BYTES } from "./upstream/node-websocket-compat.js";
 export * from "./provider.js";

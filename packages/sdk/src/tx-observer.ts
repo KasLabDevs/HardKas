@@ -1,5 +1,5 @@
-import type { KaspaRpcClient } from "@hardkas/kaspa-rpc";
-import { finalityDepthFor, HardkasError } from "@hardkas/core";
+import { rpcEndpointOf, type KaspaRpcClient } from "@hardkas/kaspa-rpc";
+import { finalityDepthFor, HardkasError, inspectNodeEndpoint, isPrunedCursorError } from "@hardkas/core";
 import {
   createTxObservationArtifact,
   evidenceDigest,
@@ -16,7 +16,15 @@ import type { RuntimeContext } from "@hardkas/core";
 
 /** The five reads an observation needs, so tests can script a node without a socket. */
 export interface TxObserverRpc {
-  getBlockDagInfo(): Promise<{ networkId: string; virtualDaaScore: bigint; sink: string; pruningPointHash?: string; serverVersion?: string }>;
+  getBlockDagInfo(): Promise<{
+    networkId: string;
+    virtualDaaScore: bigint;
+    sink: string;
+    pruningPointHash?: string;
+    serverVersion?: string;
+    isSynced?: boolean;
+    transport?: "tls" | "plaintext";
+  }>;
   getSinkBlueScore(): Promise<bigint>;
   /** `null` when the node answers "not found"; transport errors propagate. */
   getMempoolEntry(txId: string): Promise<{ isOrphan: boolean; feeSompi?: string } | null>;
@@ -79,18 +87,32 @@ export function rpcObserverFor(client: KaspaRpcClient): TxObserverRpcRecorder {
       const raw: any = record("getBlockDagInfo", {}, await client.call<any>("getBlockDagInfo", {}));
       const info: any = raw?.getBlockDagInfoResponse ?? raw;
       let serverVersion: string | undefined;
+      let isSynced: boolean | undefined;
       try {
         const server: any = record("getServerInfo", {}, await client.getServerInfo());
         serverVersion = typeof server?.serverVersion === "string" ? server.serverVersion : undefined;
+        isSynced = typeof server?.isSynced === "boolean" ? server.isSynced : undefined;
       } catch {
         serverVersion = undefined;
+        isSynced = undefined;
+      }
+      let transport: "tls" | "plaintext" | undefined;
+      const endpoint = rpcEndpointOf(client);
+      if (endpoint) {
+        try {
+          transport = inspectNodeEndpoint(endpoint).encrypted ? "tls" : "plaintext";
+        } catch {
+          transport = undefined;
+        }
       }
       return {
         networkId: String(info?.networkName ?? info?.network ?? info?.networkId ?? "unknown"),
         virtualDaaScore: BigInt(info?.virtualDaaScore ?? 0),
         sink: String(info?.sink ?? info?.sinkHash ?? ""),
         ...(typeof info?.pruningPointHash === "string" ? { pruningPointHash: info.pruningPointHash } : {}),
-        ...(serverVersion ? { serverVersion } : {})
+        ...(serverVersion ? { serverVersion } : {}),
+        ...(isSynced !== undefined ? { isSynced } : {}),
+        ...(transport ? { transport } : {})
       };
     },
     async getSinkBlueScore() {
@@ -107,7 +129,8 @@ export function rpcObserverFor(client: KaspaRpcClient): TxObserverRpcRecorder {
         const entry: any = raw?.mempoolEntry ?? raw?.entry ?? raw;
         if (!entry) return null;
         return {
-          isOrphan: entry.isOrphan === true,
+          // MB-09: rusty-kaspa 2.1.0 sends `is_orphan` in snake_case JSON
+          isOrphan: entry.isOrphan === true || entry.is_orphan === true,
           ...(entry.fee !== undefined ? { feeSompi: String(entry.fee) } : {})
         };
       } catch (e) {
@@ -206,6 +229,8 @@ export async function observeTxOnce(
     kind: "rpc",
     networkId: options.networkId,
     ...(dag.serverVersion ? { serverVersion: dag.serverVersion } : {}),
+    ...(typeof dag.isSynced === "boolean" ? { isSynced: dag.isSynced } : {}),
+    ...(dag.transport ? { transport: dag.transport } : {}),
     capabilities: { reorgAware: true },
     description: RPC_OBSERVER_DESCRIPTION
   };
@@ -311,16 +336,18 @@ export async function observeTxOnce(
         chain = await rpc.getVirtualChainFromBlock(cursor!);
       } catch (e) {
         const message = String((e as any)?.message ?? e);
-        // kaspad 2.1.0 answers an unknown/pruned start with "cannot find header …", "some data is missing …" or
-        // "… does not have source on its chain"
-        if (options.sinceExplicit && batch === 0 && (isNotFound(e) || /prun|not in selected|unknown block|not found|cannot find|data is missing|source on its chain/i.test(message))) {
+        // MB-07: rusty-kaspa 2.1.0 answers unknown/pruned initial cursors with "cannot find header …",
+        // "… does not have retention root on its chain", "some data is missing …", or "… does not have source on its chain"
+        // Only treat this as pruned/unobservable when the initial cursor (batch === 0) fails; a mid-scan failure after
+        // advancing the cursor is a transient/RPC scan error so nothing is sealed and the next look resumes cleanly (MCP-6B).
+        if (options.sinceExplicit && batch === 0 && isPrunedCursorError(e)) {
           throw new HardkasError(
             "OBSERVE_SINCE_UNAVAILABLE",
             `The node cannot serve the virtual chain from ${cursor} (unknown or pruned): ${message}. Nothing was recorded; ` +
               `give a chain block the node still holds that precedes the transaction's acceptance.`
           );
         }
-        if (isNotFound(e) || /prun|not in selected|unknown block|not found/i.test(message)) {
+        if (batch === 0 && isPrunedCursorError(e)) {
           // With a mempool entry the look still says what it saw; its window ends at the last block actually read.
           if (mempool) break;
           return seal({ type: "pruned_unobservable", reason: `the observer cannot serve the virtual chain from ${cursor}: ${String((e as any)?.message ?? e)}` });

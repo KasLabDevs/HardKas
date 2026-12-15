@@ -122,13 +122,13 @@ npx hardkas artifact verify signed.json --network simnet --require consensus
 
 | Level | Values | Decided by |
 | :-- | :-- | :-- |
-| Integrity | `INTEGRITY_VERIFIED` or a failure (`ARTIFACT_HASH_MISMATCH`, …) | the file alone, offline, on every network (mainnet included, offline only) |
+| Integrity | `INTEGRITY_VERIFIED` or a failure (`ARTIFACT_HASH_MISMATCH`, …) | the file alone, offline, on every network (mainnet included) |
 | Network | `NETWORK_OBSERVED`, `NOT_OBSERVED`, `NOT_CHECKED` | one node of the artifact's own network: its virtual chain (the accepting chain block), its UTXO set (an unspent output of the transaction) or its mempool |
 | Consensus | `CONSENSUS_CONFIRMED`, `NOT_CONFIRMED`, `NOT_CHECKED` | inclusion at the policy's blue-score depth (100 by default), on a node that says it is synced |
 
 Each `NOT_…` value carries a reason, for example `[OFFLINE]` (no node was
 asked), `[BELOW_POLICY_DEPTH]`, `[NOT_FOUND]`, `[MEMPOOL_IS_NOT_CONFIRMATION]`,
-`[NODE_NOT_SYNCED]`, `[SIMULATED_ARTIFACT]` or `[MAINNET_NETWORK_CHECK_BLOCKED]`.
+`[NODE_NOT_SYNCED]`, `[SIMULATED_ARTIFACT]` or `[NETWORK_ENDPOINT_REQUIRED]`.
 The network level also records the node's identity as it reported it (network,
 `rusty-kaspad` version, sync state, endpoint).
 
@@ -185,7 +185,9 @@ the levels are under `result.levels`:
 - **Simulator records never count as network evidence.** Their network level is
   `NOT_CHECKED [SIMULATED_ARTIFACT]`; replay (`hardkas replay verify`) exists for
   simulated records only.
-- **Mainnet is verified offline only.** `artifact verify` never contacts a mainnet node, whatever `--url` says.
+- **Mainnet needs a node you name.** For a mainnet artifact (experimental, read-only in 1.0.2) the
+  network and consensus levels read a mainnet node from `--url` or the workspace config; 1.0.1 and earlier verify
+  mainnet artifacts offline only.
 
 ## Next
 

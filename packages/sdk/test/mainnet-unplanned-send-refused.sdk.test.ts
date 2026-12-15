@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer } from "ws";
+import { MAINNET_TRANSACTIONS_ENABLED } from "@hardkas/core";
 import { Hardkas } from "../src/index.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
@@ -79,10 +80,11 @@ afterAll(async () => {
 });
 
 describe("an unplanned send is never allowed on mainnet", () => {
-  it("with the lockdown in place, its refusal comes first: MAINNET_BROADCAST_DISABLED, nothing contacted", async () => {
+  // Mainnet signing and sending are off in this release: these tests run in the internal validation profile (node scripts/mainnet-sends-validation.mjs).
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("with Option B Phase 2 active, permanent mainnet unplanned send guard refuses MAINNET_UNPLANNED_SEND_REFUSED, nothing contacted", async () => {
     lockdown.lifted = false;
     const r = await sendOutcome(mainnetSigned, { allowUnplannedSignedTransaction: true });
-    expect(r.code, r.message).toBe("MAINNET_BROADCAST_DISABLED");
+    expect(r.code, r.message).toBe("MAINNET_UNPLANNED_SEND_REFUSED");
     expect(r.contacted).toBe(0);
   });
 

@@ -12,6 +12,7 @@ import {
   CPUMINER_REFERENCE_IMAGE,
   NODE_IMAGE_DIGEST_REQUIRED,
   isPinnedImageReference,
+  managedNodeExpectation,
   assertNodeIdentityVerified,
   type NodeIdentityExpectation,
   type NodeIdentityRecord
@@ -111,9 +112,18 @@ export class DockerKaspadRunner {
    * the canonical node (a custom image has no known version to verify).
    */
   expectedIdentity(): NodeIdentityExpectation | undefined {
-    if (this.options.image !== CANONICAL_LOCALNET.image) return undefined;
+    // A custom image named by HARDKAS_KASPAD_IMAGE (a rusty-kaspa build of someone's branch) is proven by its own
+    // digest and recorded as custom (managedNodeExpectation); any other image given in code has nothing to verify.
+    const managed = managedNodeExpectation(process.env);
+    const base =
+      this.options.image === CANONICAL_LOCALNET.image
+        ? CANONICAL_NODE_EXPECTATION
+        : managed.custom === true && this.options.image === managed.image
+          ? managed
+          : undefined;
+    if (!base) return undefined;
     return {
-      ...CANONICAL_NODE_EXPECTATION,
+      ...base,
       containerName: this.options.containerName,
       rpcPort: this.options.ports.jsonRpc
     };
@@ -169,6 +179,9 @@ export class DockerKaspadRunner {
   }
 
   async start(): Promise<KaspadNodeStatus> {
+    // MB-01: permanent mainnet node management ban (any spelling) before inspecting containers, ports, or images.
+    const { assertMainnetNodeManagementDisabled } = await import("@hardkas/core");
+    assertMainnetNodeManagementDisabled([this.options.network], "DockerKaspadRunner (NODE_MANAGEMENT_MAINNET_FORBIDDEN)");
     this.assertEnvImagePinned("Nothing was started or adopted.");
     const status = await this.status();
     if (status.running) {
@@ -216,13 +229,6 @@ export class DockerKaspadRunner {
       networkFlag = "--testnet";
     } else if (network === "devnet") {
       networkFlag = "--devnet";
-    } else if (network === "mainnet") {
-      // MAINNET TOTAL LOCKDOWN: a mainnet node would sync from mainnet peers — HardKAS runs none and connects to none
-      throw new Error(
-        "[NODE_MANAGEMENT_MAINNET_FORBIDDEN] HardKAS does not run a mainnet node and makes no mainnet connection " +
-          "(MAINNET_CONNECTION_DISABLED: mainnet is locked down, reads included; no flag or configuration enables it). " +
-          "Use simnet, devnet or a testnet."
-      );
     } else {
       throw new Error(`Unsupported network for Docker runner: ${network}`);
     }

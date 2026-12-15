@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
+import { MAINNET_TRANSACTIONS_ENABLED } from "@hardkas/core";
 import { createDevServer } from "../src/server.js";
 import { createWalletProbeRoutes } from "../src/routes/wallet-probe.js";
 
@@ -87,18 +88,17 @@ describe("R3-C · the probe page and the SDK's browser entry: loopback only", ()
   });
 });
 
-describe("R3-C · the probe's API: mainnet refused before anything is planned", () => {
+describe("R3-C · the probe's API in Phase 2: external mainnet allowed on loopback, bad requests refused cleanly", () => {
   for (const [network, config] of [
     ["mainnet", {}],
     ["prod", { networks: { prod: { kind: "kaspa-rpc", network: "mainnet", rpcUrl: "ws://127.0.0.1:1" } } }]
   ] as const) {
-    it(`network '${network}': network, payment and complete are refused; tx.plan and the node are never reached`, async () => {
+    // Mainnet signing and sending are off in this release: these tests run in the internal validation profile (node scripts/mainnet-sends-validation.mjs).
+    it.runIf(MAINNET_TRANSACTIONS_ENABLED)(`network '${network}': reports isMainnet: true without touching RPC`, async () => {
       const f = fakeSdk(network, config as any);
       const a = app({ sdkDistDir: distDir(), openSdk: async () => f.sdk });
       const n = await a.request("/api/wallet-probe/network", {}, LOOP);
-      expect((await n.json()).error.code).toBe("MAINNET_SIGNING_DISABLED");
-      const p = await a.request("/api/wallet-probe/payment", { method: "POST", body: JSON.stringify({ address: "kaspa:q", to: "kaspa:q", amountSompi: "1" }) }, LOOP);
-      expect([p.status, (await p.json()).error.code]).toEqual([400, "MAINNET_SIGNING_DISABLED"]);
+      expect((await n.json()).data).toMatchObject({ isMainnet: true, networkId: "mainnet" });
       expect(f.calls.filter((c) => c !== "close")).toEqual([]);
     });
   }
@@ -121,7 +121,7 @@ describe("R3-C · the probe's API: mainnet refused before anything is planned", 
 });
 
 describe("R3-C · the probe's message check (trap 7)", () => {
-  it("the page has the message step; a real kaspa-wasm signature verifies; another address is refused; mainnet and a malformed body too", async () => {
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("the page has the message step; a real kaspa-wasm signature verifies; another address is refused; mainnet and a malformed body too", async () => {
     const { loadManagedKaspaWasmSync } = await import("@hardkas/core");
     const k: any = loadManagedKaspaWasmSync();
     const key = new k.PrivateKey("b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef");
@@ -136,7 +136,11 @@ describe("R3-C · the probe's message check (trap 7)", () => {
     expect((await post({ address: other, message: "probe", returned: hex })).error.code).toBe("WALLET_MESSAGE_SIGNATURE_INVALID");
     expect((await post({ address, message: 7 })).error.code).toBe("BAD_REQUEST");
     const main = app({ sdkDistDir: distDir(), openSdk: async () => fakeSdk("mainnet").sdk });
-    expect((await post({ address, message: "probe", returned: hex }, main)).error.code).toBe("MAINNET_SIGNING_DISABLED");
+    const mainRes = await post({ address, message: "probe", returned: hex }, main);
+    expect(mainRes.ok).toBe(true);
+    expect(mainRes.data?.verdict).toBe("VERIFIED");
+    const mainBad = await post({ address: String(key.toPublicKey().toAddress("mainnet").toString()), message: "probe", returned: "00".repeat(64) }, main);
+    expect(mainBad.error.code).toBe("WALLET_MESSAGE_SIGNATURE_UNREADABLE");
   });
 });
 

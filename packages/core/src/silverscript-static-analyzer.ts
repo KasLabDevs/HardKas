@@ -236,6 +236,122 @@ function introspectionKinds(nodes: readonly AstNode[]): Set<string> {
   return out;
 }
 
+/**
+ * FINDINGS-CHECK 2026-12-02 · COV-AUTH-001: whether every spend of `fn` must pass an authorization. A signature check (and
+ * OpCovInputCount, and any read of a `.scriptPubKey` field) used to count wherever it appeared in reachable code — its
+ * result unused, an `if` condition, one side of an `||` — so an entrypoint anyone can spend got no finding. Now it counts
+ * only where the spend fails without it:
+ *  - required as a value, `require(<e>)`, where <e> is: a checkSig / checkMsgSig / checkDataSig / checkMultiSig call; a
+ *    co-spent covenant, `OpCovInputCount(<id>) > 0` (or `>= n`, `== n`, n ≥ 1); a co-spent input of a fixed script,
+ *    `tx.inputs[k].scriptPubKey == <script>` with k not the active input (the KCC-20 owner modes); a variable whose every
+ *    value (its definition and each assignment) is one of these; a helper whose every `return` is one; either side of
+ *    `&&`; both sides of `||`. The covenant id and the script must not come from the function's own parameters (a spender
+ *    would choose them);
+ *  - `require(false)`: no spend passes it;
+ *  - a helper whose body requires one, called where it always runs (a statement, a variable's value, an `if` condition);
+ *  - an `if` whose then and else branches both require one; a `for` with literal bounds that runs at least once.
+ * A negation, a comparison of a signature's result or an `if` without `else` does not count: what the analysis cannot
+ * follow is reported (a HIGH to review), never passed silently.
+ */
+function enforcesAuthorization(fn: AstNode, allFunctions: readonly AstNode[]): boolean {
+  // every value a local variable can hold: its definitions and its assignments (a later `ok = true;` counts too)
+  const defs = new Map<string, unknown[]>();
+  for (const n of collectReachableBodyNodes(fn, allFunctions)) {
+    if ((n.kind === "variable_definition" || n.kind === "assign") && typeof n.data?.name === "string") {
+      defs.set(n.data.name, [...(defs.get(n.data.name) ?? []), n.data.expr]);
+    }
+  }
+  const paramsOf = (f: AstNode): string[] => (Array.isArray(f.params) ? f.params.map((p: AstNode) => String(p?.name)) : []);
+  const helperOf = (name: string): AstNode | undefined => allFunctions.find((f) => f.name === name && !f.entrypoint && !isCovenantFunction(f));
+  const intOf = (e: AstNode | undefined): number | undefined => (e?.kind === "int" && typeof e.data === "number" ? e.data : undefined);
+
+  /** `e` names none of `params`, local variables followed to their values (a value a spender cannot choose). */
+  const fixed = (e: unknown, params: ReadonlySet<string>, seen: ReadonlySet<string> = new Set()): boolean => {
+    for (const n of walkAstNodes(e)) {
+      if (n.kind !== "identifier" || typeof n.data !== "string") continue;
+      if (params.has(n.data)) return false;
+      const bound = defs.get(n.data);
+      if (bound && !seen.has(n.data) && !bound.every((x) => fixed(x, params, new Set([...seen, n.data])))) return false;
+    }
+    return true;
+  };
+  /** `OpCovInputCount(<fixed id>)` required to be at least one, either side of the comparison. */
+  const coSpentCovenant = (n: AstNode, params: ReadonlySet<string>): boolean => {
+    const op = n.data?.op;
+    const { left, right } = n.data ?? {};
+    const count = (x: AstNode | undefined) => callName(x ?? {}) === "OpCovInputCount" && fixed(x!.data.args, params);
+    const atLeastOne = (cmp: string, k: number | undefined) =>
+      k !== undefined && ((cmp === "gt" && k >= 0) || ((cmp === "ge" || cmp === "eq") && k >= 1));
+    const mirror: Record<string, string> = { lt: "gt", le: "ge", eq: "eq" };
+    return (count(left) && atLeastOne(op, intOf(right))) || (count(right) && op in mirror && atLeastOne(mirror[op]!, intOf(left)));
+  };
+  /** `tx.inputs[k].scriptPubKey == <fixed script>` with k not the active input: that input's own script must be satisfied. */
+  const coSpentInput = (n: AstNode, params: ReadonlySet<string>): boolean => {
+    if (n.data?.op !== "eq") return false;
+    const other = (x: AstNode | undefined) =>
+      x?.kind === "indexed_introspection" && x.data?.kind === "input_script_pub_key" && !(x.data.index?.kind === "introspection" && x.data.index.data === "active_input_index");
+    return (other(n.data.left) && fixed(n.data.right, params)) || (other(n.data.right) && fixed(n.data.left, params));
+  };
+
+  // `asValue`: the expression must be true for the spend (it is required); otherwise it is only evaluated
+  const expr = (e: unknown, asValue: boolean, stack: readonly string[], params: ReadonlySet<string>): boolean => {
+    if (e === null || typeof e !== "object") return false;
+    const n = e as AstNode;
+    const name = callName(n);
+    if (name !== undefined) {
+      if (SIG_BUILTINS.has(name) || MULTISIG_BUILTINS.has(name)) return asValue;
+      const helper = stack.includes(name) ? undefined : helperOf(name);
+      if (!helper) return false;
+      const inner = [...stack, name];
+      const innerParams = new Set([...params, ...paramsOf(helper)]);
+      if (statements(helper.body, inner, innerParams)) return true;
+      if (!asValue) return false;
+      const returns = [...walkAstNodes(helper.body)].filter((x) => x.kind === "return");
+      return returns.length > 0 && returns.every((r) => Array.isArray(r.data?.exprs) && r.data.exprs.length === 1 && expr(r.data.exprs[0], true, inner, innerParams));
+    }
+    if (n.kind === "identifier" && typeof n.data === "string") {
+      const bound = defs.get(n.data);
+      const guard = `var:${n.data}`;
+      return asValue && bound !== undefined && !stack.includes(guard) && bound.every((x) => expr(x, true, [...stack, guard], params));
+    }
+    if (n.kind === "binary" && (n.data?.op === "and" || n.data?.op === "or")) {
+      // the left side always runs; a required && needs both sides true, a required || one of them
+      if (!asValue) return expr(n.data.left, false, stack, params);
+      return n.data.op === "and"
+        ? expr(n.data.left, true, stack, params) || expr(n.data.right, true, stack, params)
+        : expr(n.data.left, true, stack, params) && expr(n.data.right, true, stack, params);
+    }
+    if (n.kind === "binary") return asValue && (coSpentCovenant(n, params) || coSpentInput(n, params));
+    return false;
+  };
+  const statements = (body: unknown, stack: readonly string[], params: ReadonlySet<string>): boolean =>
+    Array.isArray(body) && body.some((s) => statement(s, stack, params));
+  const statement = (s: unknown, stack: readonly string[], params: ReadonlySet<string>): boolean => {
+    if (s === null || typeof s !== "object") return false;
+    const n = s as AstNode;
+    switch (n.kind) {
+      case "require":
+        // `require(false)`: no spend passes this point
+        return (n.data?.expr?.kind === "bool" && n.data.expr.data === false) || expr(n.data?.expr, true, stack, params);
+      case "if":
+        return (
+          expr(n.data?.condition, false, stack, params) ||
+          (Array.isArray(n.data?.else_branch) && statements(n.data.then_branch, stack, params) && statements(n.data.else_branch, stack, params))
+        );
+      case "for": {
+        const start = intOf(n.data?.start);
+        const end = intOf(n.data?.end);
+        return start !== undefined && end !== undefined && end > start && statements(n.data?.body, stack, params);
+      }
+      case "variable_definition":
+        return expr(n.data?.expr, false, stack, params);
+      default:
+        return callName(n) !== undefined ? expr(n, false, stack, params) : false;
+    }
+  };
+  return statements(fn.body, [String(fn.name)], new Set(paramsOf(fn)));
+}
+
 /** `require(tx.inputs.length == 1)` (either side). */
 function requiresSingleInput(nodes: readonly AstNode[]): boolean {
   const isLen = (e: AstNode | undefined) => e?.kind === "introspection" && e.data === "tx_inputs_length";
@@ -322,18 +438,8 @@ export async function analyzeSilverScriptSecurity(params: {
     // -----------------------------------------------------------------------
     // Rule 1: COV-AUTH-001 — Missing Authorization Check
     // -----------------------------------------------------------------------
-    const hasAuthCheck = reachable.some((n) => {
-      if ((n.kind === "call" || n.kind === "function_call") && typeof n.data?.name === "string") {
-        const name = n.data.name;
-        if (name === "checkSig" || name === "checkMultiSig" || name === "checkDataSig" || name === "OpCovInputCount") {
-          return true;
-        }
-      }
-      if (n.kind === "field_access" && n.data?.field === "scriptPubKey") {
-        return true;
-      }
-      return false;
-    });
+    // FINDINGS-CHECK 2026-12-02: a check counts only where the spend fails without it (enforcesAuthorization)
+    const hasAuthCheck = enforcesAuthorization(fn, allFunctions);
 
     // what the function reads of the transaction (G5): outputs pinned = an output's script AND its value are checked
     const readKinds = introspectionKinds(reachable);
@@ -366,8 +472,8 @@ export async function analyzeSilverScriptSecurity(params: {
         ...(params.file ? { file: params.file } : {}),
         location: resolveAstSpanLocation(params.source, fn.name_span ?? fnSpan, fnSpan),
         description: guarded
-          ? `Function '${fnName}' is guarded only by ${guards.join(" and ")} and verifies no signature (checkSig/checkMultiSig) or input script/covenant witness${pinsOutputs ? "; its outputs are checked (script and value)" : "; nothing pins where its value goes"}.`
-          : `Function '${fnName}' can be invoked without verifying a Schnorr signature (checkSig/checkMultiSig) or input script/covenant witness.`,
+          ? `Function '${fnName}' is guarded only by ${guards.join(" and ")} and requires no signature (checkSig/checkMultiSig) and no co-spent input of a fixed script or covenant${pinsOutputs ? "; its outputs are checked (script and value)" : "; nothing pins where its value goes"}.`
+          : `Function '${fnName}' can be spent without a required signature (checkSig/checkMultiSig) or a required co-spent input of a fixed script or covenant: a check whose result is not required (unused, an if condition, one side of an ||) does not authorize.`,
         threatModel: guarded
           ? "A hash guard is not an authorization: the spend that reveals the secret waits in the mempool, where anyone can copy the secret into a spend of their own, to their own outputs, and race it. A time lock, once matured, admits everyone. Without pinned outputs the first transaction mined takes the coin."
           : "Any network participant observing the UTXO on the Kaspa DAG can construct a spending transaction calling this entrypoint unless intentional permissionless invariants restrict the transition.",

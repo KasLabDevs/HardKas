@@ -29,7 +29,7 @@ beforeAll(() => {
   k = loadManagedKaspaWasmSync();
   payee = new k.PrivateKey("44".repeat(32)).toAddress("simnet").toString();
   tn10Payee = new k.PrivateKey("44".repeat(32)).toAddress("testnet-10").toString();
-  proofOnly = buildR0Groth16Scripts({ imageId, journalHash, receiptHex });
+  proofOnly = buildR0Groth16Scripts({ imageId, journalHash, receiptHex, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
   bound = buildR0Groth16Scripts({ imageId, journalHash, receiptHex, bindingPolicy: { mode: "proof-and-output-bound", payout: { address: payee, amountSompi: 100_000_000n } } });
   expect(proofOnly.ok && bound.ok).toBe(true);
 });

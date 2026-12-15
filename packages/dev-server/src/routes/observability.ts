@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import fs from "node:fs";
 import path from "node:path";
 import { getQueryBackend } from "../db.js";
-import { eventLedgerPath } from "@hardkas/core";
+import { eventLedgerPath, workspaceLockFiles } from "@hardkas/core";
 
 export const observabilityRoutes = new Hono();
 
@@ -623,13 +623,16 @@ observabilityRoutes.get("/dashboard-health", async (c) => {
   let anomalyCount = { low: 0, medium: 0, high: 0, critical: 0 };
   let rotatedSegments = 0;
 
-  // 1. Lock state
+  // 1. Lock state · FOLLOWUP-CHECK 2026-12-02 (4f): the workspace locks are in .hardkas/locks (this looked at
+  // .hardkas/*.lock only). A lock held by a running process is a command at work (HELD, not a problem); one whose process
+  // is gone, or that cannot be judged, is (AMBIGUOUS = RED).
   try {
-    const files = fs.readdirSync(hd);
-    const locks = files.filter((f) => f.endsWith(".lock"));
-    if (locks.length > 0) {
+    const locks = workspaceLockFiles(path.dirname(hd));
+    if (locks.some((l) => l.state === "stale" || l.state === "unreadable" || l.state === "remote")) {
       lockStatus = "AMBIGUOUS";
       state = "RED"; // Ambiguous locks = RED
+    } else if (locks.length > 0) {
+      lockStatus = "HELD";
     }
   } catch {}
 
@@ -702,7 +705,7 @@ observabilityRoutes.get("/dashboard-health", async (c) => {
   } catch {}
 
   const warnings: string[] = [];
-  if (lockStatus !== "OK")
+  if (lockStatus === "AMBIGUOUS")
     warnings.push("Stale or ambiguous lock files detected in workspace.");
   if (projectionDrift)
     warnings.push("Projection store.db drift detected or is not synced.");

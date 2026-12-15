@@ -12,7 +12,7 @@ export const ChaosExitCodes = {
 
 export function registerChaosCommands(program: Command) {
   const chaosCmd = program
-    .command("chaos")
+    .command("chaos", { hidden: true })
     .description(
       `Run the internal Chaos Engine to stress-test the runtime ${UI.maturity("experimental")}`
     )

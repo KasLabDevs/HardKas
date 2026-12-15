@@ -32,7 +32,7 @@ describe("AGENT-QUICK-RECIPES-1 · the root help opens with the quick recipes", 
   it("QR-3 every option a recipe uses is one its command accepts", () => {
     const optionsOf = (cmd: string[]) => flat(run([...cmd, "--help"]).out);
     const imp = optionsOf(["accounts", "real", "import"]);
-    for (const o of ["--name", "--address", "--network", "--private-key-env", "--password-env"]) expect(imp).toContain(o);
+    for (const o of ["--name", "--address", "--network", "--private-key-env", "--password-env", "--acknowledge-key-reuse"]) expect(imp).toContain(o);
     expect(imp).not.toContain("--url"); // the recipe says --url only for tx send and accounts consolidate
     const send = optionsOf(["tx", "send"]);
     for (const o of ["--from", "--to", "--amount", "--network", "--password-env", "--yes", "--wait", "--json", "--url"]) expect(send).toContain(o);

@@ -13,7 +13,7 @@ export interface WaitOptions {
 
 /**
  * A failure that waiting cannot change, so a poll ends with it at once (its own code) instead of retrying it until the
- * timeout hides it: a mainnet refusal (MAINNET TOTAL LOCKDOWN) and RPC-RESPONSE-TOO-LARGE-1 — the node's answer is
+ * timeout hides it: a mainnet refusal (MAINNET POLICY) and RPC-RESPONSE-TOO-LARGE-1 — the node's answer is
  * larger than HardKAS reads in one message (an address holding more than about 277,000 UTXOs); asking again gets the
  * same answer.
  */
@@ -60,7 +60,7 @@ export async function pollCondition<T>(
         return result.value as T;
       }
     } catch (e: any) {
-      // MAINNET TOTAL LOCKDOWN: a mainnet refusal is a decision, not a transient failure — never polled again (each
+      // MAINNET POLICY: a mainnet refusal is a decision, not a transient failure — never polled again (each
       // poll would otherwise be refused once more until the timeout hid the typed code). RPC-RESPONSE-TOO-LARGE-1: so
       // is an answer too large to read (isWaitDecisiveError).
       if (isWaitDecisiveError(e)) throw e;

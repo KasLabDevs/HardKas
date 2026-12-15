@@ -8,10 +8,14 @@
 
 > **createLineageTransition**(`parent`, `_childType`): `object`
 
-Defined in: [packages/artifacts/src/lineage.ts:232](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/lineage.ts#L232)
+Defined in: packages/artifacts/src/lineage.ts:240
 
 Creates a valid lineage transition object for a new child artifact based on its parent.
 This should be attached to the child artifact before calculating its final hash.
+
+FOLLOWUP-CHECK 2026-12-02 (4e): the parent is named by its content hash, its identity, or not at all. A parent without
+one used to be named by a label (`artifactId`, `planId`, `signedId`) or by "0"×64: the child was written with a parent
+reference no store can resolve. Now that refuses (LINEAGE_PARENT_IDENTITY_MISSING) before the child exists.
 
 ## Parameters
 

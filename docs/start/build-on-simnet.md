@@ -11,9 +11,9 @@ transaction it accepts and confirms, verify it, then deploy a SilverScript
 contract and run a covenant. About half an hour, most of it reading.
 
 > [!WARNING]
-> - **Mainnet is NO-GO in this release, and locked down.** HardKAS makes no
->   connection to a mainnet node (reads included, even to an endpoint you
->   declare) and refuses to sign or broadcast on mainnet. This path never uses it.
+> - **Mainnet support is experimental and read-only:** HardKAS 1.0.2 reads
+>   mainnet and signs and sends nothing there (1.0.1 and earlier refuse
+>   mainnet). This path never uses it.
 > - **Testnet-10** only if you hold testnet funds; this path never needs it, and
 >   transactions there were not tested with this release.
 > - **vProgs is not active** on Kaspa L1; HardKAS only inspects vProgs artifacts.

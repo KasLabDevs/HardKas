@@ -1,4 +1,4 @@
-import { HardkasError, isMainnetNetworkId, mainnetConnectionDisabledError, redactUrlCredentials } from '@hardkas/core';
+import { HardkasError, assertMainnetConnectionsDisabled, assertSecureEndpointTransport, isMainnetNetworkId, redactUrlCredentials } from '@hardkas/core';
 import { officialRpcFactory } from '@hardkas/kaspa-rpc';
 import { covenantIdOf, createUtxoContext, type UtxoContextHandle } from '@hardkas/tx-builder';
 import { logger } from '@hardkas/observability';
@@ -89,6 +89,8 @@ export interface UtxoWatchEngineOptions extends UtxoWatchEngineTimeouts {
     onError?: (error: unknown) => void;
     /** The connection went away (`disconnected`) or came back (`reconnected`: the re-snapshot follows, then a `resync`). */
     onConnection?: (state: "disconnected" | "reconnected") => void;
+    /** MB-06: opt in to plaintext ws:// on a non-loopback public network endpoint. */
+    allowInsecureTransport?: boolean;
 }
 
 const keyOf = (o: { transactionId: string; index: number }) => `${o.transactionId}:${o.index}`;
@@ -158,16 +160,17 @@ export class UtxoWatchEngine {
         try {
             await this.connectWithin(this.connectMs);
             const { networkId } = await this.within<any>(this.rpc.getServerInfo(), this.requestMs, "getServerInfo (the node's identity)");
-            // MAINNET TOTAL LOCKDOWN: this engine holds its own kaspa-wasm client (the processor needs it), so it applies
-            // the transport's rule itself: a node that says mainnet is released after that one identity answer
-            if (isMainnetNetworkId(networkId)) {
-                throw mainnetConnectionDisabledError(`WalletToolkit.watch: the node at ${redactUrlCredentials(this.rpcUrl)} says it serves ${networkId}`, { observed: networkId }, "identity-only");
-            }
+            assertMainnetConnectionsDisabled([networkId], `WalletToolkit.watch: the node at ${redactUrlCredentials(this.rpcUrl)} says it serves ${networkId}`);
+            assertSecureEndpointTransport(this.rpcUrl, {
+                networkId: String(networkId ?? ""),
+                allowInsecureTransport: this.options.allowInsecureTransport,
+                context: "WalletToolkit.watch"
+            });
             this.networkId = String(networkId);
             const address = await this.getAddress();
             // A4 (audit 2026-11-13): every reconnection of this client is identified again before the context re-reads the address
-            // from it (the transport's rule, session.ts): a node behind the URL that now names mainnet or another network
-            // stops the watch, and nothing it answers is reported
+            // from it (the transport's rule, session.ts): a node behind the URL that now names another network (or, while
+            // MAINNET_CONNECTIONS_ENABLED is off, mainnet) stops the watch, and nothing it answers is reported
             const handle = await this.within(
                 createUtxoContext({ wasmRpc: this.rpc, networkId, addresses: [address], beforeResnapshot: () => this.reverifyIdentity() }),
                 this.snapshotMs,
@@ -192,24 +195,35 @@ export class UtxoWatchEngine {
 
     /**
      * A4: the identity of a resumed connection, before the re-snapshot reads anything from it. The node must name the
-     * network the first connection's node named, and never mainnet; otherwise the watch stops (its listeners get nothing
-     * more) and the re-snapshot is refused.
+     * network the first connection's node named, and never mainnet while MAINNET_CONNECTIONS_ENABLED is off (on in this
+     * build); otherwise the watch stops (its listeners get nothing more) and the re-snapshot is refused.
      */
     private async reverifyIdentity(): Promise<void> {
         // a failure here (the connection went away again) refuses this re-snapshot too; the next reconnect asks again.
         // G7 h: bounded, so a node that keeps the socket and stops answering fails this pass (WALLET_WATCH_NODE_TIMEOUT,
         // to onError) instead of holding the re-snapshot, and with it every later reconnect, for ever
         const observed: unknown = (await this.within<any>(this.rpc.getServerInfo(), this.requestMs, "getServerInfo after a reconnection"))?.networkId;
-        if (isMainnetNetworkId(observed) || String(observed) !== this.networkId) {
+        try {
+            assertMainnetConnectionsDisabled([observed], `WalletToolkit.watch: after a reconnection the node at ${redactUrlCredentials(this.rpcUrl)} says it serves ${String(observed)}`);
+            assertSecureEndpointTransport(this.rpcUrl, {
+                networkId: String(observed ?? ""),
+                allowInsecureTransport: this.options.allowInsecureTransport,
+                context: "WalletToolkit.watch"
+            });
+        } catch (err) {
+            logger.error("Wallet watch stopped: the node changed its network or transport security check failed", { expected: this.networkId, observed: String(observed), error: err });
+            this.report(err);
+            void this.stop().catch(() => {});
+            throw err;
+        }
+        if (String(observed) !== this.networkId) {
             const where = redactUrlCredentials(this.rpcUrl);
-            const err = isMainnetNetworkId(observed)
-                ? mainnetConnectionDisabledError(`WalletToolkit.watch: after a reconnection the node at ${where} says it serves ${String(observed)}`, { observed }, "identity-only")
-                : Object.assign(
-                      new Error(
-                          `WALLET_WATCH_NODE_NETWORK_CHANGED: after a reconnection the node at ${where} says it serves ${String(observed)}, not ${this.networkId}; the watch was stopped and nothing it answered was reported.`
-                      ),
-                      { code: "WALLET_WATCH_NODE_NETWORK_CHANGED", expected: this.networkId, observed }
-                  );
+            const err = Object.assign(
+                new Error(
+                    `WALLET_WATCH_NODE_NETWORK_CHANGED: after a reconnection the node at ${where} says it serves ${String(observed)}, not ${this.networkId}; the watch was stopped and nothing it answered was reported.`
+                ),
+                { code: "WALLET_WATCH_NODE_NETWORK_CHANGED", expected: this.networkId, observed }
+            );
             logger.error("Wallet watch stopped: the node changed its network", { expected: this.networkId, observed: String(observed) });
             this.report(err);
             void this.stop().catch(() => {});
@@ -484,8 +498,9 @@ const nodeNetworkType = (networkId: string) => {
 /**
  * WATCH-CLI-1 · watches ANY address (WalletToolkit.watch() watches its own wallet's) with the same engine: kaspa-wasm's
  * UtxoProcessor + UtxoContext, a re-snapshot (`resync`) after every reconnect, every reconnection identified again.
- * Refused before any connection: a mainnet address (MAINNET_CONNECTION_DISABLED). After the node's first answer: a node
- * that says mainnet (the engine's own refusal), a node of another network than `expectedNetworkId`
+ * Refused before any connection, while MAINNET_CONNECTIONS_ENABLED is off (on in this build): a mainnet address or
+ * `expectedNetworkId` (MAINNET_CONNECTION_DISABLED). After the node's first answer: a node that says mainnet (the
+ * engine's own refusal, with that switch off too), a node of another network than `expectedNetworkId`
  * (WATCH_NODE_NETWORK_MISMATCH), an address of another network than the node's (WATCH_ADDRESS_NETWORK_MISMATCH); nothing
  * is tracked then. Events: `transaction` (outputs added or removed), `resync`, and `maturity` with `reportMaturity`.
  */
@@ -496,20 +511,31 @@ export async function watchAddress(
     options: UtxoWatchEngineOptions & { expectedNetworkId?: string | undefined } = {}
 ): Promise<AddressWatchHandle> {
     const addressNetwork = prefixNetwork(address);
-    if (addressNetwork === "mainnet" || isMainnetNetworkId(options.expectedNetworkId)) {
-        throw mainnetConnectionDisabledError(`watchAddress: ${addressNetwork === "mainnet" ? `${address} is a mainnet address` : `network ${options.expectedNetworkId}`}; nothing was contacted`, {}, "identity-only");
-    }
+    assertMainnetConnectionsDisabled(
+        [addressNetwork === "mainnet" ? "mainnet" : undefined, options.expectedNetworkId],
+        `watchAddress: ${address}`
+    );
     if (addressNetwork === undefined) {
-        throw new HardkasError("WATCH_ADDRESS_INVALID", `watchAddress: '${address}' is not a Kaspa address (kaspasim:, kaspatest:, kaspadev:). Nothing was contacted.`);
+        throw new HardkasError("WATCH_ADDRESS_INVALID", `watchAddress: '${address}' is not a Kaspa address (kaspa:, kaspasim:, kaspatest:, kaspadev:). Nothing was contacted.`);
     }
+    assertSecureEndpointTransport(rpcUrl, {
+        networkId: options.expectedNetworkId ?? addressNetwork,
+        allowInsecureTransport: options.allowInsecureTransport,
+        context: "watchAddress"
+    });
     const { expectedNetworkId, ...engineOptions } = options;
     let engine: UtxoWatchEngine;
     engine = new UtxoWatchEngine(
         rpcUrl,
         async () => {
-            // asked after the node named its network (mainnet already refused by the engine) and before anything is tracked
+            // asked after the node named its network (mainnet already refused by the engine while
+            // MAINNET_CONNECTIONS_ENABLED is off) and before anything is tracked
             const observed = String(engine.nodeNetworkId);
-            if (expectedNetworkId !== undefined && observed.toLowerCase() !== String(expectedNetworkId).toLowerCase()) {
+            const expectedMatches =
+                expectedNetworkId === undefined ||
+                observed.toLowerCase() === String(expectedNetworkId).toLowerCase() ||
+                (isMainnetNetworkId(expectedNetworkId) && isMainnetNetworkId(observed));
+            if (!expectedMatches) {
                 throw new HardkasError(
                     "WATCH_NODE_NETWORK_MISMATCH",
                     `watchAddress: the node at ${redactUrlCredentials(rpcUrl)} says it serves ${observed}, not ${expectedNetworkId}. Nothing was tracked.`,

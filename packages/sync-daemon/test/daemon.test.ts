@@ -14,18 +14,15 @@ afterAll(() => {
 
 describe('SyncDaemon', () => {
     it('should notify indexer and resume pending jobs on new blocks', async () => {
-        // Mock backend
+        // Mock backend: its own blue-score read, as kaspaRpcBackendPlugin has (external finding #11: the daemon used to
+        // read a raw `client` no plugin exposes)
         let requested = false;
         const mockBackend: any = {
+            name: 'MockBackend',
             capabilities: { externalState: true },
-            client: {
-                request: async (method: string) => {
-                    if (method === 'getVirtualSelectedParentBlueScoreRequest') {
-                        requested = true;
-                        return { blueScore: 10n }; // Return a higher blue score to trigger processing
-                    }
-                    return {};
-                }
+            blueScore: async () => {
+                requested = true;
+                return 10n; // a higher blue score than the checkpoint's triggers processing
             }
         };
 

@@ -159,7 +159,7 @@ describe.each(VECTORS)("ZK-SEND-1 · a ZK lock spent through HardKAS on a real r
   const fx = fixture(dir);
 
   it("SDK, proof-only: sdk.experimental.zk.toccata.spend sends the spend once (plan, signed, fact, one submission); the node pays out; a second spend of it is not sent again", async () => {
-    const scripts = buildR0Groth16Scripts({ imageId: fx.imageId, journalHash: fx.journalHash, receiptHex: fx.receiptHex });
+    const scripts = buildR0Groth16Scripts({ imageId: fx.imageId, journalHash: fx.journalHash, receiptHex: fx.receiptHex, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     expect(scripts.ok, JSON.stringify(scripts.issues)).toBe(true);
     const amount = 200_000_000n;
     const f = await fund(scripts.p2shAddresses.simnet, amount);
@@ -206,7 +206,7 @@ describe.each(VECTORS)("ZK-SEND-1 · a ZK lock spent through HardKAS on a real r
   });
 
   it("CLI, proof-only from the build-scripts record: refusals send nothing (a record verify-scripts refuses, a destination of another network, mainnet); then `zk toccata spend --wait` sends it and the node accepts it", async () => {
-    const build = await cli(["zk", "toccata", "build-scripts", "--image-id", fx.imageId, "--journal-hash", fx.journalHash, "--receipt", fx.receiptPath, "--json"]);
+    const build = await cli(["zk", "toccata", "build-scripts", "--mode", "proof-only", "--ack-image-id-only-lock", "--image-id", fx.imageId, "--journal-hash", fx.journalHash, "--receipt", fx.receiptPath, "--json"]);
     expect(build.exit, brief(build)).toBe(0);
     const record = envelope(build);
     expect(record?.ok).toBe(true);
@@ -224,7 +224,7 @@ describe.each(VECTORS)("ZK-SEND-1 · a ZK lock spent through HardKAS on a real r
     expect(envelope(refusedLock)?.code, brief(refusedLock)).toBe("ZK_SPEND_LOCK_REFUSED");
     expect(refusedLock.exit).not.toBe(0);
     // a destination of another network
-    const refusedNet = await cli(["zk", "toccata", "spend", "--receipt", fx.receiptPath, "--scripts", recordPath, "--utxo", `${f}:0`, "--to", tn10Payee, ...NODE()]);
+    const refusedNet = await cli(["zk", "toccata", "spend", "--receipt", fx.receiptPath, "--scripts", recordPath, "--ack-image-id-only-lock", "--utxo", `${f}:0`, "--to", tn10Payee, ...NODE()]);
     expect(envelope(refusedNet)?.code, brief(refusedNet)).toBe("ZK_SPEND_BUILD_REFUSED");
     // mainnet, before any node
     const refusedMain = await cli(["zk", "toccata", "spend", "--receipt", fx.receiptPath, "--scripts", recordPath, "--utxo", `${f}:0`, "--to", payee, "--network", "mainnet", "--json"]);
@@ -232,7 +232,7 @@ describe.each(VECTORS)("ZK-SEND-1 · a ZK lock spent through HardKAS on a real r
     expect(submissionFiles().length, "nothing was recorded").toBe(before);
     expect(await stillLocked(), "nothing was spent").toBe(true);
 
-    const sent = await cli(["zk", "toccata", "spend", "--receipt", fx.receiptPath, "--scripts", recordPath, "--utxo", `${f}:0`, "--to", payee, "--wait", "--timeout", "120", ...NODE()], true);
+    const sent = await cli(["zk", "toccata", "spend", "--receipt", fx.receiptPath, "--scripts", recordPath, "--ack-image-id-only-lock", "--utxo", `${f}:0`, "--to", payee, "--wait", "--timeout", "120", ...NODE()], true);
     const out = envelope(sent);
     log(`CLI proof-only: ${brief(sent).slice(0, 600)}`);
     expect(sent.exit, brief(sent)).toBe(0);

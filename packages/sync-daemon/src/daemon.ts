@@ -74,6 +74,9 @@ export class SyncDaemon {
         if (!this.backend.capabilities.externalState) {
             logger.warn("SyncDaemon: Provided backend does not appear to connect to external state.");
         }
+        if (typeof (this.backend as { blueScore?: unknown }).blueScore !== "function") {
+            logger.warn("SyncDaemon: the backend has no blueScore() read, so every cycle will fail and nothing will be processed (kaspaRpcBackendPlugin has one).");
+        }
 
         this.loopPromise = this.pollLoop();
     }
@@ -137,12 +140,13 @@ export class SyncDaemon {
                     await this.backend.connect();
                 }
 
-                // Polling logic requires access to raw client for blue score
-                const client = (this.backend as any).client;
-                if (!client) throw new Error("Backend does not expose Kaspa RPC client");
-
-                const response = await client.request("getVirtualSelectedParentBlueScoreRequest", {});
-                const currentBlueScore = BigInt(response.blueScore);
+                // External finding #11 (2-dic): the backend's own blue-score read (kaspaRpcBackendPlugin has one). The
+                // daemon used to look for a raw `client` that no plugin exposes, so every cycle threw and nothing was processed.
+                const readBlueScore = (this.backend as { blueScore?: () => Promise<bigint> }).blueScore;
+                if (typeof readBlueScore !== "function") {
+                    throw new Error(`SyncDaemon: the backend ${this.backend.name} has no blueScore() read, so the node's progress cannot be followed. Nothing was processed.`);
+                }
+                const currentBlueScore = BigInt(await readBlueScore.call(this.backend));
 
                 if (currentBlueScore > this.lastProcessedBlueScore) {
                     const blockSpan = tracer.start("sync_daemon.process_blocks", { 

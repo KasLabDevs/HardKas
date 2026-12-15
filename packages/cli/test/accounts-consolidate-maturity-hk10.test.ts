@@ -60,7 +60,8 @@ vi.mock("@hardkas/sdk", async () => {
         return { planned: true };
       },
       sign: async () => ({ signed: true }),
-      send: async () => ({ receipt: { txId: "f".repeat(64) } }),
+      // as sdk.tx.send answers for a transaction the node accepted (`submitted: true`)
+      send: async () => ({ receipt: { txId: "f".repeat(64) }, submitted: true }),
       simulate: async () => ({ receipt: { txId: "f".repeat(64) } })
     },
     close: async () => {}

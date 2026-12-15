@@ -136,8 +136,8 @@ flowchart TD
     (`hardkas silver`).
   - **Diagnostics:** node and workspace health checks (`hardkas rpc health`, `hardkas doctor`).
   - **Test runner:** Vitest integration for CI pipelines (`hardkas test`).
-- **Networks:** the simulator, simnet, and testnet-10 behind an opt-in. Mainnet is locked down: no keys, no connection,
-  no broadcast.
+- **Networks:** the simulator, simnet, and testnet-10 behind an opt-in. Mainnet is experimental and read-only in 1.0.2:
+  it reads a node you name, and signs and sends nothing there.
 - **Best for:** backend developers, wallet engineers, payment teams and covenant authors who need reproducible local
   testing.
 - **Repository:** [github.com/KasLabDevs/HardKas](https://github.com/KasLabDevs/HardKas)

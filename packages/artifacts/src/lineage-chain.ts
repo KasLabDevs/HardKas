@@ -94,6 +94,20 @@ export interface ResolvedLineageChain {
 
 const MAX_LINEAGE_HOPS = 64;
 
+/**
+ * FOLLOWUP-CHECK 2026-12-02 (4e): the parent an artifact names when that parent is itself (its lineage artifactId or its
+ * content hash). parentReferenceOf reads such a reference as "no parent", so the walk below ended there as a complete
+ * root chain with no issue, although verifyLineage calls the same artifact SELF_PARENT. An honest producer cannot write
+ * one (the parent reference is part of the hashed content): it is a malformed or edited artifact.
+ */
+function selfParentOf(artifact: any): string | undefined {
+  const lineage = artifact?.lineage;
+  if (!lineage || typeof lineage !== "object") return undefined;
+  const id = lineage.parentArtifactId;
+  if (typeof id !== "string" || id.length === 0) return undefined;
+  return id === lineage.artifactId || id === artifact?.contentHash ? id : undefined;
+}
+
 /** Walks the provenance chain of an artifact through the workspace store (see `ResolvedLineageChain`). */
 export function resolveLineageChain(artifact: any, lookup: ParentLookup = {}, maxHops = MAX_LINEAGE_HOPS): ResolvedLineageChain {
   const identityOf = (a: any): string | null => {
@@ -107,6 +121,12 @@ export function resolveLineageChain(artifact: any, lookup: ParentLookup = {}, ma
   const visited = new Set<string>(links[0]!.artifactId ? [links[0]!.artifactId] : []);
   let current: any = artifact;
   for (let hop = 0; ; hop++) {
+    // FOLLOWUP-CHECK 2026-12-02 (4e): an artifact of the chain (the first or any ancestor) that names itself as parent
+    const self = selfParentOf(current);
+    if (self !== undefined) {
+      issues.push({ code: "SELF_PARENT", severity: "error", message: `Artifact ${self} names itself as its parent` });
+      return { links, complete: false, issues };
+    }
     const parent = resolveParentReference(current, lookup);
     if (parent.status === "root") break;
     if (hop >= maxHops) {

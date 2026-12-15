@@ -8,22 +8,21 @@
 
 > **buildR0Groth16Scripts**(`params`): [`R0Groth16ScriptsResult`](../interfaces/R0Groth16ScriptsResult.md)
 
-Defined in: [packages/sdk/src/zk/toccata.ts:910](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/zk/toccata.ts#L910)
+Defined in: packages/sdk/src/zk/toccata.ts:909
 
 Builds the Kaspa Toccata P2SH redeem script (locking) and signature script (unlocking) for a
-RISC Zero Groth16 receipt, through kaspa-wasm's ZkScriptBuilder (upstream minimal flow:
-commitToGroth16(imageId) + finalizeWithGroth16Proof(receipt, journalHash)).
+RISC Zero Groth16 receipt, through kaspa-wasm's ZkScriptBuilder.
 
-Authorization model, proof-only (the default; HK-16, by upstream design): the lock binds the image id only.
-"Whoever holds a valid receipt of that program spends." The journal is supplied by the unlocking script;
-outputs, outpoint and network are not bound, so replay across UTXOs/networks and front-running of a mempool
-spend are properties of the design. Every result carries the warning ZK_LOCK_BINDS_IMAGE_ID_ONLY.
+Authorization model, proof-and-output-bound (default; `bindingPolicy`): after the Groth16 verifier, the redeem script
+checks by output introspection the output count and the payout's (and change's) script public key and amount, then
+requires exactly one input and an input of at most the bound outputs plus `maxFeeSompi`. A valid receipt can only send
+the funds to those outputs. The spent outpoint is never bound (circular: `utxoBinding` is refused). Results carry
+ZK_LOCK_BINDS_IMAGE_ID_AND_OUTPUTS.
 
-proof-and-output-bound (`bindingPolicy`): after the Groth16 verifier, the redeem script checks by output
-introspection the output count and the payout's (and change's) script public key and amount, then requires exactly
-one input and an input of at most the bound outputs plus `maxFeeSompi`. A valid receipt can only send the funds to
-those outputs. The spent outpoint is never bound (circular: `utxoBinding` is refused). The bound script public key is
-the version-prefixed encoding OpTxOutputSpk pushes. Results carry ZK_LOCK_BINDS_IMAGE_ID_AND_OUTPUTS.
+proof-only (`bindingPolicy: { mode: "proof-only" }` with `acknowledgeImageIdOnlyLock: true`; HK-16, upstream minimal
+flow): the lock binds the image id only. "Whoever holds a valid receipt of that program spends." Blocked unless both
+explicitly selected and acknowledged because outputs, outpoint and network are not bound, allowing replay and
+front-running of a mempool spend. Results carry ZK_LOCK_BINDS_IMAGE_ID_ONLY.
 
 Storage mass (G1): the spend of an output-bound lock is measured as it will be funded (one input of
 requiredFundingSompi, the bound outputs, the default compute budget; fee never below the node's relay floor). If its
@@ -37,7 +36,7 @@ Addresses: the simnet address is always returned. A testnet-10 address is return
 public test program (its image id is in PUBLIC_R0_TEST_VECTORS); an output-bound lock of one is built with the warning
 ZK_PUBLIC_PROGRAM_PAYOUT_TRIGGERABLE (C-1).
 
-Mainnet (MAINNET TOTAL LOCKDOWN, P37): a lock's signature script IS the authorization of its spend (a ZK spend
+Mainnet (MAINNET POLICY, P37): a lock's signature script IS the authorization of its spend (a ZK spend
 carries no signature), so no lock is built for mainnet. A mainnet entry in `addressNetworks`, in any spelling
 (`mainnet`, `mainnet-<n>`, `kaspa`, `kaspa-mainnet`, any case), or a bound payout or change address of mainnet
 (`kaspa:`) throws MAINNET_SIGNING_DISABLED before the receipt is read: no mainnet P2SH address and no signature script.

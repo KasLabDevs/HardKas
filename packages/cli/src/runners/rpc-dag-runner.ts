@@ -6,6 +6,8 @@ export interface RpcDagOptions {
   url?: string | undefined;
   /** HARDKAS-NETWORK-PORTABILITY-1: the network the node must serve (refused otherwise, NODE_NETWORK_MISMATCH). */
   expectedNetworkId?: string | undefined;
+  /** MB-06: opt in to plaintext ws:// on a non-loopback public network endpoint. */
+  allowInsecureTransport?: boolean | undefined;
 }
 
 export async function runRpcDag(options: RpcDagOptions = {}): Promise<{
@@ -14,7 +16,12 @@ export async function runRpcDag(options: RpcDagOptions = {}): Promise<{
   formatted: string;
 }> {
   const url = options.url || nodeRpcUrl();
-  const client = new JsonWrpcKaspaClient({ rpcUrl: url, timeoutMs: 10000, expectedNetworkId: options.expectedNetworkId });
+  const client = new JsonWrpcKaspaClient({
+    rpcUrl: url,
+    timeoutMs: 10000,
+    expectedNetworkId: options.expectedNetworkId,
+    ...(options.allowInsecureTransport === true ? { allowInsecureTransport: true } : {})
+  });
   try {
     const dag = await client.getBlockDagInfo();
     const tips = dag.tipHashes ?? [];

@@ -402,13 +402,13 @@ async function main() {
       doubleSpendErrorMsg = err.message || String(err);
     }
 
-    // Strict assertion: must reject AND must be RejectMempoolDoubleSpend
+    // Strict assertion: must reject with the node's RejectDoubleSpendInMempool text
     if (!doubleSpendRejected) {
       assert.fail("CRITICAL CONSENSUS FAILURE: Simulator accepted a double spend in mempool!");
     }
     assert.ok(
-      doubleSpendErrorMsg.includes("RejectMempoolDoubleSpend") && doubleSpendErrorMsg.includes(cTxId),
-      `Expected RejectMempoolDoubleSpend referencing ${cTxId}, got: "${doubleSpendErrorMsg}"`
+      doubleSpendErrorMsg.includes("already spent by transaction") && doubleSpendErrorMsg.includes(cTxId),
+      `Expected the node's double-spend rejection referencing ${cTxId}, got: "${doubleSpendErrorMsg}"`
     );
 
     // Clear mempool by mining Tx A
@@ -417,7 +417,7 @@ async function main() {
     const dur8 = Date.now() - t8;
     console.log(`✓ DOBLE GASTO RECHAZADO POR CONSENSO (${dur8}ms):`);
     console.log(`  Mensaje: ${doubleSpendErrorMsg}`);
-    recordStep(8, "Validación de Doble Gasto Rechazado", "PASS", dur8, "RejectMempoolDoubleSpend verificado");
+    recordStep(8, "Validación de Doble Gasto Rechazado", "PASS", dur8, "RejectDoubleSpendInMempool verificado");
 
     // -------------------------------------------------------------------------
     // PASO 9: SilverScript v1.0.0 — Compilación, P2SH y Rechazo del Intruso
@@ -526,8 +526,8 @@ async function main() {
 
     assert.ok(intruderRejected, "CRITICAL SCRIPT FAILURE: Simulator accepted an unauthorized contract spend!");
     assert.ok(
-      intruderError.includes("RejectScriptFailed") && (intruderError.includes("OpVerify") || intruderError.includes("OpNumEqualVerify")),
-      `Expected RejectScriptFailed with OpVerify / OpNumEqualVerify, got: "${intruderError}"`
+      intruderError.includes("failed to verify the signature script"),
+      `Expected the node's script rejection (failed to verify the signature script), got: "${intruderError}"`
     );
 
     // Verify contract UTXO was NOT spent

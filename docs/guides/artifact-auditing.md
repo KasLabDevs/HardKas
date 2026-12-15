@@ -56,7 +56,9 @@ are unbroken. They contact no node and **replay nothing**: the `artifact verify`
 hardkas artifact verify <simnet-submission.json> --network simnet --require consensus
 ```
 
-A mainnet artifact is verified offline only: mainnet is never contacted. With `--json`, a failed verdict exits 1 with
+For a mainnet artifact (experimental, read-only in 1.0.2; 1.0.1 and earlier check it offline only) the network and consensus levels read a mainnet
+node you name with `--url` or in the workspace config (`wss://` for a node on another machine); without one nothing is
+contacted (`NETWORK_ENDPOINT_REQUIRED`). With `--json`, a failed verdict exits 1 with
 `VERIFICATION_FAILED`, and a verdict below the `--require` level with `VERIFICATION_LEVEL_NOT_REACHED`. The levels are
 explained in [Receipts and verification levels](../start/receipts-and-levels.md).
 

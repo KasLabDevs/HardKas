@@ -186,6 +186,29 @@ describe("ESCROW-LIFECYCLE-1 · sdk.escrow, two workspaces", () => {
       r.schema = "hardkas.escrow.rescue.v1";
       cases.push(["the schema", r, "ESCROW_REQUEST_INVALID"]);
     }
+    // FINDINGS-CHECK 2026-12-02 (P0): what the request SHOWS the signer (outputs, fee) is the verified draft's: the draft
+    // intact, only the shown outputs or fee edited (they were returned and printed unchecked)
+    {
+      const r = clone();
+      delete r.outputs[0].address;
+      r.outputs[0].scriptPublicKey = party.buyer!.destinationSpk;
+      cases.push(["the shown output (draft intact)", r, "ESCROW_REQUEST_MISMATCH"]);
+    }
+    {
+      const r = clone();
+      r.outputs[0].amountSompi = "1";
+      cases.push(["the shown amount (draft intact)", r, "ESCROW_REQUEST_MISMATCH"]);
+    }
+    {
+      const r = clone();
+      r.outputs = [];
+      cases.push(["no shown outputs (draft intact)", r, "ESCROW_REQUEST_MISMATCH"]);
+    }
+    {
+      const r = clone();
+      r.feeSompi = "0";
+      cases.push(["the shown fee (draft intact)", r, "ESCROW_REQUEST_MISMATCH"]);
+    }
     for (const [what, r, code] of cases) {
       const res = await outcome(signer.escrow.signRequest(r, { role: "seller", account: "bob" }));
       expect({ what, code: res.ok ? "SIGNED" : res.code }, res.ok ? "" : res.message).toEqual({ what, code });

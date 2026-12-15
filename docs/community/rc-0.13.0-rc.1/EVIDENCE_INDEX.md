@@ -1,6 +1,6 @@
 # HardKAS v0.13.0-rc.1 — Evidence Index
 
-This index traces the public claims of the 0.13.0-rc.1 announcements (the progress report, the X post and the Discord message, which are not kept in this repository) back to their evidence, and, from row 26, the claims of the 0.13.0-rc.2 candidate.
+This index traces the public claims of the 0.13.0-rc.1 announcements (the progress report, the X post and the Discord message, which are not kept in this repository) back to their evidence, and, from row 26, the claims of the 0.13.0-rc.2 candidate. From row 39 it lists the Testnet-10 runs of 21 to 24 November 2026 (the tree after 0.13.0-rc.3, and 1.0.0).
 
 **Evidence strength:**
 - **A**: a node's own answer, or a public registry or CI record anyone can check;
@@ -61,6 +61,32 @@ This index traces the public claims of the 0.13.0-rc.1 announcements (the progre
 | 36 | HardKAS refuses to build the ZK locks it cannot keep safe on a public network | the same run, before anything was sent: a proof-only Testnet-10 lock without `acknowledgeImageIdOnlyLock` (`ZK_IMAGE_ID_ONLY_LOCK_NOT_ACKNOWLEDGED`); the official receipt on Testnet-10, in both modes (`ZK_PUBLIC_VECTOR_PUBLIC_NETWORK_REFUSED`); a mainnet address (`MAINNET_SIGNING_DISABLED`); a spend of an input above the bound lock's limit (`ZK_BOUND_INPUT_ABOVE_LOCK_LIMIT`). The repository's ZK tests check the same codes | local (candidate tarballs) | 2026-11-13 | B + C | Yes | — |
 | 37 | One proof spends every output of its lock | the same run: the output-bound lock's second output was spent with the same proof (`ca4ebcdd…8445`) | Testnet-10 | 2026-11-13 | A + C | Yes | By design: a proof is not tied to an outpoint. In proof-only mode a public proof empties every output of the lock; in output-bound mode each spend still pays only the bound output |
 | 38 | Rule change after rows 35–36 (audit of 2026-11-13, C-1): HardKAS's own receipt is now treated as public | `PUBLIC_R0_TEST_VECTORS` is keyed on the image id and lists both receipts. On a public network a proof-only lock of a public program is refused (`ZK_PUBLIC_VECTOR_PUBLIC_NETWORK_REFUSED`), and a proof-and-output-bound lock of one is built with the warning `ZK_PUBLIC_PROGRAM_PAYOUT_TRIGGERABLE`; [`zk-public-program-c1.test.ts`](../../../packages/sdk/test/zk-public-program-c1.test.ts) | local | 2026-11-13 | B | Yes | The proof-only Testnet-10 lock of row 35 could not be built again with the candidate as it now stands; rows 35–36 describe the code that ran them. The output-bound locks of rows 26 and 35 rebuild to the same bytes |
+
+## Update, 2026-11-21 to 2026-11-24: Testnet-10 runs after 0.13.0-rc.3 and with 1.0.0
+
+Three maintainer runs on Testnet-10 (strength C, with the transaction ids anyone can check: A). Each used the packages packed from the repository as a release packs them, installed in a clean consumer whose `dist` was compared with the tree's (0 files differ). Test funds only. Every process ran behind a guard that allowed the one public Testnet-10 endpoint and nothing else; mainnet was never contacted.
+
+- **2026-11-21:** the `develop` tree after `0.13.0-rc.3`, with that day's fixes not yet committed.
+- **2026-11-22:** `develop` at commit `1cca92d13` (package version `0.13.0-rc.3`).
+- **2026-11-24:** `1.0.0`, `develop` at commit `793f135d2`.
+
+None of them ran `1.0.1` or a later version, and all three ran on Windows 11 x64. The rows below add to rows 12 and 21 above, which are kept as they were for `0.13.0-rc.1`.
+
+| # | Claim | Source | Environment | Date | Strength | Publish? | Qualification required |
+|---|---|---|---|---|---|---|---|
+| 39 | Covenant topologies other than 1:1 from the CLI (`silver covenant start`, `advance`, `inspect`): 1:N, N:M with a leader and a delegate, N:M paid by a funder, and termination | 8 TN10 txs in the appendix below; 14 of 14 steps passed | Testnet-10 | 2026-11-22 | A + C | Yes | Three invalid shapes (a fourth output of the fan-out, a third input of the matrix, a second output of the terminating covenant) were refused before anything was signed (`COVENANT_LINEAGE_INVALID`): the node never judged them. Not a corpus capability: general covenant support stays `NOT_CLAIMED` |
+| 40 | The SDK's v1 engine from the CLI (`silver engine plan`, `silver engine sign`, `silver engine draft prepare`, `sign`, `combine`, `finalize`): a contract deploy, and a spend signed by two accounts in turns, each sent with `tx send` | TN10 txs `a2a35bc5…`, `bbeb80f3…`; 9 of 9 steps passed | Testnet-10 | 2026-11-22 | A + C | Yes | `draft finalize` with one of the two signatures was refused (`SILVER_SPEND_SIGNATURE_MISSING`) |
+| 41 | KCC-20 from the CLI (row 21 was UNKNOWN): the reference `KCC20.sil` compiled with `silver compile`, then `kcc20 deploy`, `kcc20 transfer` and `kcc20 balance` | TN10 txs in the appendix below: a deploy and a transfer on 2026-11-21, and again with `1.0.0` on 2026-11-24; balances read back from the node (1000, 250 and 150 of a supply of 1400) | Testnet-10 | 2026-11-21, 2026-11-24 | A + C | Yes | The reference program (`argent-lang/kcc20-reference`); each transfer from one sender, signed by HardKAS accounts. No delegator and no browser wallet in these runs |
+| 42 | `silver test --on-node` on Testnet-10: four cases, each with the node's verdict (level `CONSENSUS_NODE`) | TN10 txs in the appendix below: a v0 case and a v1 case accepted, two cases rejected by the node as the tests expected (`SCRIPT_POLICY_REJECTED`) | Testnet-10 | 2026-11-24 | A + C | Yes | `1.0.0`. The runner mode (level `SCRIPT_VM`) is another thing and its runner stays UNVERIFIED (row 22) |
+| 43 | HD wallet (`wallet hd create`, `address`, `balance`, `send`): one payment spending two of the wallet's addresses, the change to its first change address | TN10 tx `77e335d5…` | Testnet-10 | 2026-11-21 | A + C | Yes | With `1.0.0` (2026-11-24) `wallet hd balance` passed and the send was not sent: the run's own guard did not list the wallet's next change address (a limit of the run, not a refusal by HardKAS). No HD send with `1.0.0` or later yet |
+| 44 | `wallet hd import` (from the phrase) and `wallet hd import-watch-only` (from the account's extended public key) derive the same addresses and read the same balance as the wallet they come from | run log; no transaction | Testnet-10 (reads only) | 2026-11-22 | C | Yes | — |
+| 45 | Several recipients in one transaction (`tx batch --one-transaction`): four outputs and the change | TN10 txs `25aa3af6…` (2026-11-21) and `8343cc4f…` (2026-11-24, `1.0.0`) | Testnet-10 | 2026-11-21, 2026-11-24 | A + C | Yes | — |
+| 46 | Escrow from the CLI: fund, then release to the seller (seller and arbiter sign) and a mutual release (buyer and seller sign); `escrow rescue-v1` of a funded v1 escrow | TN10 txs in the appendix below | Testnet-10 | 2026-11-21, 2026-11-22, 2026-11-24 | A + C | Yes | The refund branch was not run on Testnet-10 in these runs |
+| 47 | A ZK lock spent by command (`zk toccata spend`), sent through HardKAS's send and recorded like any other send | TN10 txs in the appendix below (2026-11-21, and with `1.0.0` on 2026-11-24) | Testnet-10 | 2026-11-21, 2026-11-24 | A + C | Yes, qualified | Experimental. HardKAS's own receipt, a proof-and-output-bound lock (rows 26 and 38). The runs of 2026-11-13 predate the command and used the RPC client |
+| 48 | Browser wallets: a payment HardKAS planned, signed by KasWare 0.11.6 and by Kaspire, checked and sent by HardKAS; a message signed by KasWare, Kaspire and Kastle | TN10 txs `5843eb60…` (KasWare) and `103643ad…` (Kaspire) | Testnet-10 | 2026-11-21 | A + C | Yes | Version-0 payments only: no browser wallet has signed a v1 contract or covenant input on Testnet-10. Kastle's payment was refused in that run (HardKAS asked for `signPskt`, which Kastle does not have); HardKAS now calls Kastle's own `signTx`, which has not been run against the real extension |
+| 49 | `hardkas history` on Testnet-10 with its default window lists a payment made minutes before; `hardkas watch` saw the same payment arrive | TN10 tx `9b2c6a87…`; run log | Testnet-10 | 2026-11-22 | C | Yes | OPEN for a longer window: the walk back costs one request per chain block (about 20 a second against that node), and the runs with a longer window or a shorter deadline ended with exit code 0 and no output. That code has not changed since |
+
+**Not exercised on Testnet-10 in these runs:** a browser wallet signing a v1 contract or covenant input; a payment signed by Kastle; an HD wallet send with `1.0.0` or later; `hardkas history` over a long window; the escrow refund branch; a KCC-20 transfer with a delegator; `rpc compare` (it needs two Testnet-10 nodes); any consolidation larger than the four coins of the 2026-11-11 run.
 
 ## Contradictions resolved
 
@@ -165,3 +191,63 @@ Several rejected spends share a txid: the txid covers neither the signature scri
 - Six waits converged in 3–4 s.
 - The proof-only funding, waited on at its lock address, ended `TX_WAIT_UTXO_VIEW_STALE` after 600 s. Its state was CONFIRMED (426 confirmations), but nothing at that address showed the node's index had passed the acceptance: the lock output was spent and the lock held nothing else. This is the limit row 30 describes.
 - Waited on at its change address, it was CONFIRMED in 4 s.
+
+## Appendix: Testnet-10 transactions, 2026-11-21 to 2026-11-24
+
+All are on Testnet-10 (rows 39–49). The accepted ones can be checked with any Testnet-10 node or block explorer; a rejected transaction is not on the network, and its record is the node's answer in the run log.
+
+**Covenant topologies from the CLI (2026-11-22, `silver covenant start` and `advance`)**
+
+| Covenant | Steps |
+|---|---|
+| Fan-out (1:N) | genesis `c6db89599dcfa172e70871e67641293f4e30e4632f2338c575377d69eb3abec1`; 1 → 3 `7c6d4ef643962d62436dbc0a89d1e9f9a11435e3b0c82807718e468fc2c47f59` |
+| Matrix (N:M) | start with three outputs `2c50061e531fb207c745bd27df7bb182b02dc72c13d1bdd5ef9958dc3517d0b3`; 2:2 with a leader and a delegate `704e1c2f8c5c5035d331b5668c2e7a73f657413f551d8ab76fec148b68685cea`; 2:2 paid by a funder `0ac7b48008b595e8d8e3ee5f6f26328ca447efebd8bfa1462f089867fa8fb22f` |
+| Terminating | genesis `d577e13344712287f645438fda4f24d1e6842620433a76c2354bbd9505ff8daf`; 1:1 `d3e019816c2596569824d1dc1965797b382c83cadb181f3ae6f47a144bb4d7f3`; termination (`--terminate`) `305ca8c387c69b112ad3b1cfc18f31466a68b3511b03eab4f5dbc4f6661580dd` |
+
+**The v1 engine from the CLI (2026-11-22, `silver engine` and `silver engine draft`)**
+
+| Step | Transaction ID | Result |
+|---|---|---|
+| `engine plan deploy`, `engine sign`, `tx send` | `a2a35bc56d13b18eb335055ae63d3e9c2d8a6cae39f9e096b6ae15bb16aaeb18` | accepted |
+| `engine plan spend`, a draft signed by two accounts, `tx send` | `bbeb80f3f7cb767d268191d2280bb0c3400da65b8577b954f41956d5740276f5` | accepted |
+
+**KCC-20 from the CLI**
+
+| Step | Transaction ID | Result |
+|---|---|---|
+| `kcc20 deploy`, 2026-11-21 | `94091b51b98b3ea37f6ee7bc340f3b3fa700116b91cfcec8a80d1d42782d34bc` | confirmed; covenant `a33d7332919d2b1ed12266eba23c146f94b3c4bdfab4c71a5584946d3c5db888`, supply 1400 |
+| `kcc20 transfer` of 150, 2026-11-21 | `e3b0a1d17aa6952eb26d949797087578a93955b6b2e9a34c8d6975cde5bf2f34` | confirmed |
+| `kcc20 deploy`, 2026-11-24 (`1.0.0`) | `24e2126f3746995d5e41b87ff3847101579d7fad2f107fa37efb50de3491a1d5` | confirmed; covenant `8d48560339da3ef7c947473f02d927a8829c30b24483cdaa064d2adff1ff7ae3`, supply 1400 |
+| `kcc20 transfer` of 150, 2026-11-24 (`1.0.0`) | `d82c69a51ba88d2ec3355f3f98f0c48dab70d26de81d272c610a2cab78cd4ad3` | confirmed; the fee paid by the sender's token change |
+
+**`silver test --on-node` (2026-11-24, `1.0.0`)**
+
+| Step | Transaction ID | Result |
+|---|---|---|
+| Funding of the cases | `667a9811bd5364d6b8f1a41a249aaa358185aae8cb9bcc887a211ad2d30c07cf`, `3a0f41f23bd4ec13a1d62f79942694376f445d7c9a6a2eb201eb6126a926ec43` | accepted |
+| The owner's right guess, transaction v0 | `a2c44aba382130f6623e538b854accc3a738d1a1a58ae958c43f774204253901` | accepted |
+| The owner's right guess, transaction v1 | `38f98f38fcb9f465131ec84f0c72e3ad0429bbede08de9f12220bf3c5c1c043e` | accepted |
+| The owner's wrong guess, and a stranger's signature, transaction v0 | `603b29489ee049f1addc98c61e8c3cbc602dd6debf1a4601a93773d7c53fda5d`, `07084eb69ebcc174b0e96abc58e8f53ac98434647367ccf5e932b5d26f9dc0f9` | both rejected by the node, as the tests expected (`SCRIPT_POLICY_REJECTED`) |
+
+**Payments, HD wallet, escrow and ZK**
+
+| Step | Transaction ID | Result |
+|---|---|---|
+| Four recipients in one transaction, 2026-11-21 | `25aa3af6282ffd2ef41169a6b4a342e96d9de226e443b948cb87da6ade753e86` | accepted |
+| Four recipients in one transaction, 2026-11-24 (`1.0.0`) | `8343cc4fb2d18227a4387cce97017e89e8e61161bd5ff9547f7b1943a805cd3c` | accepted |
+| `tx send`, 2026-11-24 (`1.0.0`) | `7752762a1ef3384575fbb0d080ba54267767640c4fd809712f74135a96495f1b` | confirmed |
+| `wallet hd send`, 5 TKAS from two addresses, 2026-11-21 | `77e335d57eee2c1b99ba9a730e0973b4dc9a575e9aed1a73520e0ed14ef4b4a4` | accepted |
+| Payment seen by `watch` and listed by `history`, 2026-11-22 | `9b2c6a878bda273b3c58806114361d3cb50d1ae97329eddd80c828ab82d7d543` | accepted |
+| Escrow, release to the seller, 2026-11-21 | fund `1120789c6c625bc14cbd4715237f0d3da0a2361ca3033c6a89ad46efab10c682`; release `e8aa8793406680e6da0f04e182c4de90c209945ad18af45fb739b509eaa5307d` | released |
+| Escrow, mutual release, 2026-11-21 | fund `f6bdcf2b82a0b8d8865cca917dea4de00e8aae156587a813a0c89ac8ff4ca3e5`; release `480d6217ecec55b6993f0492bd4cb48e7dc6d7da017b99909097480be64d8180` | released |
+| Escrow, release to the seller, 2026-11-24 (`1.0.0`) | fund `75c2224288c52dedef2eaec2935b0ce9af95d0e0ffe260bb93fa2c6e6abdac85`; release `dc78d033415ec76754c4066f1e7403b53a4157c20780bb6bfe024e4bbb0c4777` | released |
+| `escrow rescue-v1`, 2026-11-22 | fund `5570edf765f1e22dd8855face50b46bf2a0fb6a47a18912d0297aa3c5f94c429`; rescue `280da17baa6523595933661069ef63478ee5057b25f1a3becabd482153639b6f` | accepted |
+| ZK lock and `zk toccata spend`, 2026-11-21 | fund `46db4a41611c1cd43733421319f3574f7f3c17d5dbdd5b5a0dc70f2b064331e6`; spend `e27fd8bcfc9ecd092e100535b01ea5bfdb92deb70f100540cac5b48489ed0632` | accepted |
+| ZK lock and `zk toccata spend`, 2026-11-24 (`1.0.0`) | fund `22ecc045a71f88d04b6ff84bc1aaafcd134e7f2b60de3a6a5eddb6a42e82cfd1`; spend `195879f2b3a6c3bb3a32cbaf59ffb35b7d16a0a7581d0f018d146eb9b4d5534b` | accepted |
+
+**Browser wallets (2026-11-21)**
+
+| Step | Transaction ID | Result |
+|---|---|---|
+| A payment signed by KasWare 0.11.6, sent by HardKAS | `5843eb60b6bbd6460feb91ef3df94faf8f3bb4f62c3bbc4c3cf31a27ea3efb31` | accepted |
+| A payment signed by Kaspire, sent by HardKAS | `103643ad8f302bdbd2cdbaa7f5ca5a5ea584510bca6ea4ec3a019475d9d9af5e` | accepted |

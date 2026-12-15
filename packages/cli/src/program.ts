@@ -76,7 +76,7 @@ export const QUICK_RECIPES_HELP = [
   // CANONICAL-RPC-URL: the localnet endpoint from its one source, never a literal
   `Quick recipes (simnet). Node not at ${nodeRpcUrl()}? Add --url ws://<host>:${CANONICAL_LOCALNET.ports.jsonRpc} to tx send and accounts consolidate.`,
   "  Send KAS and wait until it is confirmed (2 commands; PK and PW are environment variables you set):",
-  "    hardkas accounts real import --name payer --address <kaspasim:...> --network simnet --private-key-env PK --password-env PW",
+  "    hardkas accounts real import --name payer --address <kaspasim:...> --network simnet --private-key-env PK --password-env PW --acknowledge-key-reuse",
   "    hardkas tx send --from payer --to <kaspasim:...> --amount 10 --network simnet --password-env PW --yes --wait --json",
   "  Consolidate an account's UTXOs into one:",
   "    hardkas accounts consolidate payer --network simnet --target-utxos 1 --execute --yes --password-env PW --json",

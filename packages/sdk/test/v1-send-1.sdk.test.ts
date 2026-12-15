@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { Hardkas } from "../src/index.js";
+import { MAINNET_BROADCAST_ENABLED } from "@hardkas/core";
 import { withClientUrl } from "./helpers/rpc-instance.js";
 import { FakeNode } from "./helpers/fake-v1-node.js";
 import { RpcRequestNotSentError } from "@hardkas/kaspa-rpc";
@@ -94,7 +95,7 @@ describe("F1.6 · sdk.tx.send for v1 transactions", () => {
   // transaction as the latest one, on Linux and macOS).
   const send = (sdk: any, signed: any, extra: Record<string, unknown> = {}) => {
     vi.advanceTimersByTime(1_000);
-    return outcome(sdk.tx.send(signed, { url: LOOPBACK, v1Facts: v1CorpusFacts(), ...extra }));
+    return outcome(sdk.tx.send(signed, { url: LOOPBACK, v1Facts: v1CorpusFacts(), resolveOnFailure: true, ...extra }));
   };
 
   /** The corpus transition (or another of the same covenant, at another fee), planned, signed by the engine and stored. */
@@ -227,12 +228,12 @@ describe("F1.6 · sdk.tx.send for v1 transactions", () => {
     }
   });
 
-  it("V1S-7 · a mainnet artifact is refused before anything (MAINNET_BROADCAST_DISABLED); nothing read or sent", async () => {
+  it("V1S-7 · a mainnet artifact is refused before anything (MAINNET_CONFIRMATION_REQUIRED without confirmation in Phase 2); nothing read or sent", async () => {
     const sdk = await openSdk();
     const t = await transition(sdk);
     const mainnet = resealed({ ...t.signed, networkId: "mainnet" }, () => {});
     const r = await send(sdk, mainnet);
-    expect(r.error?.code).toBe("MAINNET_BROADCAST_DISABLED");
+    expect(r.error?.code).toBe(MAINNET_BROADCAST_ENABLED ? "MAINNET_CONFIRMATION_REQUIRED" : "MAINNET_BROADCAST_DISABLED");
     expect(node.submits).toHaveLength(0);
     expect(records()).toHaveLength(0);
   });

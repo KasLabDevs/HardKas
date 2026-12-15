@@ -10,7 +10,7 @@ import {
 } from "@hardkas/artifacts";
 import {
   HardkasError,
-  assertMainnetConnectionsDisabled,
+  assertMainnetFeatureDisabled,
   declaredNetworkIdOf,
   getSilContract,
   loadManagedKaspaWasmSync,
@@ -71,9 +71,9 @@ import {
 } from "./covenant-lineage.js";
 // R3-C · a v1 draft's slots signed by a browser wallet (walletDraftRequest, fillDraftFromWallet)
 import { CURRENT_HASH_VERSION, calculateContentHash } from "@hardkas/artifacts";
-import { assertMainnetTransactionsDisabled, kaspaSighashInputsFromWasm } from "@hardkas/core";
+import { assertMainnetFeatureDisabled as assertMainnetCovenantFeatureDisabled, assertNoHardkasKeyOnMainnet, kaspaSighashInputsFromWasm } from "@hardkas/core";
 import { buildV1WasmTransaction } from "@hardkas/accounts";
-import { WALLET_SIGN_REQUEST_SCHEMA, type WalletSignRequest } from "./wallets/browser-signer.js";
+import { WALLET_SIGN_REQUEST_SCHEMA, validateWalletSignSummary, type WalletSignRequest } from "./wallets/browser-signer.js";
 import { addressNetworkFamily, networkFamilyOf } from "./wallets/networks.js";
 import { verifyWalletSignedTransaction, walletPublicKeyOf } from "./wallets/wallet-payments.js";
 // R3-F · CLTV on the v1 engine (planContractSpend({ lockTime })): the typed lock time, and what the entry asks of it
@@ -718,7 +718,8 @@ export class HardkasCovenants {
     sign: CovenantSignOptions,
     singleMode: boolean
   ): Promise<any> {
-    assertMainnetConnectionsDisabled(
+    assertMainnetFeatureDisabled(
+      "connect",
       [String(this.sdk.network), this.networkId()],
       singleMode ? "sdk.covenants.planTransition" : "sdk.covenants.planMultiTransition"
     );
@@ -1075,7 +1076,11 @@ export class HardkasCovenants {
 
   /** F1.9 · signs `account`'s slots (its key checked against each slot; each signature verified before the draft keeps it). The key is read after the draft is checked. */
   async signDraft(draft: V1TxDraft, plan: any, account: string, options: Pick<CovenantSignOptions, "keys" | "keystorePassword"> = {}): Promise<V1TxDraft> {
-    assertMainnetTransactionsDisabled(
+    assertNoHardkasKeyOnMainnet(
+      [draft?.networkId, plan?.networkId, plan?.execution?.network, this.sdk?.config ? this.networkId() : undefined],
+      "covenants.signDraft"
+    );
+    assertMainnetFeatureDisabled(
       "sign",
       [draft?.networkId, plan?.networkId, plan?.execution?.network, this.sdk?.config ? this.networkId() : undefined],
       "covenants.signDraft"
@@ -1133,6 +1138,15 @@ export class HardkasCovenants {
     if (same(rebuilt) !== same(request)) {
       throw new HardkasError("WALLET_REQUEST_MISMATCH", "the request is not the one this draft and plan give for this address (another transaction, inputs or draft). Nothing was signed.");
     }
+    if (networkFamilyOf(rebuilt.networkId) === "mainnet" || request.summary !== undefined) {
+      if (!request.summary) {
+        throw new HardkasError("MAINNET_SUMMARY_REQUIRED", "Mainnet wallet completion requires a verified request summary (`request.summary`). Nothing was signed.");
+      }
+      const issue = validateWalletSignSummary(request);
+      if (issue) {
+        throw new HardkasError("WALLET_REQUEST_MISMATCH", `the request summary does not match the v1 draft (${issue}). Nothing was signed.`);
+      }
+    }
     const check = verifyWalletSignedTransaction({ request: rebuilt, returned, sighash });
     const slots = draft.slots.map((s) =>
       s.signature === undefined && s.publicKey === rebuilt.publicKey && check.signatures[s.input] !== undefined ? { ...s, signature: check.signatures[s.input] } : s
@@ -1163,7 +1177,7 @@ export class HardkasCovenants {
   /** R3-C · mainnet (any network involved, the address's prefix included) refused first; the address on this instance's network. */
   private assertWalletDraftNetwork(draft: V1TxDraft, plan: any, address: unknown, where: string, more: readonly unknown[] = []): void {
     const family = addressNetworkFamily(address);
-    assertMainnetTransactionsDisabled("sign", [draft?.networkId, plan?.networkId, this.networkId(), ...(family === "mainnet" ? ["mainnet"] : []), ...more], where);
+    assertMainnetCovenantFeatureDisabled("sign", [draft?.networkId, plan?.networkId, this.networkId(), ...(family === "mainnet" ? ["mainnet"] : []), ...more], where);
     if (family === undefined || family !== networkFamilyOf(this.networkId())) {
       throw new HardkasError("WALLET_NETWORK_MISMATCH", `${where}: ${String(address)} is not an address of ${this.networkId()}, this instance's network. Nothing was signed.`);
     }
@@ -1178,10 +1192,12 @@ export class HardkasCovenants {
     }
     const tx = buildV1WasmTransaction(loadManagedKaspaWasmSync(), plan);
     const inputs = [...new Set(mine.map((s) => s.input))].sort((a, b) => a - b);
+    const sighash = kaspaSighashInputsFromWasm(tx.serializeToObject());
+    const netId = this.networkId();
     const request: WalletSignRequest = {
       schema: WALLET_SIGN_REQUEST_SCHEMA,
       purpose: "contract",
-      networkId: this.networkId(),
+      networkId: netId,
       address,
       publicKey,
       txJsonString: String(tx.serializeToSafeJSON()),
@@ -1189,9 +1205,16 @@ export class HardkasCovenants {
       signInputs: inputs.map((index) => ({ index, sighashType: 1 as const })),
       autoFinalized: false,
       planArtifactId: draft.planArtifactId,
-      draftContentHash: draft.contentHash
+      draftContentHash: draft.contentHash,
+      summary: {
+        networkId: netId,
+        from: address,
+        ...(plan?.estimatedFeeSompi !== undefined ? { feeSompi: String(plan.estimatedFeeSompi) } : {}),
+        inputCount: sighash.utxos.length,
+        txId: draft.txId
+      }
     };
-    return { request, sighash: kaspaSighashInputsFromWasm(tx.serializeToObject()) };
+    return { request, sighash };
   }
 
   private networkId(): string {

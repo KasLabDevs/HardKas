@@ -41,7 +41,7 @@ afterEach(() => {
 
 describe("INT9-C4 · accounts real import records the network of the address it imports", () => {
   it("N-1 an encrypted simnet import: keystore and store entry say simnet, and the account resolves (it used to be keystore=devnet, unusable)", async () => {
-    await runAccountsKeystoreImport({ name: "alice", address: SIM, privateKeyEnv: "HK_IMPORT_NET_PK", passwordEnv: "HK_IMPORT_NET_PW", json: true, workspaceRoot: dir } as any);
+    await runAccountsKeystoreImport({ name: "alice", address: SIM, privateKeyEnv: "HK_IMPORT_NET_PK", passwordEnv: "HK_IMPORT_NET_PW", json: true, acknowledgeKeyReuse: true, workspaceRoot: dir } as any);
     expect(keystoreOf("alice").metadata.network).toBe("simnet");
     expect(entryOf("alice")?.network).toBe("simnet");
     const account: any = resolveHardkasAccount({ nameOrAddress: "alice", config: { cwd: dir } as any });
@@ -50,7 +50,7 @@ describe("INT9-C4 · accounts real import records the network of the address it 
   });
 
   it("N-2 a testnet address with --network testnet-10: recorded as testnet-10", async () => {
-    await runAccountsKeystoreImport({ name: "tn", address: TEST, network: "testnet-10", privateKeyEnv: "HK_IMPORT_NET_PK", passwordEnv: "HK_IMPORT_NET_PW", json: true, workspaceRoot: dir } as any);
+    await runAccountsKeystoreImport({ name: "tn", address: TEST, network: "testnet-10", privateKeyEnv: "HK_IMPORT_NET_PK", passwordEnv: "HK_IMPORT_NET_PW", json: true, acknowledgeKeyReuse: true, workspaceRoot: dir } as any);
     expect(keystoreOf("tn").metadata.network).toBe("testnet-10");
     expect(entryOf("tn")?.network).toBe("testnet-10");
   });
@@ -78,21 +78,21 @@ describe("INT9-C4 · accounts real import records the network of the address it 
 
 describe("A9 · accounts real import refuses an address its key does not control", () => {
   it("encrypted: another key's address → ACCOUNT_ADDRESS_KEY_MISMATCH (exit 2), no keystore, no store entry", async () => {
-    const e: any = await settle(runAccountsKeystoreImport({ name: "wrong", address: OTHER_SIM, privateKeyEnv: "HK_IMPORT_NET_PK", passwordEnv: "HK_IMPORT_NET_PW", json: true, workspaceRoot: dir } as any));
+    const e: any = await settle(runAccountsKeystoreImport({ name: "wrong", address: OTHER_SIM, privateKeyEnv: "HK_IMPORT_NET_PK", passwordEnv: "HK_IMPORT_NET_PW", json: true, acknowledgeKeyReuse: true, workspaceRoot: dir } as any));
     expect({ code: e?.code, exitCode: e?.exitCode, names: String(e?.message).includes(SIM) }).toEqual({ code: "ACCOUNT_ADDRESS_KEY_MISMATCH", exitCode: 2, names: true });
     expect(fs.existsSync(path.join(dir, ".hardkas", "keystore", "wrong.json"))).toBe(false);
     expect(entryOf("wrong")).toBeUndefined();
   });
 
   it("plaintext: the same refusal, the key written nowhere", async () => {
-    const e: any = await settle(runAccountsKeystoreImport({ name: "wrongplain", address: OTHER_SIM, privateKeyEnv: "HK_IMPORT_NET_PK", unsafePlaintext: true, yes: true, json: true, workspaceRoot: dir } as any));
+    const e: any = await settle(runAccountsKeystoreImport({ name: "wrongplain", address: OTHER_SIM, privateKeyEnv: "HK_IMPORT_NET_PK", unsafePlaintext: true, yes: true, json: true, acknowledgeKeyReuse: true, workspaceRoot: dir } as any));
     expect(e?.code).toBe("ACCOUNT_ADDRESS_KEY_MISMATCH");
     expect(entryOf("wrongplain")).toBeUndefined();
   });
 
   it("a key that is not one → INVALID_PRIVATE_KEY_MATERIAL, nothing written", async () => {
     process.env.HK_IMPORT_NET_PK = "zz".repeat(32);
-    const e: any = await settle(runAccountsKeystoreImport({ name: "badkey", address: SIM, privateKeyEnv: "HK_IMPORT_NET_PK", passwordEnv: "HK_IMPORT_NET_PW", json: true, workspaceRoot: dir } as any));
+    const e: any = await settle(runAccountsKeystoreImport({ name: "badkey", address: SIM, privateKeyEnv: "HK_IMPORT_NET_PK", passwordEnv: "HK_IMPORT_NET_PW", json: true, acknowledgeKeyReuse: true, workspaceRoot: dir } as any));
     expect(e?.code).toBe("INVALID_PRIVATE_KEY_MATERIAL");
     expect(entryOf("badkey")).toBeUndefined();
   });

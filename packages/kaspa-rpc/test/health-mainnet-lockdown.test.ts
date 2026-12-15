@@ -28,26 +28,29 @@ async function counter(): Promise<{ url: (scheme: string) => string; connections
   return { url: (scheme) => `${scheme}://127.0.0.1:${port}`, connections: () => n };
 }
 
-describe("MAINNET TOTAL LOCKDOWN · O7 · the health check takes the network it uses the node as", () => {
+describe("PHASE 1 MAINNET READS · health check enforces TLS on remote public endpoints and allows loopback / wss reads", () => {
   for (const scheme of ["ws", "http"]) {
-    it(`${scheme}: expectedNetworkId mainnet in any spelling — not ready, MAINNET_CONNECTION_DISABLED, zero connections`, async () => {
-      const c = await counter();
+    it(`${scheme}: non-loopback plaintext public endpoint with expectedNetworkId mainnet is refused (INSECURE_TRANSPORT_FORBIDDEN)`, async () => {
       for (const spelling of ["mainnet", "kaspa", "mainnet-1", "kaspa-mainnet", "MAINNET"]) {
-        const r = await checkKaspaRpcHealth({ url: c.url(scheme), expectedNetworkId: spelling, timeoutMs: 1000 });
+        const r = await checkKaspaRpcHealth({ url: `${scheme}://mainnet.example.invalid:16110`, expectedNetworkId: spelling, timeoutMs: 1000 });
         expect(r.ready, JSON.stringify(r)).toBe(false);
-        expect(`${r.error ?? ""} ${r.lastError ?? ""}`, JSON.stringify(r)).toMatch(/MAINNET_CONNECTION_DISABLED/);
+        expect(`${r.error ?? ""} ${r.lastError ?? ""}`, JSON.stringify(r)).toMatch(/INSECURE_TRANSPORT_FORBIDDEN/);
       }
-      expect(c.connections()).toBe(0);
     });
 
-    it(`${scheme}: waitForKaspaRpcReady returns the refusal at once (never polls to maxWaitMs), zero connections`, async () => {
+    it(`${scheme}: loopback mainnet check connects in Phase 1 when expectedNetworkId is mainnet`, async () => {
       const c = await counter();
+      const r = await checkKaspaRpcHealth({ url: c.url(scheme), expectedNetworkId: "mainnet", timeoutMs: 1000 });
+      expect(r.ready).toBe(false);
+      expect(c.connections()).toBeGreaterThan(0);
+    });
+
+    it(`${scheme}: waitForKaspaRpcReady returns immediately on INSECURE_TRANSPORT_FORBIDDEN without polling`, async () => {
       const started = Date.now();
-      const r = await waitForKaspaRpcReady({ url: c.url(scheme), expectedNetworkId: "mainnet", intervalMs: 250, maxWaitMs: 30_000, timeoutMs: 1000 });
+      const r = await waitForKaspaRpcReady({ url: `${scheme}://mainnet.example.invalid:16110`, expectedNetworkId: "mainnet", intervalMs: 250, maxWaitMs: 30_000, timeoutMs: 1000 });
       expect(Date.now() - started, JSON.stringify(r)).toBeLessThan(5_000);
       expect(r.ready, JSON.stringify(r)).toBe(false);
-      expect(`${r.error ?? ""} ${r.lastError ?? ""}`, JSON.stringify(r)).toMatch(/MAINNET_CONNECTION_DISABLED/);
-      expect(c.connections()).toBe(0);
+      expect(`${r.error ?? ""} ${r.lastError ?? ""}`, JSON.stringify(r)).toMatch(/INSECURE_TRANSPORT_FORBIDDEN/);
     });
   }
 

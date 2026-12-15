@@ -8,12 +8,14 @@ description: "Which HardKAS boundaries are stable, preview or experimental in 1.
 > [claims.generated.md](./claims.generated.md), produced from `packages/sdk` by
 > `pnpm docs:generate-claims`. Anything restated below is prose, not the source.
 
-HardKAS `1.0.1` is a patch of `1.0.0`, the first stable release: stable for local-first development
+HardKAS `1.0.2` is a patch of `1.0.0`, the first stable release: stable for local-first development
 workflows (the boundaries under [Stable](#stable)). From here they follow semantic
 versioning: a change to one of them needs a major version. What is listed under
 Preview and Experimental, and every command whose `--help` does not end in
-`stable`, may still change in a minor release. Mainnet is not a limitation of this
-version: it is blocked by policy, and no flag, option or configuration enables it.
+`stable`, may still change in a minor release. In 1.0.2 mainnet is read-only
+(experimental): HardKAS reads a mainnet node you name and signs and sends nothing
+there, and no flag, option or configuration changes that. 1.0.1 and earlier
+refuse mainnet entirely ([security model](../concepts/security-model.md#mainnet)).
 Stable does not mean ready for production custody.
 
 ## Stable
@@ -45,17 +47,26 @@ These systems exist and are useful, but are still being hardened:
 - Real `simnet`/testnet RPC adapters.
 - Localnet snapshots and fork/replay tooling.
 - Workflow and session orchestration.
+- Covenant shapes other than 1:1 (`hardkas silver covenant start` and `advance`), the SDK's v1 engine from the CLI
+  (`hardkas silver engine`, with `silver engine draft`; `silver deploy|spend --tx-version 1`), KCC-20 tokens
+  (`hardkas kcc`, `hardkas kcc20`, SDK `kcc20`), `hardkas silver test --on-node` and recoverable HD wallets
+  (`hardkas wallet hd`). They are proven on a real simnet node by the repository's suites and were exercised on
+  Testnet-10 in dated maintainer runs with test funds, the last one with 1.0.0
+  ([evidence index](../community/rc-0.13.0-rc.1/EVIDENCE_INDEX.md), rows 39 to 49). None is a corpus capability, and
+  no release check runs on Testnet-10.
+- `hardkas accounts consolidate`: each batch is planned as a payment is (the kaspa-wasm Generator); its dry run only
+  estimates, and its one Testnet-10 run (2026-11-11, with 0.13.0-rc.1) merged four coins.
 
 ## Experimental
 
 These surfaces may change quickly:
 
-- Mainnet-related signing flags and RPC paths. Mainnet is blocked by policy for
-  the 1.0.0 release claim.
+- Mainnet reads (since 1.0.2; HardKAS signs and sends nothing on mainnet). The
+  release claim stays `mainnet = BLOCKED_BY_POLICY`.
 - L2, bridge, MetaMask, KasWare, and sandbox integrations.
 - Chaos, torture, and certification tooling.
-- SilverScript/Toccata behavior beyond the verified localnet baseline (covenant
-  topologies other than 1:1, the unverified SilverScript runner).
+- The unverified SilverScript runner (`hardkas silver test` without `--on-node`): its
+  verdicts are the script engine's (`SCRIPT_VM`), never a node's.
 - `@hardkas/simulator` and its `kaspa-simulator` bin (an approximate model).
 - The L2 extension (`@hardkas/ext-l2`) and the L2 library (`@hardkas/l2`).
   Neither is published (see [Not published](#not-published)).
@@ -138,6 +149,13 @@ The labs, examples and showcase apps of the workspace are private as well.
 - **CLI:** every command's `--help` description ends with its maturity: `stable`,
   `preview`, `alpha`, `experimental`, `research` or `internal`. Only `stable`
   commands are in the release scope. A command without a label is not stable.
+  Where the maturity depends on an option, the description names each one:
+  `silver deploy` and `silver spend` are `stable` as transaction v0 (the default)
+  and `preview` with `--tx-version 1`; `silver test` is `experimental` on the
+  SilverScript runner and `preview` with `--on-node`. `silver covenant genesis`
+  and `transition` are `preview` although the 1:1 covenants they create are in
+  the baseline under [Stable](#stable): the baseline is the behaviour the corpus
+  verifies on a node, and the commands' options may still change.
 - **SDK:** anything reached through `sdk.experimental.*` is experimental by
   construction. Capability probes (`hardkas capabilities --json`) warn on stderr
   that they are internal/experimental.

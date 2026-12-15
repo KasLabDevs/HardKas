@@ -17,8 +17,8 @@ It is part of [Build on your own simnet](./build-on-simnet.md). Before you start
 - your node runs and the workspace points at it ([Run your own simnet node](./simnet-node.md), steps 2 and 4).
 
 > [!WARNING]
-> Everything here happens on your private simnet. HardKAS refuses to sign or
-> broadcast on mainnet. These keys are development keys: never fund them on a
+> Everything here happens on your private simnet. HardKAS never signs on mainnet
+> with a key of its own. These keys are development keys: never fund them on a
 > public network.
 
 ## 1. Create two accounts

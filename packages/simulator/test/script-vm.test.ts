@@ -356,8 +356,47 @@ describe("Kaspa ScriptVM (Full Script Execution Engine)", () => {
       expect(r.success).toBe(true);
     });
 
-    it("the zk precompile fails closed (not reproduced by the simulator)", () => {
-      expect(run([], [Op.ZkPrecompile, Op.True]).code).toBe("SCRIPT_UNSUPPORTED_OPCODE");
+    it("the zk precompile: Groth16 (zk-precompile-node-fixture.test.ts) and RISC Zero succinct (zk-r0-node-fixture.test.ts) run", () => {
+      expect(run([], [Op.ZkPrecompile, Op.True]).error).toContain("attempt to read from empty stack");
+      // tag 0x21 is charged (25 000 000 script units) before its eight items are popped: missing items are the
+      // node's R0Error::TxScript, never an acceptance
+      const r0 = run([], [Op.Data1, 0x21, Op.ZkPrecompile]);
+      expect(r0.success).toBe(false);
+      expect(r0.code).toBe("SCRIPT_ZK_INTEGRITY");
+      expect(r0.error).toContain("ZK Integrity: Txscript error: opcode requires at least 8 but stack has only 0");
+      expect(r0.usedScriptUnits).toBeGreaterThanOrEqual(25_000_000n);
+    });
+
+    it("OpChainblockSeqCommit: upstream script_tests.json vector with lib.rs's MockSeqCommitAccessor, and its errors", () => {
+      const padded = (s: string) => {
+        const b = new Uint8Array(32).fill(0x66); // b'f'
+        b.set(new TextEncoder().encode(s));
+        return b;
+      };
+      const input = padded("input_block");
+      const output = padded("output_root_hash");
+      const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
+      // lib.rs MockSeqCommitAccessor: only input_block is a chain block, its commitment is output_root_hash
+      const seqCommit = {
+        isChainAncestorFromPov: (h: string) => (h === hex(input) ? true : undefined),
+        seqCommitmentWithinDepth: (h: string) => (h === hex(input) ? hex(output) : undefined)
+      };
+      const withAccessor = (sig: number[], lock: number[]) =>
+        ScriptVM.execute(Uint8Array.from(sig), Uint8Array.from(lock), { ...defaultContext, seqCommit });
+      // "'output_root_hashffffffffffffffff' 'input_blockfffffffffffffffffffff'", "0xd4 EQUAL" → OK
+      expect(withAccessor([Op.Data32, ...output, Op.Data32, ...input], [Op.ChainblockSeqCommit, Op.Equal]).success).toBe(true);
+      // TxScriptError texts (crypto/txscript/errors/src/lib.rs)
+      const unknown = padded("other_block");
+      expect(withAccessor([Op.Data32, ...unknown], [Op.ChainblockSeqCommit]).error).toContain(`block ${hex(unknown)} already pruned`);
+      expect(withAccessor([Op.Data1, 7], [Op.ChainblockSeqCommit]).error).toContain("blockhash must be exactly 32 bytes long, got 1 bytes instead");
+      const notSelected = { ...seqCommit, isChainAncestorFromPov: () => false };
+      const r1 = ScriptVM.execute(Uint8Array.from([Op.Data32, ...input]), Uint8Array.of(Op.ChainblockSeqCommit), { ...defaultContext, seqCommit: notSelected });
+      expect(r1.error).toContain(`block ${hex(input)} not selected`);
+      const tooDeep = { ...seqCommit, seqCommitmentWithinDepth: () => undefined };
+      const r2 = ScriptVM.execute(Uint8Array.from([Op.Data32, ...input]), Uint8Array.of(Op.ChainblockSeqCommit), { ...defaultContext, seqCommit: tooDeep });
+      expect(r2.error).toContain(`block ${hex(input)} is too deep`);
+      // no accessor (the opcode is not enabled for the caller): an invalid opcode
+      expect(run([Op.Data32, ...input], [Op.ChainblockSeqCommit]).code).toBe("SCRIPT_INVALID_OPCODE");
     });
   });
 });

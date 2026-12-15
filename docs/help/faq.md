@@ -52,11 +52,15 @@ on Linux only, and the manual and Testnet-10 runs were on Windows 11 x64
 
 ## Can I use HardKAS on mainnet?
 
-No. Mainnet is locked down in this release: no connection to a mainnet node,
-reads included (`MAINNET_CONNECTION_DISABLED`), no signing
-(`MAINNET_SIGNING_DISABLED`), no broadcast (`MAINNET_BROADCAST_DISABLED`), and
-mainnet keys are refused at import and generation. No flag or setting enables
-it. `hardkas artifact verify` checks a mainnet artifact offline only.
+To read it only. Mainnet support is experimental: HardKAS 1.0.2 reads a mainnet
+node you name (`wss://` for a node on another machine), and signs nothing, asks
+no wallet to sign and sends nothing there (`MAINNET_SIGNING_DISABLED`,
+`MAINNET_BROADCAST_DISABLED`); no flag, option, environment variable or
+configuration turns that on. 1.0.1 and earlier refuse mainnet entirely.
+HardKAS never generates, imports or signs with a mainnet key of its own, and
+SilverScript covenants, KCC-20, escrow, ZK and version-1 transactions stay
+refused. HardKAS's tests reach mainnet only through local stand-in nodes
+([security model](../concepts/security-model.md#mainnet)).
 
 ## Can I use testnet-10?
 

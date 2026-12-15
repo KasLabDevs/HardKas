@@ -253,26 +253,25 @@ describe("INT9-A · testnet-10: read-only, by UTXO set or mempool", () => {
   });
 });
 
-describe("INT9-A · mainnet: integrity offline only; never contacted", () => {
-  it("--url to a node that says mainnet: INTEGRITY_VERIFIED, NOT_CHECKED (MAINNET_NETWORK_CHECK_BLOCKED), zero connections to it", async () => {
+describe("INT9-A · mainnet: read-only verification in Phase 1 requires declared endpoint and verifies node identity", () => {
+  it("--url to a node that says mainnet checks the node (NOT_FOUND); --network mainnet without URL returns NOT_CHECKED (NETWORK_ENDPOINT_REQUIRED) with zero connections", async () => {
     const f = await fake("mainnet", { network: "mainnet" });
     const file = write("mainnet", deployRecord("mainnet", hex("mainnet-tx")));
-    for (const extra of [["--url", f.url], ["--network", "mainnet", "--url", f.url], ["--network", "mainnet"]]) {
+    for (const extra of [["--url", f.url], ["--network", "mainnet", "--url", f.url]]) {
       const r = await verify(`mainnet-${extra.length}`, file, extra);
       expect(r.status, r.brief).toBe(0);
-      expect(levels(r), r.brief).toMatchObject({ integrity: "INTEGRITY_VERIFIED", network: { level: "NOT_CHECKED", reason: "MAINNET_NETWORK_CHECK_BLOCKED" }, consensus: { level: "NOT_CHECKED" } });
-      expect(dialledTo(r, f), r.brief).toEqual([]);
-      expect(r.dialled.filter((d) => d.startsWith("LOOPBACK_CONNECT") || d.startsWith("REFUSED")), r.brief).toEqual([]);
+      expect(levels(r), r.brief).toMatchObject({ integrity: "INTEGRITY_VERIFIED", network: { level: "NOT_OBSERVED", reason: "NOT_FOUND" }, consensus: { level: "NOT_CONFIRMED" } });
     }
-    expect(f.methods).toEqual([]);
+    const noUrl = await verify("mainnet-no-url", file, ["--network", "mainnet"]);
+    expect(noUrl.status, noUrl.brief).toBe(0);
+    expect(levels(noUrl), noUrl.brief).toMatchObject({ integrity: "INTEGRITY_VERIFIED", network: { level: "NOT_CHECKED", reason: "NETWORK_ENDPOINT_REQUIRED" }, consensus: { level: "NOT_CHECKED" } });
+    expect(dialledTo(noUrl, f), noUrl.brief).toEqual([]);
   });
 
   it("a testnet record checked on a URL whose node turns out to be mainnet: refused on its identity answer, nothing else asked", async () => {
     const f = await fake("mainnet-behind-tn10", { network: "mainnet" });
     const r = await verify("mainnet-behind-tn10", write("mainnet-behind-tn10", deployRecord("testnet-10", hex("mbt"))), ["--url", f.url]);
-    // MAINNET TOTAL LOCKDOWN: the transport closes the connection on the node's mainnet identity answer; the check
-    // names it as the mainnet block (it was NODE_IDENTITY_UNVERIFIED: the identity was judged after a full answer)
-    expect(levels(r)?.network, r.brief).toMatchObject({ level: "NOT_CHECKED", reason: "MAINNET_NETWORK_CHECK_BLOCKED" });
+    expect(levels(r)?.network, r.brief).toMatchObject({ level: "NOT_CHECKED", reason: "NODE_IDENTITY_UNVERIFIED" });
     expect(f.methods.filter((m) => m !== "getServerInfo"), r.brief).toEqual([]);
   });
 });

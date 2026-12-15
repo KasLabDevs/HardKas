@@ -11,15 +11,37 @@ import { extensionUnavailableError } from "../extensions/refusal.js";
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 
 /**
+ * FINDINGS-CHECK 2026-12-02 · a template id is one plain name (`payment-app`), never a path. It was joined into the
+ * templates path unchecked, so `hardkas create ../.. <dest>` copied any folder the user can read into <dest> (and
+ * `--install` then ran npm install in that copy). Refused before anything is resolved, read or copied.
+ */
+export const TEMPLATE_ID = /^[a-z0-9][a-z0-9-]*$/;
+
+/** A core template is a real directory directly inside the CLI's templates folder: never a link out of it. */
+function coreTemplateDir(root: string, template: string): string | undefined {
+  const candidate = path.join(root, template);
+  if (!fs.existsSync(candidate)) return undefined;
+  const real = fs.realpathSync.native(candidate);
+  if (path.dirname(real) !== fs.realpathSync.native(root) || !fs.statSync(real).isDirectory()) {
+    throw new Error(`Template '${template}' does not resolve to a directory of ${root} (it resolves to ${real}). Nothing was copied.`);
+  }
+  return real;
+}
+
+/**
  * L2-EXT stage 2 (design §3.7): a template id is the core's, else a loaded extension's; one a known extension provides
  * while it is not loaded is a typed refusal that copies nothing. An id in both places is a programming error.
  */
 function resolveTemplate(template: string, extensions: ExtensionRegistry): { dir: string; nextSteps?: readonly string[] } {
-  const possiblePaths = [
-    path.join(__dirname, "../templates", template), // from dist
-    path.join(__dirname, "../../templates", template) // from src/commands
+  const roots = [
+    path.join(__dirname, "../templates"), // from dist
+    path.join(__dirname, "../../templates") // from src/commands
   ];
-  const core = possiblePaths.find((p) => fs.existsSync(p));
+  let core: string | undefined;
+  for (const root of roots) {
+    core = coreTemplateDir(root, template);
+    if (core) break;
+  }
   const fromExtensions = extensions.loaded.flatMap((ext) => (ext.extension.templates?.() ?? []).filter((t) => t.id === template));
   if (core && fromExtensions.length > 0) {
     throw new Error(`Template '${template}' is defined by both the core and an extension.`);
@@ -45,8 +67,16 @@ export function registerCreateCommand(program: Command, extensions: ExtensionReg
     .option("--json", "Output results as JSON", false)
     .action(async (template: string, dest: string, options: any) => {
       try {
+        if (!TEMPLATE_ID.test(template)) {
+          const { HardkasCliError, HardkasExitCode } = await import("../cli-errors.js");
+          throw new HardkasCliError(
+            "TEMPLATE_ID_INVALID",
+            `'${template}' is not a template id: an id is one plain name (lowercase letters, digits and '-', e.g. payment-app), never a path. Nothing was copied.`,
+            { exitCode: HardkasExitCode.USAGE_ERROR }
+          );
+        }
         const destDir = path.resolve(process.cwd(), dest);
-        
+
         // In dist, we are at packages/cli/dist/index.js (or similar); the templates ship in packages/cli/templates.
         const resolved = resolveTemplate(template, extensions);
         const templateDir = resolved.dir;

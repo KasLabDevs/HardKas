@@ -95,12 +95,14 @@ describe("Mempool (Double-Spend Protection & Priority)", () => {
     const utxo = utxoOf(1);
     ledger.addUtxo(utxo);
 
-    expect(mempool.submitTransaction(createSignedTx(utxo, 50_000_000n, 300_000n), ledger, 100n).ok).toBe(true);
+    const first = mempool.submitTransaction(createSignedTx(utxo, 50_000_000n, 300_000n), ledger, 100n);
+    expect(first.ok).toBe(true);
     const res2 = mempool.submitTransaction(createSignedTx(utxo, 60_000_000n, 310_000n), ledger, 100n);
     expect(res2.ok).toBe(false);
-    if (!res2.ok) {
-      expect(res2.code).toBe("RejectMempoolDoubleSpend");
-      expect(res2.error).toContain("already spent by unconfirmed mempool transaction");
+    if (!res2.ok && first.ok) {
+      // RuleError::RejectDoubleSpendInMempool, the node's text (mining/errors/src/mempool.rs)
+      expect(res2.code).toBe("RejectDoubleSpendInMempool");
+      expect(res2.error).toBe(`output (${utxo.transactionId}, 0) already spent by transaction ${first.transactionId} in the mempool`);
     }
   });
 
@@ -184,7 +186,11 @@ describe("SIM-08 · masses and the relay fee as rusty-kaspad 2.1.0 (through @har
       ]);
       const res = new Mempool().submitTransaction(tx, ledger, 100n);
       expect(res.ok).toBe(ok);
-      if (!res.ok) expect(res.code).toBe("RejectInsufficientFee");
+      // NonStandardError::RejectInsufficientComputeFee through RejectNonStandard (check_transaction_standard.rs)
+      if (!res.ok) {
+        expect(res.code).toBe("RejectNonStandard");
+        expect(res.error).toMatch(new RegExp(`is not standard: transaction has ${fee} fees which is under the required amount of ${RELAY_FEE_1_IN_2_OUT} for compute mass 2036$`));
+      }
     }
   });
 
@@ -253,7 +259,7 @@ describe("SIM-09 · a chain of unconfirmed transactions", () => {
     };
   }
 
-  it("a child may spend an output of a parent still in the mempool; blocks take the parent first", () => {
+  it("a child may spend an output of a parent still in the mempool; a block takes the parent, the next block the child", () => {
     const ledger = new UtxoLedger();
     const mempool = new Mempool();
     const funding: SimulatorUtxo = {
@@ -288,13 +294,17 @@ describe("SIM-09 · a chain of unconfirmed transactions", () => {
     expect(c.ok).toBe(true);
     if (!c.ok) return;
 
-    const selected = mempool.selectTransactionsForBlock().map((m) => m.transactionId);
-    expect(selected).toEqual([p.transactionId, c.transactionId]);
+    // rusty-kaspa's block template draws only ready transactions (no input from another mempool transaction): the child
+    // waits for the block after its parent's, as on a simnet node (P then C in two consecutive blocks); a block holding
+    // both would be invalid (ChainedTransaction)
+    expect(mempool.selectTransactionsForBlock().map((m) => m.transactionId)).toEqual([p.transactionId]);
+    mempool.removeTransaction(p.transactionId);
+    expect(mempool.selectTransactionsForBlock().map((m) => m.transactionId)).toEqual([c.transactionId]);
 
     // the parent's output, once spent by the child, cannot be spent again
     const again = payFrom(bob, parentOut, alice.scriptPublicKey, 2_000_000_000n, 400_000n);
     const d = mempool.submitTransaction(again, ledger, 100n);
     expect(d.ok).toBe(false);
-    if (!d.ok) expect(d.code).toBe("RejectMempoolDoubleSpend");
+    if (!d.ok) expect(d.code).toBe("RejectDoubleSpendInMempool");
   });
 });

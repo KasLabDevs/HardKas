@@ -129,7 +129,8 @@ describe("P36 · accounts real import takes no mainnet key while mainnet is lock
     testAddress = kp.toAddress("testnet-10").toString();
   });
   const imp = (name: string, address: string, extra: string[] = [], env: Record<string, string> = {}) =>
-    run(["accounts", "real", "import", "--name", name, "--address", address, "--private-key-env", "HK_P36_KEY", "--password-env", "HK_P36_PW", ...extra, "--json"], ws, { HK_P36_KEY: mainKey, ...env });
+    // MA-01: acknowledged in every call, so the controls import and the acknowledgement is seen not to lift the refusal
+    run(["accounts", "real", "import", "--name", name, "--address", address, "--private-key-env", "HK_P36_KEY", "--password-env", "HK_P36_PW", "--acknowledge-key-reuse", ...extra, "--json"], ws, { HK_P36_KEY: mainKey, ...env });
 
   it("a mainnet address (no --network: it names mainnet by itself), encrypted or plaintext: refused, the key written nowhere", () => {
     const before = snapshot(ws);

@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { MAINNET_TRANSACTIONS_ENABLED } from "@hardkas/core";
 import { assertBroadcastNetworkAllowed } from "../src/broadcast-guard.js";
 
 describe("assertBroadcastNetworkAllowed", () => {
@@ -11,41 +12,38 @@ describe("assertBroadcastNetworkAllowed", () => {
     ).not.toThrow();
   });
 
-  it("should block mainnet (always rejected: MAINNET_BROADCAST_DISABLED)", () => {
+  // Mainnet signing and sending are off in this release: these tests run in the internal validation profile (node scripts/mainnet-sends-validation.mjs).
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("should allow same mainnet network when Phase 2 external-wallet broadcast is enabled", () => {
     expect(() =>
       assertBroadcastNetworkAllowed({
         artifactNetworkId: "mainnet",
         selectedNetwork: "mainnet"
       })
-    ).toThrow(/Mainnet broadcast is disabled in HardKAS/);
+    ).not.toThrow();
   });
 
-  it("should block mainnet even if only artifact is mainnet", () => {
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("should reject cross-network broadcast when artifact is mainnet and selected is devnet", () => {
     expect(() =>
       assertBroadcastNetworkAllowed({
         artifactNetworkId: "kaspa",
         selectedNetwork: "devnet"
       })
-    ).toThrow(/Mainnet broadcast is disabled in HardKAS/);
+    ).toThrow(/Network mismatch/);
   });
 
-  it("should block mainnet-like aliases", () => {
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("should allow matching mainnet aliases when Phase 2 external-wallet broadcast is enabled", () => {
     expect(() =>
       assertBroadcastNetworkAllowed({
         artifactNetworkId: "kaspa-mainnet",
         selectedNetwork: "kaspa-mainnet"
       })
-    ).toThrow(/Mainnet broadcast is disabled in HardKAS/);
+    ).not.toThrow();
   });
 
-  it("the refusal is typed MAINNET_BROADCAST_DISABLED (the policy shared with the SDK)", () => {
-    let err: any;
-    try {
-      assertBroadcastNetworkAllowed({ artifactNetworkId: "mainnet", selectedNetwork: "mainnet" });
-    } catch (e) {
-      err = e;
-    }
-    expect(err?.code).toBe("MAINNET_BROADCAST_DISABLED");
+  it.runIf(MAINNET_TRANSACTIONS_ENABLED)("should accept canonical mainnet and kaspa-mainnet alias equivalence", () => {
+    expect(() =>
+      assertBroadcastNetworkAllowed({ artifactNetworkId: "kaspa-mainnet", selectedNetwork: "mainnet" })
+    ).not.toThrow();
   });
 
   it("should fail on network mismatch", () => {

@@ -1,6 +1,6 @@
 import {
   HardkasError,
-  assertMainnetTransactionsDisabled,
+  assertNoHardkasKeyOnMainnet,
   base64ToBytes,
   bytesToHex,
   bytesToUtf8,
@@ -71,7 +71,7 @@ export function preflightNativePsktSign(input: NativePsktSignPreflightInput): { 
   if (typeof input.networkId !== "string" || input.networkId.trim() === "") {
     throw refuse("PSKT_NETWORK_REQUIRED", "The native PSKT signer needs the session's network (a PSKT does not say it).");
   }
-  assertMainnetTransactionsDisabled("sign", [input.networkId], "native PSKT signer");
+  assertNoHardkasKeyOnMainnet([input.networkId], "native PSKT signer");
   const indexes = input.inputIndexes;
   if (!Array.isArray(indexes) || indexes.length === 0) {
     throw refuse("PSKT_SIGNING_INPUTS_REQUIRED", "inputIndexes cannot be empty.");

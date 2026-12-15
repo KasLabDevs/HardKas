@@ -35,7 +35,7 @@ export interface L2WriteGuardInput {
   /** The chain ID the transaction is (or will be) signed for. */
   readonly chainId: number;
   readonly profile?: L2NetworkProfile | undefined;
-  /** Must be exactly `true` to sign/broadcast on mainnet. Never inferred. */
+  /** No effect, kept for compatibility: a mainnet chain is always refused (L2_MAINNET_WRITE_BLOCKED), with or without it. */
   readonly allowMainnet?: boolean | undefined;
   /** Human-readable operation, for the error message. */
   readonly operation: string;
@@ -47,7 +47,7 @@ export interface L2WriteGuardInput {
  * - invalid chain ID,
  * - profile write policy "disabled",
  * - chain ID different from the profile's,
- * - mainnet without `allowMainnet === true`.
+ * - mainnet, always (`allowMainnet` has no effect).
  */
 export function assertL2WriteAllowed(input: L2WriteGuardInput): void {
   const chainId = assertValidChainId(input.chainId);
@@ -69,15 +69,15 @@ export function assertL2WriteAllowed(input: L2WriteGuardInput): void {
     );
   }
 
-  // MAINNET TOTAL LOCKDOWN (owner decision 2026-11-09, @hardkas/core mainnet-policy): an L2 mainnet (Igra mainnet settles
-  // on Kaspa mainnet) is never signed for or broadcast to. `allowMainnet: true` / `--allow-mainnet` no longer authorize
-  // it: they are kept for compatibility and have no effect.
+  // MAINNET POLICY (owner decision 2026-11-09, @hardkas/core mainnet-policy): an L2 mainnet (Igra mainnet settles on
+  // Kaspa mainnet) is never signed for or broadcast to, whatever the L1 mainnet switches say (reads on, signing and sending off in this release).
+  // `allowMainnet: true` / `--allow-mainnet` no longer authorize it: they are kept for compatibility and have no effect.
   if (isMainnetNetwork(chainId, profile)) {
     throw new L2SafetyError(
       "L2_MAINNET_WRITE_BLOCKED",
       `${input.operation} refused: chain ID ${chainId} is a MAINNET network` +
         (profile ? ` (profile '${profile.name}')` : "") +
-        ". Mainnet is locked down in HardKAS (no signature, no broadcast, no connection); allowMainnet / --allow-mainnet " +
+        ". HardKAS keeps L2 mainnet off (no signature, no broadcast, no connection); allowMainnet / --allow-mainnet " +
         "have no effect. Use a local or test network.",
       { chainId, profile: profile?.name, allowMainnetIgnored: input.allowMainnet === true }
     );
@@ -98,7 +98,7 @@ export function assertL2WriteAllowed(input: L2WriteGuardInput): void {
 }
 
 /**
- * MAINNET TOTAL LOCKDOWN · the read side of the L2 guard: an L2 RPC client bound to a mainnet profile or chain never
+ * MAINNET POLICY · the read side of the L2 guard: an L2 RPC client bound to a mainnet profile or chain never
  * sends a request (MAINNET_CONNECTION_DISABLED, nothing contacted); an `eth_chainId` answer naming a mainnet chain
  * ends the client (see EvmJsonRpcClient).
  */
@@ -108,8 +108,8 @@ export function assertL2ConnectionAllowed(input: { chainId?: number | undefined;
     "MAINNET_CONNECTION_DISABLED",
     `${input.operation} refused: chain ID ${input.chainId ?? "?"}` +
       (input.profile ? ` (profile '${input.profile.name}')` : "") +
-      " is a MAINNET network. Mainnet connections are disabled in HardKAS, reads included; no flag, option or configuration " +
-      "enables them (allowMainnet included). Nothing was contacted.",
+      " is a MAINNET network. HardKAS does not connect to an L2 mainnet, reads included; no flag, option or configuration " +
+      "enables it (allowMainnet included). Nothing was contacted.",
     { chainId: input.chainId, profile: input.profile?.name }
   );
 }

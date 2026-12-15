@@ -1,4 +1,4 @@
-import { HardkasError, assertMainnetTransactionsDisabled } from "@hardkas/core";
+import { HardkasError, assertNoHardkasKeyOnMainnet } from "@hardkas/core";
 import { covenantIdOf } from "@hardkas/tx-builder";
 import { RealTxSigner, RealTxSigningInput, RealTxSigningResult } from "./real-signer.js";
 import { loadKaspaWasm } from "./signer-backend.js";
@@ -18,8 +18,7 @@ export class KaspaSdkRealTxSigner implements RealTxSigner {
   async sign(input: RealTxSigningInput): Promise<RealTxSigningResult> {
     const { plan, account } = input;
 
-    assertMainnetTransactionsDisabled(
-      "sign",
+    assertNoHardkasKeyOnMainnet(
       [(plan as any)?.networkId, (plan as any)?.execution?.network, (account as any)?.network],
       "KaspaSdkRealTxSigner"
     );

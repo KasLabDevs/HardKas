@@ -106,7 +106,7 @@ describe("ECDSA spends · the payment preflight", () => {
 
   it("PE-4 an ECDSA signature with another sighash type than ALL: PREFLIGHT_SIGNATURE_UNVERIFIABLE (fail closed, as for Schnorr)", async () => {
     const f = payment();
-    const single = "41" + signKaspaInputEcdsa({ tx: f.view.tx, inputIndex: 0, utxo: f.view.utxos[0]!, privateKey: f.ecdsaKey, hashType: 0x04 });
+    const single = "41" + signKaspaInputEcdsa({ tx: f.view.tx, inputIndex: 0, utxo: f.view.utxos[0]!, privateKey: f.ecdsaKey, hashType: 0x04, allowUnsafeHashType: true });
     const r = await check(f, withScript(f.raw, 0, single));
     expect(r.error?.code).toBe("PREFLIGHT_SIGNATURE_UNVERIFIABLE");
     expect(String(r.error?.message)).toMatch(/SIGHASH_ALL only/);

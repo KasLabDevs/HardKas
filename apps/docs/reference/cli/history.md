@@ -10,7 +10,7 @@ description: "Reference for the hardkas history command, with its arguments, opt
 
 ### Synopsis (Generated)
 
-**Purpose:** The history of an address over a bounded window of a Kaspa node's selected chain: every transaction accepted in it that pays the address or spends an output of it, with its depth; this workspace's own records merged in. The result says what the window covered and what it did not. Read-only; mainnet is refused
+**Purpose:** The history of an address over a bounded window of a Kaspa node's selected chain: every transaction accepted in it that pays the address or spends an output of it, with its depth; this workspace's own records merged in. The result says what the window covered and what it did not. Read-only (public endpoints require wss://)
 
 #### Arguments
 
@@ -26,6 +26,7 @@ description: "Reference for the hardkas history command, with its arguments, opt
 - `--timeout &lt;seconds&gt;`: Deadline for the whole read (default 60, at most 600): a window cut short by it says so
 - `--network &lt;name&gt;`: Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet)
 - `--url &lt;url&gt;`: Node wRPC (JSON) endpoint
+- `--insecure-transport`: Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE)
 - `--no-workspace-records`: Do not merge this workspace's own records (submissions, receipts) into the history
 - `--json` (Default: `false`): Output as JSON
 

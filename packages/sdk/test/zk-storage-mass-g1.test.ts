@@ -63,7 +63,7 @@ const EXPECTED: Array<{ name: string; payout: bigint; change?: bigint; fits: boo
 describe("G1 · the node's floor and storage limit for a ZK spend", () => {
   it("the floor is the node's: for the official vector to a P2PK payout, compute mass 161,527 g and 16,152,700 sompi, as rusty-kaspad reported", () => {
     // fixtures/toccata-v2/zk/r0-groth16-official/evidence.json: "under the required amount of 16152700 for compute mass 161527"
-    const scripts = buildR0Groth16Scripts({ ...official });
+    const scripts = buildR0Groth16Scripts({ ...official, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     const t = buildR0Groth16Transaction({
       scripts,
       utxo: { transactionId: "11".repeat(32), index: 0, amountSompi: 2n * KAS },
@@ -144,7 +144,7 @@ describe("G1 · buildR0Groth16Scripts (output-bound) measures the funded spend a
 });
 
 describe("G1 · buildR0Groth16Transaction: the node's floor and storage limit, both lock modes", () => {
-  const proofOnly = buildR0Groth16Scripts({ ...official });
+  const proofOnly = buildR0Groth16Scripts({ ...official, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
 
   for (const a of AMOUNTS) {
     it(`proof-only, a payout of ${label(a)} at the recommended fee: ${a >= KAS / 50n ? "ok, no floor warning" : "ZK_TX_EXCEEDS_BLOCK_STORAGE_MASS_LIMIT"}`, () => {
@@ -241,7 +241,7 @@ function handBuiltBoundLock(outputs: Array<{ address: string; amountSompi: bigin
   sb.addOp(k.Opcodes.OpVerify);
   sb.addOp(k.Opcodes.OpTrue);
   const redeemScript = String(sb.drain()).toLowerCase();
-  const proof = buildR0Groth16Scripts({ ...official }).preparedProof;
+  const proof = buildR0Groth16Scripts({ ...official, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true }).preparedProof;
   const sig = new k.ScriptBuilder();
   sig.addData(Buffer.from(official.journalHash, "hex"));
   sig.addData(Buffer.from(proof, "hex"));
@@ -281,7 +281,7 @@ describe("G1 · verifyR0Groth16Scripts refuses a canonical lock whose cheapest s
       ok: true,
       imageId: official.imageId,
       journalHash: official.journalHash,
-      preparedProof: buildR0Groth16Scripts({ ...official }).preparedProof,
+      preparedProof: buildR0Groth16Scripts({ ...official, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true }).preparedProof,
       ...lock,
       p2shScriptPublicKey: { version: p2sh.version, script: p2sh.script },
       p2shAddresses: { simnet: k.addressFromScriptPublicKey(p2sh, "simnet").toString() },

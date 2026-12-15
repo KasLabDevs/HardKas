@@ -25,8 +25,8 @@ const norm = (u: string) => u.trim().replace(/\/+$/, "").replace("://localhost:"
 export async function resolveL1NodeTarget(network: string, url: string | undefined): Promise<L1NodeTarget> {
   const { loadHardkasConfig, resolveNodeEndpoint, isPublicKaspaNetwork } = await import("@hardkas/config");
   const { nodeRpcUrl, isMainnetNetworkId, declaredNetworkIdOf, MAINNET_CONNECTION_DISABLED, mainnetConnectionDisabledMessage } = await import("@hardkas/core");
-  // INT9-A: never mainnet, whatever the caller checked (defence in depth: nothing is loaded or contacted). MAINNET TOTAL
-  // LOCKDOWN: the command never gets as far as signing — its first step is the node, so the refusal is the connection
+  // INT9-A: never mainnet, whatever the caller checked (defence in depth: nothing is loaded or contacted). MAINNET
+  // POLICY: the command never gets as far as signing — its first step is the node, so the refusal is the connection
   // one (MAINNET_CONNECTION_DISABLED; it was MAINNET_TRANSACTIONS_DISABLED), for the name asked and what it declares
   const mainnetRefusal = () =>
     new HardkasCliError(MAINNET_CONNECTION_DISABLED, mainnetConnectionDisabledMessage(`the node of ${network}; nothing was loaded, signed or sent`), {
@@ -34,11 +34,15 @@ export async function resolveL1NodeTarget(network: string, url: string | undefin
     });
   if (isMainnetNetworkId(network)) throw mainnetRefusal();
   const { config } = await loadHardkasConfig({ workspaceRoot: process.cwd() });
-  if (isMainnetNetworkId(declaredNetworkIdOf(config, network))) throw mainnetRefusal();
-  if (isPublicKaspaNetwork(network) && !((config as any).network?.allowPublic === true && (config as any).experimental === true)) {
+  const declared = declaredNetworkIdOf(config, network) ?? network;
+  if (isMainnetNetworkId(declared)) throw mainnetRefusal();
+  // FOLLOWUP-CHECK 2026-12-02 (2): the public opt-in is decided on the network the name declares, like mainnet above.
+  // An alias of testnet-10 skipped it and was stopped only later, by the node's identity (expected the alias, the node
+  // said testnet-10): the right refusal now, before anything is contacted.
+  if (isPublicKaspaNetwork(declared) && !((config as any).network?.allowPublic === true && (config as any).experimental === true)) {
     throw new HardkasCliError(
       "PUBLIC_NETWORK_BLOCKED",
-      `${network} needs the same opt-in as payments there: experimental: true and network.allowPublic: true in hardkas.config.ts. Nothing was done.`,
+      `${network}${declared !== network ? ` (${declared})` : ""} needs the same opt-in as payments there: experimental: true and network.allowPublic: true in hardkas.config.ts. Nothing was done.`,
       { exitCode: HardkasExitCode.POLICY_DENIED }
     );
   }

@@ -48,6 +48,11 @@ export interface TxStatusPolicy {
   /** Blue-score depth at which `isConfirmed(policy)` answers true. */
   readonly minConfirmations: number;
   readonly confirmationUnit: "blue-score";
+  /**
+   * MB-05: minimum number of independent observers that must agree before `FINALIZED` is declared
+   * (default 1; pass 2 on mainnet to require multi-observer corroboration).
+   */
+  readonly minObserversForFinality?: number;
 }
 
 /**
@@ -86,6 +91,10 @@ export interface ObserverHistory {
   finality?: DerivedTxStatus["finality"];
   latestPoint: { sinkHash: string; sinkBlueScore: string; virtualDaaScore: string };
   observationArtifactIds: string[];
+  /** MB-05: latest reported sync flag for this observer, if any. */
+  isSynced?: boolean;
+  /** MB-05: count of observations skipped for chain/finality status promotion because `observer.isSynced === false`. */
+  unsyncedObservationsIgnored?: number;
   reasons: string[];
 }
 
@@ -106,7 +115,23 @@ export interface DerivedTxStatus {
   /** Each observer's own history; the top-level status is a combination of these, never a merge of their timelines. */
   perObserver: ObserverHistory[];
   /** The observer(s) whose evidence decided; descriptions, never node identities (D-Q1.a interim). */
-  observers: Array<{ observerId: string; kind: "rpc" | "synthetic"; networkId: string; serverVersion?: string; description: string }>;
+  observers: Array<{
+    observerId: string;
+    kind: "rpc" | "synthetic";
+    networkId: string;
+    serverVersion?: string;
+    isSynced?: boolean;
+    transport?: "tls" | "plaintext";
+    description: string;
+  }>;
+  /** MB-05: explicit provenance scope for read-only consumers (single-observer vs multi-observer). */
+  trust?: {
+    scope: "single-observer" | "multi-observer";
+    observerCount: number;
+    corroboratedFinality: boolean;
+    unsyncedObservationsIgnored: number;
+    transport?: Array<"tls" | "plaintext">;
+  };
   evidence: {
     submissionArtifactId?: string;
     observationArtifactIds: string[];
@@ -274,7 +299,8 @@ function deriveObserverHistory(observerId: string, group: ValidObservation[], po
   const sorted = [...group].sort(byPoint);
   const ids = sorted.map((x) => x.artifactId);
   const latest = sorted[sorted.length - 1]!;
-  const base = { observerId, latestPoint: pointOf(latest), observationArtifactIds: ids };
+  const latestSynced = latest.o.observer.isSynced;
+  let unsyncedCount = 0;
 
   const accepted = new Map<string, ValidObservation>();
   const everAccepted = new Set<string>();
@@ -282,13 +308,23 @@ function deriveObserverHistory(observerId: string, group: ValidObservation[], po
   let lastRemoval: ValidObservation | undefined;
   for (const x of sorted) {
     const f = x.o.finding;
+    const isUnsynced = x.o.observer.isSynced === false;
+    if (isUnsynced) {
+      unsyncedCount++;
+      // MB-05: never upgrade acceptance, confirmation, or finality from an unsynced node observation
+      if (f.type === "chain_accepted" || f.type === "finality_reached") continue;
+    }
     if (f.type === "chain_accepted") {
       if (f.removedAcceptingBlockHash !== undefined) {
         // One answer said both: the previous accepting block left this observer's selected chain, and
         // this block accepts the transaction. The acceptance moved; nothing was reorganised out.
         if (finalized && finalized.o.finding.type === "finality_reached" && finalized.o.finding.acceptingBlockHash === f.removedAcceptingBlockHash) {
           return {
-            ...base,
+            observerId,
+            latestPoint: pointOf(latest),
+            observationArtifactIds: ids,
+            ...(latestSynced !== undefined ? { isSynced: latestSynced } : {}),
+            ...(unsyncedCount > 0 ? { unsyncedObservationsIgnored: unsyncedCount } : {}),
             status: "CONFLICTING_OBSERVATIONS",
             reasons: [`this observer reported block ${f.removedAcceptingBlockHash} final and later replaced on its selected chain by ${f.acceptingBlockHash}: its own history is incoherent`]
           };
@@ -304,7 +340,11 @@ function deriveObserverHistory(observerId: string, group: ValidObservation[], po
     } else if (f.type === "chain_removed") {
       if (finalized && finalized.o.finding.type === "finality_reached" && finalized.o.finding.acceptingBlockHash === f.acceptingBlockHash) {
         return {
-          ...base,
+          observerId,
+          latestPoint: pointOf(latest),
+          observationArtifactIds: ids,
+          ...(latestSynced !== undefined ? { isSynced: latestSynced } : {}),
+          ...(unsyncedCount > 0 ? { unsyncedObservationsIgnored: unsyncedCount } : {}),
           status: "CONFLICTING_OBSERVATIONS",
           reasons: [`this observer reported block ${f.acceptingBlockHash} final and later removed from its selected chain: its own history is incoherent`]
         };
@@ -313,6 +353,13 @@ function deriveObserverHistory(observerId: string, group: ValidObservation[], po
       if (everAccepted.has(f.acceptingBlockHash)) lastRemoval = x;
     }
   }
+  const base: Omit<ObserverHistory, "status" | "reasons"> = {
+    observerId,
+    latestPoint: pointOf(latest),
+    observationArtifactIds: ids,
+    ...(latestSynced !== undefined ? { isSynced: latestSynced } : {}),
+    ...(unsyncedCount > 0 ? { unsyncedObservationsIgnored: unsyncedCount } : {})
+  };
   if (finalized && finalized.o.finding.type === "finality_reached") {
     const f = finalized.o.finding;
     return {
@@ -381,7 +428,15 @@ function deriveObserverHistory(observerId: string, group: ValidObservation[], po
   if (f.type === "pruned_unobservable") {
     return { ...base, status: "UNOBSERVABLE_PRUNED", reasons: [`this observer can no longer observe the transaction: ${f.reason}`] };
   }
-  return { ...base, status: "NO_CLAIM", reasons: ["absence from the mempool or from the scanned chain window is not evidence of anything by itself"] };
+  return {
+    ...base,
+    status: "NO_CLAIM",
+    reasons: [
+      unsyncedCount > 0
+        ? "unsynced observer (isSynced=false) cannot establish acceptance or finality; absence or stale state is not evidence"
+        : "absence from the mempool or from the scanned chain window is not evidence of anything by itself"
+    ]
+  };
 }
 
 const POSITIVE = new Set<ObserverHistoryStatus>(["FINALIZED", "CONFIRMED", "ACCEPTED"]);
@@ -414,6 +469,8 @@ export function deriveTxStatus(input: {
           kind: x.o.observer.kind,
           networkId: x.o.observer.networkId,
           ...(x.o.observer.serverVersion ? { serverVersion: x.o.observer.serverVersion } : {}),
+          ...(x.o.observer.isSynced !== undefined ? { isSynced: x.o.observer.isSynced } : {}),
+          ...(x.o.observer.transport !== undefined ? { transport: x.o.observer.transport } : {}),
           description: x.o.observer.description
         });
       }
@@ -427,21 +484,39 @@ export function deriveTxStatus(input: {
     perObserver: ObserverHistory[],
     reasons: string[],
     extra: Partial<DerivedTxStatus> = {}
-  ): DerivedTxStatus => ({
-    txId: input.txId,
-    status,
-    policy,
-    perObserver,
-    observers: observersOf(decidedBy),
-    evidence: {
-      ...(submission.kind !== "none" ? { submissionArtifactId: submission.artifactId } : {}),
-      observationArtifactIds: decidedBy.map((x) => x.artifactId).sort(),
-      ignored
-    },
-    reasons,
-    isFinal: status === "FINALIZED",
-    ...extra
-  });
+  ): DerivedTxStatus => {
+    const observers = observersOf(decidedBy);
+    const unsyncedObservationsIgnored = perObserver.reduce((sum, h) => sum + (h.unsyncedObservationsIgnored ?? 0), 0);
+    const transports = Array.from(
+      new Set(observers.map((o) => o.transport).filter((t): t is "tls" | "plaintext" => t !== undefined))
+    );
+    // R-5 (review of the mainnet branch): finality is corroborated only when two or more observers each saw it in their
+    // own history. Two observers that agree on the accepting block while only one of them reached the finality depth
+    // corroborate the acceptance, not the finality (this said `true` for them until 2026-12-13).
+    const observersThatSawFinality = new Set(perObserver.filter((h) => h.status === "FINALIZED").map((h) => h.observerId)).size;
+    return {
+      txId: input.txId,
+      status,
+      policy,
+      perObserver,
+      observers,
+      trust: {
+        scope: observers.length >= 2 ? "multi-observer" : "single-observer",
+        observerCount: observers.length,
+        corroboratedFinality: status === "FINALIZED" && observersThatSawFinality >= 2,
+        unsyncedObservationsIgnored,
+        ...(transports.length > 0 ? { transport: transports } : {})
+      },
+      evidence: {
+        ...(submission.kind !== "none" ? { submissionArtifactId: submission.artifactId } : {}),
+        observationArtifactIds: decidedBy.map((x) => x.artifactId).sort(),
+        ignored
+      },
+      reasons,
+      isFinal: status === "FINALIZED",
+      ...extra
+    };
+  };
 
   // Synthetic evidence never mixes with network evidence (IC-2′.7).
   const synthetic = valid.filter((x) => x.o.finding.type === "synthetic_executed");
@@ -504,13 +579,25 @@ export function deriveTxStatus(input: {
       : undefined;
     const confirmations = { blue: minBlue.toString(), ...(minDaa ? { daa: minDaa } : {}), unit: "blue-score" as const };
     const agreement = current.length > 1 ? ` (${current.length} observers agree on block ${block})` : "";
-    if (finalizedBy.length > 0) {
+    const minObserversForFinality = policy.minObserversForFinality ?? 1;
+    if (finalizedBy.length > 0 && finalizedBy.length >= minObserversForFinality) {
       const h = finalizedBy[0]!;
       return result("FINALIZED", obsOf(current), histories, [`${h.reasons[0]}${agreement}`], {
         acceptingBlockHash: block,
         confirmations,
         ...(h.finality ? { finality: h.finality } : {})
       });
+    }
+    if (finalizedBy.length > 0 && finalizedBy.length < minObserversForFinality) {
+      return result(
+        "CONFIRMED",
+        obsOf(current),
+        histories,
+        [
+          `accepted by chain block ${block} with ${minBlue.toString()} blue-score confirmations (single-observer finality depth reached, awaiting ≥ ${minObserversForFinality} independent observers before FINALIZED)`
+        ],
+        { acceptingBlockHash: block, confirmations }
+      );
     }
     const confirmed = minBlue >= BigInt(policy.minConfirmations);
     const reason = confirmed

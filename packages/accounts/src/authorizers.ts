@@ -1,5 +1,5 @@
 import { TxPlanArtifact } from "@hardkas/artifacts";
-import { assertMainnetTransactionsDisabled, getNetworkPrefix } from "@hardkas/core";
+import { assertNoHardkasKeyOnMainnet, getNetworkPrefix } from "@hardkas/core";
 
 export interface TxInputAuthorizationContext {
   readonly inputIndex: number;
@@ -44,8 +44,7 @@ function assertAuthorizerNetworkAllowed(
   extra: readonly unknown[] = []
 ): void {
   const planInput = (plan as any)?.inputs?.[inputIndex];
-  assertMainnetTransactionsDisabled(
-    "sign",
+  assertNoHardkasKeyOnMainnet(
     [(plan as any)?.networkId, (plan as any)?.execution?.network, planInput?.networkId, ...extra],
     caller
   );

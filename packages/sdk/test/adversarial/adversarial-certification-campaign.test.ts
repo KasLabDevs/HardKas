@@ -152,7 +152,9 @@ describe("Adversarial Campaign · Toccata KIP-16 & Script Construction (Fase B)"
     const res1 = buildR0Groth16Scripts({
       imageId: "not-a-valid-hex-string!!",
       journalHash: officialJournalHash,
-      receiptHex
+      receiptHex,
+      bindingPolicy: { mode: "proof-only" },
+      acknowledgeImageIdOnlyLock: true
     });
     expect(res1.ok).toBe(false);
     expect(res1.issues.some((i) => i.code === "ZK_INVALID_IMAGE_ID")).toBe(true);
@@ -160,7 +162,9 @@ describe("Adversarial Campaign · Toccata KIP-16 & Script Construction (Fase B)"
     const res2 = buildR0Groth16Scripts({
       imageId: officialImageId,
       journalHash: "short_hex",
-      receiptHex
+      receiptHex,
+      bindingPolicy: { mode: "proof-only" },
+      acknowledgeImageIdOnlyLock: true
     });
     expect(res2.ok).toBe(false);
     expect(res2.issues.some((i) => i.code === "ZK_INVALID_JOURNAL_HASH")).toBe(true);
@@ -170,7 +174,9 @@ describe("Adversarial Campaign · Toccata KIP-16 & Script Construction (Fase B)"
     const res = buildR0Groth16Scripts({
       imageId: officialImageId,
       journalHash: officialJournalHash,
-      receiptHex: "1234"
+      receiptHex: "1234",
+      bindingPolicy: { mode: "proof-only" },
+      acknowledgeImageIdOnlyLock: true
     });
     expect(res.ok).toBe(false);
     expect(res.issues.some((i) => i.code === "ZK_RECEIPT_EXTRACTION_FAILED")).toBe(true);
@@ -191,7 +197,9 @@ describe("Adversarial Campaign · Toccata KIP-16 & Script Construction (Fase B)"
     const scripts = buildR0Groth16Scripts({
       imageId: officialImageId,
       journalHash: officialJournalHash,
-      receiptHex
+      receiptHex,
+      bindingPolicy: { mode: "proof-only" },
+      acknowledgeImageIdOnlyLock: true
     });
 
     expect(scripts.ok).toBe(true);
@@ -203,6 +211,7 @@ describe("Adversarial Campaign · Toccata KIP-16 & Script Construction (Fase B)"
       imageId: officialImageId,
       journalHash: officialJournalHash,
       receiptHex,
+      bindingPolicy: { mode: "proof-only" },
       // ESCALÓN 4 · P37: a mainnet entry is MAINNET_SIGNING_DISABLED before this check
       addressNetworks: ["testnet-10"],
       acknowledgeImageIdOnlyLock: true

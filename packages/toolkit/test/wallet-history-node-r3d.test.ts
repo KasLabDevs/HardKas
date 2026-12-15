@@ -82,10 +82,10 @@ describe("R3-D · WalletToolkit.history() through a node", () => {
     expect(page.coverage.notCovered[0]).toMatch(/at or below DAA score 7/);
   });
 
-  it("TH-3 mainnet is refused before the node is asked anything", async () => {
+  it("TH-3 Option B Phase 1 validates address network on mainnet (simnet address refused ADDRESS_HISTORY_NETWORK_MISMATCH before contacting node)", async () => {
     const { rpc, methods } = scriptedNode(5, {});
     const wallet = open("r3d-th3", rpc, { networkId: "mainnet" });
-    await expect(wallet.history()).rejects.toMatchObject({ code: "MAINNET_CONNECTION_DISABLED" });
+    await expect(wallet.history()).rejects.toMatchObject({ code: "ADDRESS_HISTORY_NETWORK_MISMATCH" });
     expect(methods).toEqual([]);
   });
 

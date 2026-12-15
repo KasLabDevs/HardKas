@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import pc from "picocolors";
 import { getOutput } from "../output.js";
+import { UI } from "../ui.js";
 import { HardkasCliError, HardkasExitCode } from "../cli-errors.js";
 import { ensureManagedToolchain } from "../toolchain-install.js";
 import { EMPTY_EXTENSION_REGISTRY, type ExtensionRegistry, extensionStateOf } from "../extensions/registry.js";
@@ -43,7 +44,7 @@ function unavailableToolchain(id: string, refs: Record<string, unknown>, extensi
 export function registerToolchainCommands(program: Command, extensions: ExtensionRegistry = EMPTY_EXTENSION_REGISTRY) {
   const toolchainCmd = program
     .command("toolchain")
-    .description("Install and verify the upstream toolchains HardKAS pins (official Kaspa release assets; an installed extension adds its own, e.g. the l2 extension's foundry)");
+    .description(`Install and verify the upstream toolchains HardKAS pins (official Kaspa release assets; an installed extension adds its own, e.g. the l2 extension's foundry) ${UI.maturity("stable")}`);
 
   toolchainCmd
     .command("install <id>")

@@ -26,8 +26,9 @@ Main entry point for signing transaction plan artifacts.
 
 **Deprecated**
 
-HK-12: has no effect. Mainnet signing is decided by @hardkas/core `MAINNET_TRANSACTIONS_ENABLED` (false
-in this release line) on every route, a direct library call included (MAINNET_SIGNING_DISABLED).
+HK-12: never lifts the ban on HardKAS's own keys on mainnet (MAINNET_SIGNING_DISABLED on every route, a
+direct library call included). With MAINNET_WALLET_SIGNING_ENABLED on (as in this build), `true` is passed to the
+signer, which then lets a mainnet plan through when external authorizers sign every input.
 
 #### authorizers?
 

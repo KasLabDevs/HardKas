@@ -36,6 +36,8 @@ export interface HardkasKaspaNodeTarget {
   maxFeeSompi?: bigint | number | string;
   /** HK-09 / CA-TX-01: the highest fee RATE (sompi per gram) accepted from this network's node estimate; above it the plan is refused (FEE_RATE_ABOVE_BOUND). */
   maxFeeRate?: bigint | number | string;
+  /** MB-06: explicitly allow plaintext ws:// / http:// on remote hosts (default: wss:// TLS required on public networks). */
+  allowInsecureTransport?: boolean;
 }
 
 export interface HardkasKaspaRpcTarget {
@@ -50,6 +52,8 @@ export interface HardkasKaspaRpcTarget {
   maxFeeSompi?: bigint | number | string;
   /** HK-09 / CA-TX-01: the highest fee RATE (sompi per gram) accepted from this network's node estimate; above it the plan is refused (FEE_RATE_ABOVE_BOUND). */
   maxFeeRate?: bigint | number | string;
+  /** MB-06: explicitly allow plaintext ws:// / http:// on remote hosts (default: wss:// TLS required on public networks). */
+  allowInsecureTransport?: boolean;
 }
 
 export interface HardkasIgraTarget {

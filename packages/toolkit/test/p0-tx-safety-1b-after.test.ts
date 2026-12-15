@@ -10,7 +10,37 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { RpcTimeoutError, markRequestNotSent } from "@hardkas/kaspa-rpc";
+import { loadManagedKaspaWasmSync } from "@hardkas/core";
 import { WalletToolkit } from "../src/index.js";
+
+const kaspa = loadManagedKaspaWasmSync();
+const SRC_ADDR = String(new kaspa.PrivateKey("11".repeat(32)).toAddress("simnet").toString());
+const DEST_ADDR = String(new kaspa.PrivateKey("22".repeat(32)).toAddress("simnet").toString());
+function signMockFromPlan(planArtifact: any) {
+  const tx = new kaspa.Transaction({
+    version: 0,
+    inputs: (planArtifact.inputs ?? []).map((inp: any) => ({
+      previousOutpoint: inp.outpoint,
+      signatureScript: "41" + "00".repeat(65),
+      sequence: 0n,
+      sigOpCount: 1,
+      utxo: { outpoint: inp.outpoint, amount: BigInt(inp.amountSompi), scriptPublicKey: kaspa.payToAddressScript(inp.address || SRC_ADDR), blockDaaScore: 1n, isCoinbase: false }
+    })),
+    outputs: [...(planArtifact.outputs ?? []), ...(planArtifact.change ? [planArtifact.change] : [])].map((o: any) => ({
+      value: BigInt(o.amountSompi),
+      scriptPublicKey: kaspa.payToAddressScript(o.address)
+    })),
+    lockTime: 0n,
+    subnetworkId: "00".repeat(20),
+    gas: 0n,
+    payload: ""
+  });
+  return { txId: String(tx.id), signedTransaction: { format: "hex", payload: tx.serializeToSafeJSON() } };
+}
+const EXPECTED_PLAN_TXID = signMockFromPlan({
+  inputs: [{ outpoint: { transactionId: "aa".repeat(32), index: 0 }, address: SRC_ADDR, amountSompi: 10_000_000n }],
+  outputs: [{ address: DEST_ADDR, amountSompi: 1_000n }]
+}).txId;
 
 type Answer = Record<string, unknown> | (() => never | Promise<never>);
 
@@ -32,15 +62,16 @@ function fakeNode(o: Node) {
   };
   const rpc: any = {
     submits: 0,
-    async submitTransaction() {
+    async submitTransaction(_tx: unknown, opts?: { expectedTxId?: string }) {
       rpc.submits++;
       log.push("submit");
       if (o.submit === "timeout") throw new RpcTimeoutError("RPC request submitTransaction timed out after 5000ms");
       if (o.submit === "rejected") throw new Error("Rejected transaction ff: transaction ff is not standard: x");
       if (o.submit === "not-sent") throw markRequestNotSent(new Error("connection not open"));
-      return { transactionId: "e".repeat(64) }; // the transaction that was signed
+      return { transactionId: opts?.expectedTxId ?? "e".repeat(64) }; // the transaction that was signed
     }
   };
+  rpc.getBalanceByAddress = async () => ({ balanceSompi: 30_000_000n });
   if (o.server) rpc.getServerInfo = async () => { log.push("server"); return pick(o.server!, s++); };
   if (o.dag) rpc.getBlockDagInfo = async () => { log.push("dag"); return { virtualDaaScore: 1000n, ...(await pick(o.dag!, d++)) }; };
   return { rpc, log };
@@ -59,16 +90,16 @@ function wallet(decl: { network?: string; networkId?: string }, node: Node) {
       signer.signs++;
       log.push("sign");
       signer.network = planArtifact.networkId;
-      return { txId: "e".repeat(64), signedTransaction: { payload: JSON.stringify({ fake: true }) } };
+      return signMockFromPlan(planArtifact);
     }
   };
   const w = WalletToolkit.open(`p${++n}`, { storePath: path.join(tmp, `p${n}.json`), ...(decl as any), rpc, signer, coinbaseMaturity: 100n });
-  vi.spyOn(w, "receive").mockResolvedValue("kaspasim:qsource");
+  vi.spyOn(w, "receive").mockResolvedValue(SRC_ADDR);
   vi.spyOn(w.utxos, "list").mockResolvedValue([
-    { outpoint: { transactionId: "aa".repeat(32), index: 0 }, transactionId: "aa".repeat(32), outputIndex: 0, index: 0, amountSompi: 10_000_000n, scriptPublicKey: "00", address: "kaspasim:qsource", blockDaaScore: 1n, isCoinbase: false },
-    { outpoint: { transactionId: "bb".repeat(32), index: 0 }, transactionId: "bb".repeat(32), outputIndex: 0, index: 0, amountSompi: 20_000_000n, scriptPublicKey: "00", address: "kaspasim:qsource", blockDaaScore: 1n, isCoinbase: false }
+    { outpoint: { transactionId: "aa".repeat(32), index: 0 }, transactionId: "aa".repeat(32), outputIndex: 0, index: 0, amountSompi: 10_000_000n, scriptPublicKey: "00", address: SRC_ADDR, blockDaaScore: 1n, isCoinbase: false },
+    { outpoint: { transactionId: "bb".repeat(32), index: 0 }, transactionId: "bb".repeat(32), outputIndex: 0, index: 0, amountSompi: 20_000_000n, scriptPublicKey: "00", address: SRC_ADDR, blockDaaScore: 1n, isCoinbase: false }
   ] as any);
-  const plan = { inputs: [{ outpoint: { transactionId: "aa".repeat(32), index: 0 } }], outputs: [{ address: "kaspasim:qdest", amountSompi: 1_000n }], estimatedMass: 1000n, estimatedFeeSompi: 2000n };
+  const plan = { inputs: [{ outpoint: { transactionId: "aa".repeat(32), index: 0 }, address: SRC_ADDR, amountSompi: 10_000_000n }], outputs: [{ address: DEST_ADDR, amountSompi: 1_000n }], estimatedMass: 1000n, estimatedFeeSompi: 2000n };
   const planned: any[] = [];
   vi.spyOn(w as any, "planUpstream").mockImplementation(async (p: any) => { log.push("plan"); planned.push(p); return { plan }; });
   vi.spyOn(w as any, "planSweep").mockImplementation(async (p: any) => { log.push("plan"); planned.push(p); return plan; });
@@ -76,7 +107,7 @@ function wallet(decl: { network?: string; networkId?: string }, node: Node) {
 }
 
 const ok = (id: string) => [{ networkId: id }];
-const send = (w: WalletToolkit) => w.send({ to: "kaspasim:qdest", amount: 1_000n, feeRate: 1n });
+const send = (w: WalletToolkit) => w.send({ to: DEST_ADDR, amount: 1_000n, feeRate: 1n });
 
 async function refused(ctx: ReturnType<typeof wallet>, run: () => Promise<unknown>, code?: string | RegExp) {
   let threw: any;
@@ -93,7 +124,7 @@ describe("P0-TX-SAFETY-1B · property 2: a legitimate spend goes through with ON
   it("simnet declared, node simnet (HardKAS client shape) → signed once, submitted once, artifact network simnet", async () => {
     const ctx = wallet({ networkId: "simnet" }, { server: ok("simnet"), dag: ok("simnet") });
     const r = await send(ctx.w);
-    expect(r.txId).toBe("e".repeat(64));
+    expect(r.txId).toBe(EXPECTED_PLAN_TXID);
     expect(ctx.signer.signs).toBe(1);
     expect(ctx.rpc.submits).toBe(1);
     expect(ctx.signer.network).toBe("simnet");
@@ -254,7 +285,7 @@ describe("P0-TX-SAFETY-1B · one attempt, and an honest outcome after the submit
     try { await send(ctx.w); } catch (e) { threw = e; }
     expect(threw?.code).toBe("WALLET_SUBMIT_OUTCOME_UNKNOWN");
     expect(threw?.message).toMatch(/may have received it/);
-    expect(threw?.metadata?.txId).toBe("e".repeat(64));
+    expect(threw?.metadata?.txId).toBe(EXPECTED_PLAN_TXID);
     expect(ctx.rpc.submits).toBe(1);
   });
 
@@ -278,7 +309,7 @@ describe("P0-TX-SAFETY-1B · one attempt, and an honest outcome after the submit
 describe("P0-TX-SAFETY-1B · read-only queries stay available", () => {
   it("balance and estimateFee work without a declared network (they sign and send nothing)", async () => {
     const ctx = wallet({}, { server: ok("simnet"), dag: ok("simnet") });
-    await expect(ctx.w.balance()).resolves.toBeDefined();
+    await expect(ctx.w.balance()).resolves.toBe(30_000_000n);
     await expect(ctx.w.estimateFee({ to: "kaspasim:qdest", amount: 1_000n, feeRate: 1n })).resolves.toBeDefined();
     expect(ctx.signer.signs).toBe(0);
     expect(ctx.rpc.submits).toBe(0);

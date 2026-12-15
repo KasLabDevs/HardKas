@@ -6,7 +6,7 @@
 
 # Interface: DerivedTxStatus
 
-Defined in: [packages/artifacts/src/tx-status.ts:92](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L92)
+Defined in: packages/artifacts/src/tx-status.ts:101
 
 ## Properties
 
@@ -14,7 +14,7 @@ Defined in: [packages/artifacts/src/tx-status.ts:92](https://github.com/KasLabDe
 
 > `optional` **acceptingBlockHash?**: `string`
 
-Defined in: [packages/artifacts/src/tx-status.ts:98](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L98)
+Defined in: packages/artifacts/src/tx-status.ts:107
 
 ***
 
@@ -22,7 +22,7 @@ Defined in: [packages/artifacts/src/tx-status.ts:98](https://github.com/KasLabDe
 
 > `optional` **confirmations?**: `object`
 
-Defined in: [packages/artifacts/src/tx-status.ts:97](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L97)
+Defined in: packages/artifacts/src/tx-status.ts:106
 
 Objective depth of the accepting block: the MINIMUM across the observers that agree on it.
 
@@ -44,7 +44,7 @@ Objective depth of the accepting block: the MINIMUM across the observers that ag
 
 > **evidence**: `object`
 
-Defined in: [packages/artifacts/src/tx-status.ts:110](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L110)
+Defined in: packages/artifacts/src/tx-status.ts:135
 
 #### ignored
 
@@ -64,7 +64,7 @@ Defined in: [packages/artifacts/src/tx-status.ts:110](https://github.com/KasLabD
 
 > `optional` **finality?**: `object`
 
-Defined in: [packages/artifacts/src/tx-status.ts:99](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L99)
+Defined in: packages/artifacts/src/tx-status.ts:108
 
 #### asObservedAt
 
@@ -102,7 +102,7 @@ Final according to the observed Kaspa virtual-chain finality rule at THIS observ
 
 > **isFinal**: `boolean`
 
-Defined in: [packages/artifacts/src/tx-status.ts:117](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L117)
+Defined in: packages/artifacts/src/tx-status.ts:142
 
 Only FINALIZED is terminal for a txId.
 
@@ -112,13 +112,17 @@ Only FINALIZED is terminal for a txId.
 
 > **observers**: `object`[]
 
-Defined in: [packages/artifacts/src/tx-status.ts:109](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L109)
+Defined in: packages/artifacts/src/tx-status.ts:118
 
 The observer(s) whose evidence decided; descriptions, never node identities (D-Q1.a interim).
 
 #### description
 
 > **description**: `string`
+
+#### isSynced?
+
+> `optional` **isSynced?**: `boolean`
 
 #### kind
 
@@ -136,13 +140,17 @@ The observer(s) whose evidence decided; descriptions, never node identities (D-Q
 
 > `optional` **serverVersion?**: `string`
 
+#### transport?
+
+> `optional` **transport?**: `"tls"` \| `"plaintext"`
+
 ***
 
 ### perObserver
 
 > **perObserver**: [`ObserverHistory`](ObserverHistory.md)[]
 
-Defined in: [packages/artifacts/src/tx-status.ts:107](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L107)
+Defined in: packages/artifacts/src/tx-status.ts:116
 
 Each observer's own history; the top-level status is a combination of these, never a merge of their timelines.
 
@@ -152,7 +160,7 @@ Each observer's own history; the top-level status is a combination of these, nev
 
 > **policy**: [`TxStatusPolicy`](TxStatusPolicy.md)
 
-Defined in: [packages/artifacts/src/tx-status.ts:95](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L95)
+Defined in: packages/artifacts/src/tx-status.ts:104
 
 ***
 
@@ -160,7 +168,7 @@ Defined in: [packages/artifacts/src/tx-status.ts:95](https://github.com/KasLabDe
 
 > **reasons**: `string`[]
 
-Defined in: [packages/artifacts/src/tx-status.ts:115](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L115)
+Defined in: packages/artifacts/src/tx-status.ts:140
 
 ***
 
@@ -168,7 +176,37 @@ Defined in: [packages/artifacts/src/tx-status.ts:115](https://github.com/KasLabD
 
 > **status**: [`TxStatusKind`](../type-aliases/TxStatusKind.md)
 
-Defined in: [packages/artifacts/src/tx-status.ts:94](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L94)
+Defined in: packages/artifacts/src/tx-status.ts:103
+
+***
+
+### trust?
+
+> `optional` **trust?**: `object`
+
+Defined in: packages/artifacts/src/tx-status.ts:128
+
+MB-05: explicit provenance scope for read-only consumers (single-observer vs multi-observer).
+
+#### corroboratedFinality
+
+> **corroboratedFinality**: `boolean`
+
+#### observerCount
+
+> **observerCount**: `number`
+
+#### scope
+
+> **scope**: `"single-observer"` \| `"multi-observer"`
+
+#### transport?
+
+> `optional` **transport?**: (`"tls"` \| `"plaintext"`)[]
+
+#### unsyncedObservationsIgnored
+
+> **unsyncedObservationsIgnored**: `number`
 
 ***
 
@@ -176,4 +214,4 @@ Defined in: [packages/artifacts/src/tx-status.ts:94](https://github.com/KasLabDe
 
 > **txId**: `string`
 
-Defined in: [packages/artifacts/src/tx-status.ts:93](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/artifacts/src/tx-status.ts#L93)
+Defined in: packages/artifacts/src/tx-status.ts:102

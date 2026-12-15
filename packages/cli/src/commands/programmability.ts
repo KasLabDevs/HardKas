@@ -7,7 +7,7 @@ type ProgramKind = "silver" | "zk" | "vprog" | "full-lab";
 
 export function registerProgrammabilityCommands(program: Command) {
   const programmability = program
-    .command("programmability")
+    .command("programmability", { hidden: true })
     // L1-CORE-1 B4 (frozen area, help text only): it said "Builder-ready"; it is local inspection and fixture checks
     .description(
       "Experimental local programmability tools: inspection and fixture checks of Silver, ZK and vProgs artifacts; no vProgs runtime, no on-chain ZK verification (Outputs JSON by default)"

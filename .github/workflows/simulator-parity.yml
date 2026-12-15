@@ -1,0 +1,198 @@
+name: Simulator parity (rusty-kaspad v2.1.0)
+
+# The in-memory simulator (@hardkas/simulator) against rusty-kaspad v2.1.0, in a workflow of its own so a change to the
+# simulator or to what it depends on gets a fast, focused answer:
+#   - hermetic: the simulator's typecheck and its unit suite under the canonical gate's config (vitest.config.ts: no
+#     Docker, no node, no network). It includes the recorded-node fixture tests (*-node-fixture.test.ts), the RISC Zero
+#     succinct verifier compiled to WebAssembly (zk-r0-node-fixture.test.ts) and the provenance of that wasm and of its
+#     fixtures (r0-succinct-provenance.test.ts). On the three runner OSes.
+#   - live: the simulator's `*.simnet.test.ts`, the same scenarios run against isolated rusty-kaspad v2.1.0 nodes the
+#     harness starts in Docker from the pinned image (by digest). Linux only: GitHub's macOS runners have no Docker, and
+#     its Windows runners run Windows containers only, so neither can start the node's Linux image.
+# The canonical gate (ci.yml) and the simnet level (test-levels.yml) still run these suites with everything else; this
+# workflow adds nothing they skip and changes neither.
+# No job has a mainnet endpoint, key or token, and none uses a secret.
+
+on:
+  push:
+    branches: [main, develop]
+    # the simulator, its workspace dependencies, the test configs and toolchain install it runs with, and this file
+    paths:
+      - packages/simulator/**
+      - packages/core/**
+      - packages/tx-builder/**
+      - packages/kaspa-rpc/**
+      - packages/observability/**
+      - packages/node-runner/**
+      - packages/testing/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - turbo.json
+      - vitest.config.ts
+      - vitest.simnet.config.ts
+      - vitest.workspace-resolver.ts
+      - scripts/vitest-root-hygiene.global-setup.ts
+      - scripts/ci-toolchain-install.mjs
+      - .github/actions/hardkas-toolchains/**
+      - .github/workflows/simulator-parity.yml
+  pull_request:
+    branches: [main, develop]
+    # the same list as push
+    paths:
+      - packages/simulator/**
+      - packages/core/**
+      - packages/tx-builder/**
+      - packages/kaspa-rpc/**
+      - packages/observability/**
+      - packages/node-runner/**
+      - packages/testing/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - turbo.json
+      - vitest.config.ts
+      - vitest.simnet.config.ts
+      - vitest.workspace-resolver.ts
+      - scripts/vitest-root-hygiene.global-setup.ts
+      - scripts/ci-toolchain-install.mjs
+      - .github/actions/hardkas-toolchains/**
+      - .github/workflows/simulator-parity.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request makes an older run of this workflow moot.
+concurrency:
+  group: simulator-parity-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hermetic:
+    name: ${{ format('Simulator hermetic (typecheck and unit suite, {0})', matrix.os) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0 (node24; resolved with git ls-remote on 2026-11-09)
+
+      # As in ci.yml (RC1 · R3): TEMP on GitHub's Windows runner is an 8.3 short name, and RUNNER_TEMP has none.
+      - name: Long-name temp directory (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0 (node24; resolved with git ls-remote on 2026-11-09)
+        with:
+          # NODE-CI-PIN-1: the exact patched release this code was validated on (not a floating major).
+          node-version: 24.22.1
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0 (node24; resolved with git ls-remote on 2026-11-09)
+        with:
+          version: 9.15.4
+
+      - name: Install Dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Only what the suite needs: the simulator and its dependencies, @hardkas/testing (the simulator's typecheck reads
+      # its declarations) and the CLI (the toolchain install below runs packages/cli/dist). CI-WIN-TURBO, as in ci.yml:
+      # no writes to turbo's local cache, streamed logs, and on Windows only a failed build is tried once more.
+      - name: Build the simulator and what it needs
+        env:
+          TURBO_TELEMETRY_DISABLED: "1"
+        run: |
+          build() { pnpm exec turbo build --concurrency 1 --cache=local:r --log-order=stream --filter=@hardkas/simulator... --filter=@hardkas/testing... --filter=@hardkas/cli...; }
+          if build; then exit 0; fi
+          if [ "$RUNNER_OS" != "Windows" ]; then exit 1; fi
+          echo "::warning::turbo build failed on the Windows runner; trying once more (CI-WIN-TURBO)"
+          build
+
+      # The simulator suites that compare with kaspa-wasm load the managed, digest-verified copy (HARDKAS_HOME) and are
+      # skipped without it. RC1 · R3: cached per pin set, only a failed download retried (.github/actions/hardkas-toolchains).
+      - name: Install pinned Kaspa WASM toolchain
+        uses: ./.github/actions/hardkas-toolchains
+        with:
+          ids: kaspa-wasm
+
+      - name: Simulator typecheck
+        run: pnpm --filter @hardkas/simulator typecheck
+
+      # The canonical gate's config (vitest.config.ts), limited to the simulator's tests: *.simnet.test.ts and the other
+      # level suffixes stay excluded, as in `pnpm test`. Coverage is the canonical gate's business, not this job's.
+      - name: Simulator unit suite (hermetic)
+        run: pnpm exec vitest run packages/simulator/ --coverage.enabled=false
+
+  live:
+    name: Simulator vs rusty-kaspad v2.1.0 (simnet, Docker)
+    # Linux only (see the header): no live job on macOS or Windows.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0 (node24; resolved with git ls-remote on 2026-11-09)
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0 (node24; resolved with git ls-remote on 2026-11-09)
+        with:
+          # NODE-CI-PIN-1: the exact patched release this code was validated on (not a floating major).
+          node-version: 24.22.1
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0 (node24; resolved with git ls-remote on 2026-11-09)
+        with:
+          version: 9.15.4
+
+      - name: Install Dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the simulator and what it needs
+        env:
+          TURBO_TELEMETRY_DISABLED: "1"
+        run: pnpm exec turbo build --concurrency 1 --cache=local:r --log-order=stream --filter=@hardkas/simulator... --filter=@hardkas/testing... --filter=@hardkas/cli...
+
+      # The live suites drive the node through kaspa-wasm's RpcClient (the managed copy).
+      - name: Install pinned Kaspa WASM toolchain
+        uses: ./.github/actions/hardkas-toolchains
+        with:
+          ids: kaspa-wasm
+
+      # As in test-levels.yml: the images the harness runs, pulled by digest from packages/core's pins.
+      - name: Pull the pinned node and miner images (by digest)
+        run: |
+          node -e "import('./packages/core/dist/index.js').then((m) => console.log([m.KASPAD_REFERENCE_IMAGE, m.CPUMINER_REFERENCE_IMAGE].join('\n')))" > images.txt
+          cat images.txt
+          xargs -n1 docker pull < images.txt
+
+      # The simnet level's config (vitest.simnet.config.ts: one file at a time, the run-scoped container sweep),
+      # limited to the simulator's live suites. Every container the harness starts carries its role and run labels plus
+      # these; node data goes to the runner's temp dir, never into the workspace.
+      - name: Simulator live parity suites
+        env:
+          HARDKAS_TEST_SIMNET_LABELS: hardkas.session=ci,hardkas.ci.run=${{ github.run_id }}-${{ github.run_attempt }}
+          HARDKAS_TEST_SIMNET_DATA_ROOT: ${{ runner.temp }}/simnet-data
+        run: |
+          mkdir -p "$HARDKAS_TEST_SIMNET_DATA_ROOT"
+          pnpm exec vitest run --config vitest.simnet.config.ts packages/simulator/
+
+      # The suite's own nodes (test/helpers/kaspad-node.ts) carry the harness role and run-id labels; the global
+      # teardown sweeps them. Anything of that role still here is a leak.
+      - name: No harness container is left behind
+        if: always()
+        run: |
+          left="$(docker ps -aq --filter "label=hardkas.role=simnet-harness")"
+          if [ -n "$left" ]; then docker ps -a --filter "label=hardkas.role=simnet-harness"; echo "::error::harness containers left behind"; exit 1; fi

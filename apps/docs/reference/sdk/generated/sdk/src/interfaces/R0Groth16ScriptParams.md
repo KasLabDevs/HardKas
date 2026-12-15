@@ -6,7 +6,7 @@
 
 # Interface: R0Groth16ScriptParams
 
-Defined in: [packages/sdk/src/zk/toccata.ts:340](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/zk/toccata.ts#L340)
+Defined in: packages/sdk/src/zk/toccata.ts:340
 
 ## Properties
 
@@ -14,11 +14,11 @@ Defined in: [packages/sdk/src/zk/toccata.ts:340](https://github.com/KasLabDevs/H
 
 > `optional` **acknowledgeImageIdOnlyLock?**: `boolean`
 
-Defined in: [packages/sdk/src/zk/toccata.ts:358](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/zk/toccata.ts#L358)
+Defined in: packages/sdk/src/zk/toccata.ts:358
 
-Explicit confirmation of the proof-only authorization model: the lock binds ONLY the image id, so whoever
+Required explicit opt-in for `bindingPolicy: { mode: "proof-only" }`: the lock binds ONLY the image id, so whoever
 holds a valid receipt of that program spends the UTXO, to any outputs, on any network, and can replay or
-front-run a spend seen in the mempool. Not needed in proof-and-output-bound mode.
+front-run a spend seen in the mempool. Blocked on all networks without this opt-in. Not needed in the default proof-and-output-bound mode.
 
 ***
 
@@ -26,13 +26,13 @@ front-run a spend seen in the mempool. Not needed in proof-and-output-bound mode
 
 > `optional` **addressNetworks?**: [`ZkAddressNetwork`](../type-aliases/ZkAddressNetwork.md)[]
 
-Defined in: [packages/sdk/src/zk/toccata.ts:352](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/zk/toccata.ts#L352)
+Defined in: packages/sdk/src/zk/toccata.ts:352
 
 Networks whose P2SH address is returned. The simnet address is always returned; "testnet-10" is returned
 only when listed here (a proof-only lock also needs acknowledgeImageIdOnlyLock: true), never for a proof-only lock
 of a public test program (PUBLIC_R0_TEST_VECTORS, matched on the image id), which anyone can spend (HK-16, C-1);
 an output-bound lock of such a program gets ZK_PUBLIC_PROGRAM_PAYOUT_TRIGGERABLE. "mainnet" (any spelling) throws
-MAINNET_SIGNING_DISABLED while mainnet is locked down (P37): nothing is built.
+MAINNET_SIGNING_DISABLED (P37, a permanent rule: ZK stays off mainnet): nothing is built.
 
 ***
 
@@ -40,7 +40,7 @@ MAINNET_SIGNING_DISABLED while mainnet is locked down (P37): nothing is built.
 
 > `optional` **bindingPolicy?**: [`ZkOutputBindingPolicy`](ZkOutputBindingPolicy.md)
 
-Defined in: [packages/sdk/src/zk/toccata.ts:344](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/zk/toccata.ts#L344)
+Defined in: packages/sdk/src/zk/toccata.ts:344
 
 ***
 
@@ -48,7 +48,7 @@ Defined in: [packages/sdk/src/zk/toccata.ts:344](https://github.com/KasLabDevs/H
 
 > **imageId**: `string`
 
-Defined in: [packages/sdk/src/zk/toccata.ts:341](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/zk/toccata.ts#L341)
+Defined in: packages/sdk/src/zk/toccata.ts:341
 
 ***
 
@@ -56,7 +56,7 @@ Defined in: [packages/sdk/src/zk/toccata.ts:341](https://github.com/KasLabDevs/H
 
 > **journalHash**: `string`
 
-Defined in: [packages/sdk/src/zk/toccata.ts:342](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/zk/toccata.ts#L342)
+Defined in: packages/sdk/src/zk/toccata.ts:342
 
 ***
 
@@ -64,4 +64,4 @@ Defined in: [packages/sdk/src/zk/toccata.ts:342](https://github.com/KasLabDevs/H
 
 > **receiptHex**: `string`
 
-Defined in: [packages/sdk/src/zk/toccata.ts:343](https://github.com/KasLabDevs/HardKas/blob/bba613f3ee75889e713da1a9df5325e3e3524361/packages/sdk/src/zk/toccata.ts#L343)
+Defined in: packages/sdk/src/zk/toccata.ts:343

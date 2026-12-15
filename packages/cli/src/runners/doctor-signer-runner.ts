@@ -12,6 +12,13 @@ export async function runDoctorSigner(options: { json?: boolean } = {}) {
 
   UI.box("HardKAS System Doctor", "Signer Backend Diagnostics");
 
+  if (status.registeredKaspaWasm) {
+    // MA-02: a kaspa-wasm registered through the browser/mobile hook is never what HardKAS signs with in Node.
+    UI.logHuman(
+      `Registered kaspa-wasm: ${pc.yellow(status.registeredKaspaWasm.status)} (not used for signing: HardKAS signs only with the pinned SDK below)`
+    );
+  }
+
   if (status.available) {
     UI.logHuman(`Signer backend: ${pc.bold(`kaspa-wasm ${status.version ?? ""}`.trim())} ${pc.green("✅")}`);
     try {

@@ -161,7 +161,7 @@ describe("ZK L1 end-to-end on a harness-managed simnet node (KIP-16 OpZkPrecompi
     const receiptHex = fs
       .readFileSync(path.join(repoRoot(), "fixtures", "toccata-v2", "zk", "r0-groth16-official", "receipt.hex"), "utf8")
       .trim();
-    zkScripts = buildR0Groth16Scripts({ imageId: officialImageId, journalHash: officialJournalHash, receiptHex });
+    zkScripts = buildR0Groth16Scripts({ imageId: officialImageId, journalHash: officialJournalHash, receiptHex, bindingPolicy: { mode: "proof-only" }, acknowledgeImageIdOnlyLock: true });
     p2shAddress = zkScripts.p2shAddresses.simnet;
     evidence.node.rpcUrl = node.rpcUrl;
     evidence.p2shAddress = p2shAddress;

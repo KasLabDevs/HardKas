@@ -11,12 +11,14 @@ import { HardkasCliError, HardkasExitCode } from "../cli-errors.js";
  * JSON lines with --json. A covenant's output is labelled (covenantBound, covenantId). Read-only: nothing is planned,
  * signed or sent. The node is the `rpc` commands' (resolveRpcTarget: --network's declared endpoint and identity, or
  * --url), every reconnection identified again; mainnet (a name, an alias that declares it, a mainnet address, a node that
- * says it) is refused before anything is tracked.
+ * says it) is refused before anything is tracked only while MAINNET_CONNECTIONS_ENABLED is off. It is on in this build: a
+ * mainnet address is watched on the node --url names or the workspace declares for that network.
  */
 
 interface WatchOptions {
   network?: string;
   url?: string;
+  insecureTransport?: boolean;
   timeout?: string;
   until?: string;
   json?: boolean;
@@ -50,10 +52,11 @@ export function registerWatchCommand(program: Command) {
   program
     .command("watch <address>")
     .description(
-      "Watch an address's UTXOs on a Kaspa node: one line per event (outputs added, removed, matured; a resync after every reconnect; errors), covenant outputs labelled. Read-only; mainnet is refused"
+      "Watch an address's UTXOs on a Kaspa node: one line per event (outputs added, removed, matured; a resync after every reconnect; errors), covenant outputs labelled. Read-only; requires wss:// on public networks"
     )
     .option("--network <name>", "Network from the workspace config: its declared endpoint, and the node must prove it serves that network (default: the workspace's network; outside a workspace, the --url or the canonical localnet)")
     .option("--url <url>", "Node wRPC (JSON) endpoint")
+    .option("--insecure-transport", "Allow plaintext ws:// or http:// on a non-loopback public network endpoint (UNSAFE)", false)
     .option("--timeout <seconds>", "Stop after this many seconds (default: until interrupted)")
     .option("--until <n>", "Stop after n events (added, removed, matured or resync)")
     .option("--json", "JSON lines: one compact JSON document per event (snapshot first, end last)", false)
@@ -66,13 +69,14 @@ export function registerWatchCommand(program: Command) {
 async function runWatch(address: string, options: WatchOptions): Promise<void> {
   const { refuseMainnetConnection, workspaceConfigForGuard } = await import("../mainnet-guard.js");
   const config = await workspaceConfigForGuard();
-  // MAINNET TOTAL LOCKDOWN: a mainnet network (any spelling, an alias, the workspace's own) or a mainnet address, first
+  // MAINNET POLICY: a mainnet network (any spelling, an alias, the workspace's own) or a mainnet address, first — refused
+  // only while MAINNET_CONNECTIONS_ENABLED is off (on in this build: these return)
   refuseMainnetConnection(config, [options.network], "hardkas watch", options.network === undefined && options.url === undefined);
   if (/^kaspa:/i.test(String(address).trim())) refuseMainnetConnection(config, ["mainnet"], `hardkas watch: ${address} is a mainnet address; nothing was contacted`);
   const timeoutSeconds = positive(options.timeout, "--timeout", 31_536_000);
   const until = positive(options.until, "--until", 1_000_000);
   const { resolveRpcTarget } = await import("../runners/rpc-target.js");
-  const target = await resolveRpcTarget({ url: options.url, network: options.network });
+  const target = await resolveRpcTarget({ url: options.url, network: options.network, insecureTransport: options.insecureTransport });
   const { watchAddress } = await import("@hardkas/sdk");
 
   const out = getOutput();
@@ -134,6 +138,7 @@ async function runWatch(address: string, options: WatchOptions): Promise<void> {
       },
       {
         ...(target.expectedNetworkId ? { expectedNetworkId: target.expectedNetworkId } : {}),
+        ...(target.allowInsecureTransport === true ? { allowInsecureTransport: true } : {}),
         reportMaturity: true,
         onConnection: (state) => line({ event: state }),
         onError: (error: any) => {
@@ -145,7 +150,8 @@ async function runWatch(address: string, options: WatchOptions): Promise<void> {
       }
     );
   } catch (e: any) {
-    // nothing was tracked: the typed refusal (mainnet node, network or address mismatch, node unreachable) as it is
+    // nothing was tracked: the typed refusal (a mainnet node while MAINNET_CONNECTIONS_ENABLED is off, network or address
+    // mismatch, node unreachable) as it is
     if (e instanceof HardkasCliError) throw e;
     const code = String(e?.code ?? "WALLET_WATCH_FAILED");
     throw new HardkasCliError(code, String(e?.message ?? e).replace(new RegExp(`^${code}:\\s*`), ""), {
