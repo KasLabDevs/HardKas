@@ -1411,6 +1411,16 @@ registerTortureBucket({
         fs.rmSync(newSandboxDir, { recursive: true, force: true });
       }
       fs.renameSync(sandboxDir, newSandboxDir);
+      // The store keeps each file's real path (it compares copies by real path). Where the temp dir is reached through
+      // a link (macOS: /var/folders is /private/var/folders), the record's path starts with the real path of the moved
+      // workspace, not with the name it was reached by. CI on macOS, 2026-12-14: all 14 cases of this bucket failed
+      // only on that spelling. Either spelling of the moved workspace is accepted; a path outside it still fails.
+      let newSandboxReal = newSandboxDir;
+      try {
+        newSandboxReal = fs.realpathSync(newSandboxDir);
+      } catch {
+        // keep the name it was reached by
+      }
 
       // Create a new query store in the moved location
       const newDbPath = path.join(newSandboxDir, ".hardkas", "store.db");
@@ -1435,7 +1445,8 @@ registerTortureBucket({
       // Cleanup moved sandbox
       cleanupSandbox(newSandboxDir);
 
-      if (!movedRecord || !movedRecord.path.startsWith(newSandboxDir)) {
+      const inMovedWorkspace = (p: string) => p.startsWith(newSandboxDir) || p.startsWith(newSandboxReal);
+      if (!movedRecord || !inMovedWorkspace(movedRecord.path)) {
         throw new TortureInvariantError(
           "Rebuild failed to canonicalize paths to the new moved workspace directory",
           "CANONICAL_PATH_NOT_STABLE",
