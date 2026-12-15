@@ -1,6 +1,6 @@
 ## [Unreleased]
 
-## [1.0.2] - 2026-12-12
+## [1.0.2] - 2026-12-15
 
 ### Added
 - **Mainnet, read-only.** HardKAS reads a mainnet node you name. On mainnet it signs nothing, asks no wallet to sign and sends nothing, on any route. 1.0.1 and earlier refuse every mainnet connection, signature and broadcast. The switches are constants in `packages/core/src/mainnet-policy.ts` (reads on; wallet signing and broadcast off), not settings: no flag, option, environment variable or configuration turns signing or sending on.
@@ -30,6 +30,7 @@
 
 ### Fixed
 - **`hardkas torture matrix` fails when a case fails.** The command (hidden) returned exit code 0 whatever its cases did, so the CI job that runs it could not fail; and 174 of its 300 cases did fail (seed 42; 176 with seed 999), in 1.0.1 too, because the artifacts its buckets write were of an older format that the verifier refuses. It now exits 1 (`TORTURE_MATRIX_FAILED`) after writing its report, and the buckets write their artifacts as the product seals them: 300 of 300 cases pass with both seeds.
+- **`@hardkas/sdk/mobile` reconnects at once.** After `close()`, or after a handshake it refused, the old socket's late close event reached the client: `connect()` called right away lost its pending requests (`RPC_CONNECTION_CLOSED`) and its connected state. A socket the client has let go no longer acts on it. Seen on Linux and macOS CI; Windows' event order hid it.
 - **A payment's real send checks the transaction as it will be sent.** `sdk.tx.send` (and so `hardkas tx send` and the dev server's send route) checked a signed payload against its plan with one reader, and every HardKAS client sends the node's reading of it. The two take `amount` and `value`, `scriptPublicKey` and `script`, `txId` and `transaction_id`, and a `tx` envelope in different orders, so a payload that carried both could pass the check as one transaction and go out as another. On every node network the transaction as it would be sent must now be the plan's: its inputs in order and their sequences, its lock time, its version, and every output's amount and script (the plan's outputs, then its change). Otherwise the send refuses with `SIGNED_PLAN_MISMATCH`, and nothing is sent or recorded.
 - **A failed send says where it stood, and the dev server's send route reads that first.** An error's code alone does not say that nothing was sent: an error with any code can leave `sdk.tx.send` after its submit call started (a plugin's hook on the record, the event ledger, the lock's release). `sdk.tx.send` now marks every such error: `node-rejected` for the node's own refusal, `may-have-reached-node` for anything else. An error that cannot carry the mark comes out wrapped in `TX_SUBMISSION_OUTCOME_UNKNOWN`, whose `cause` is the original. `txSendFailureStage(error)` reads the mark (`before-submit` when there is none).
   - `POST /api/tx/send` answers `outcome`: `not-sent`, `rejected`, `already-submitted` or `unknown`, with `stage`, `sdkCode` and `txId`. After the submit call started, only the node's own refusal is `rejected`; anything else is `unknown`, whatever its code, and blocks the same payment as before.
