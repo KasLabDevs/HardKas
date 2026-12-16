@@ -3,7 +3,8 @@ name: Docker suites (disposable runner)
 # REMED-CLOSE: the suites that need a Docker engine of their own run here, on GitHub's disposable runner VM, never on a
 # developer's engine:
 #   - the node-management e2e, which resets the canonical localnet of the engine it reaches;
-#   - the gauntlet in its canonical mode (the canonical localnet and its miner).
+#   - the gauntlet in its canonical mode (the canonical localnet and its miner);
+#   - the custom node suite (job custom-node), which runs a custom image as the canonical localnet.
 # Nothing is skipped: each one fails if its dependency is missing.
 # INT9 · D5: the simnet suites that ran here one by one (the harness's container hygiene T-A06a/b, the simulator against
 # rusty-kaspad, the CLI lifecycle and its trace) are part of the whole simnet level, `pnpm test:simnet`, in
@@ -78,3 +79,56 @@ jobs:
         run: |
           cd packages/cli/test-gauntlet/real-node
           node ../../dist/index.js localnet stop --toccata --json || echo "localnet stop failed (nothing else runs after this step)"
+
+  # CUSTOM-NODE-CI-1 (2026-12-16): a custom node build on the managed localnet (HARDKAS_KASPAD_IMAGE, `hardkas rpc call`),
+  # until now run by hand only. Its own runner VM, so its localnet never meets the gauntlet's. The custom image is built
+  # here from the pinned official image plus one label (an image id of its own, the official node's code): the suite
+  # checks the digest rule, the identity proof (`custom: true`), `rpc call` on the custom node and its refusals on the
+  # official one, and a payment. No method a fork adds is called. Linux only.
+  custom-node:
+    name: Custom node (derived image, disposable engine)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0 (node24; resolved with git ls-remote on 2026-11-09)
+
+      - name: Install Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0 (node24; resolved with git ls-remote on 2026-11-09)
+        with:
+          # NODE-CI-PIN-1: the exact patched release this code was validated on (not a floating major).
+          node-version: 24.22.1
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0 (node24; resolved with git ls-remote on 2026-11-09)
+        with:
+          version: 9.15.4
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages
+        run: pnpm build
+
+      - name: Install pinned Kaspa WASM toolchain
+        uses: ./.github/actions/hardkas-toolchains
+        with:
+          ids: kaspa-wasm
+
+      - name: Pull the pinned node and miner images (by digest)
+        run: |
+          node -e "import('./packages/core/dist/index.js').then((m) => console.log([m.KASPAD_REFERENCE_IMAGE, m.CPUMINER_REFERENCE_IMAGE].join('\n')))" > images.txt
+          cat images.txt
+          xargs -n1 docker pull < images.txt
+
+      - name: Custom node e2e (starts, stops and resets the canonical localnet of THIS disposable engine)
+        env:
+          HARDKAS_TEST_E2E_CUSTOM_NODE: run
+        run: pnpm vitest run --config vitest.e2e.config.ts --no-file-parallelism packages/cli/test/custom-node.e2e.test.ts
+
+      - name: No localnet container is left running
+        if: always()
+        run: |
+          docker ps -a --format '{{.Names}} | {{.Image}} | {{.Status}}'
+          left="$(docker ps --filter name=hardkas- --format '{{.Names}}')"
+          if [ -n "$left" ]; then echo "::error::still running after the suite: $left"; exit 1; fi

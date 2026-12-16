@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+- **The custom node in CI.** The job "Custom node" of `docker-suites.yml` (Linux, a disposable Docker engine) runs `packages/cli/test/custom-node.e2e.test.ts` with the built CLI. It builds an image from the pinned official node plus one label, so the image has an id of its own, and checks that `hardkas localnet start` refuses it named by tag (`NODE_IMAGE_DIGEST_REQUIRED`), runs it named by id as a verified node with `custom: true`, lets `hardkas rpc call` reach it, confirms a payment on it, and that `rpc call` is refused on the official node (`RPC_CALL_CUSTOM_NODE_ONLY`) and while the custom image is named but the official node runs (`NODE_IDENTITY_UNVERIFIED`). The suite runs only with `HARDKAS_TEST_E2E_CUSTOM_NODE=run`, because it starts, stops and resets the canonical localnet of the engine it reaches.
+  - Not covered: the derived image runs the official node's code, so no method a fork adds is called (that was run by hand, with a rusty-kaspa branch that adds one); the job runs on Linux only.
+
 ## [1.0.2] - 2026-12-15
 
 ### Added
